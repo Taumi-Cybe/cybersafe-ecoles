@@ -1,0 +1,51 @@
+# Mise en ligne automatique : quand les tests sont verts sur main, le serveur se met à jour tout seul.
+# Inactif tant que les secrets DEPLOY_HOST, DEPLOY_USER et DEPLOY_SSH_KEY ne sont pas définis
+# (Settings → Secrets and variables → Actions). Mode d'emploi : DEPLOY.md, « Mise en ligne automatique ».
+name: Deploy
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:        # bouton « Run workflow » pour relancer une mise en ligne à la main
+permissions:
+  contents: read
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      HOST: ${{ secrets.DEPLOY_HOST }}
+      USER_: ${{ secrets.DEPLOY_USER }}
+      KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+      KNOWN: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+      DIR: ${{ vars.DEPLOY_PATH || 'cybersafe' }}
+      PORT_: ${{ vars.DEPLOY_SSH_PORT || '22' }}
+      APP_URL: ${{ vars.APP_URL }}
+    steps:
+      - name: Configuration présente ?
+        id: cfg
+        run: |
+          if [ -z "$HOST" ] || [ -z "$USER_" ] || [ -z "$KEY" ]; then
+            echo "::notice::Mise en ligne automatique non configurée (secrets DEPLOY_HOST, DEPLOY_USER, DEPLOY_SSH_KEY). Rien à faire."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else echo "ok=true" >> "$GITHUB_OUTPUT"; fi
+      - name: Clé SSH
+        if: steps.cfg.outputs.ok == 'true'
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/id_deploy && chmod 600 ~/.ssh/id_deploy
+          if [ -n "$KNOWN" ]; then printf '%s\n' "$KNOWN" > ~/.ssh/known_hosts
+          else echo "::warning::DEPLOY_KNOWN_HOSTS absent : empreinte du serveur acceptée sans vérification."; ssh-keyscan -p "$PORT_" "$HOST" > ~/.ssh/known_hosts 2>/dev/null; fi
+      - name: Mise à jour du serveur
+        if: steps.cfg.outputs.ok == 'true'
+        run: ssh -i ~/.ssh/id_deploy -p "$PORT_" -o BatchMode=yes "$USER_@$HOST" "cd '$DIR' && ./scripts/deploy.sh"
+      - name: Vérification publique
+        if: steps.cfg.outputs.ok == 'true' && env.APP_URL != ''
+        run: |
+          for i in $(seq 1 10); do curl -fsS "$APP_URL/api/health" && exit 0; sleep 3; done
+          echo "::error::$APP_URL/api/health ne répond pas"; exit 1

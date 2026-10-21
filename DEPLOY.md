@@ -53,9 +53,53 @@ docker compose -f docker-compose.prod.yml logs -f app   # « prête sur le port 
 
 `docker-compose.prod.yml` lance l'application et **Caddy**, qui obtient et renouvelle le certificat HTTPS tout seul (`deploy/Caddyfile`). Ouvrez les ports 80 et 443 du pare-feu, et seulement ceux-là.
 
-Mise à jour : `git pull && docker compose -f docker-compose.prod.yml up -d --build` (les données restent dans le volume `cybersafe-data`).
+Mise à jour : `./scripts/deploy.sh` (sauvegarde de la base, récupération de la dernière version, reconstruction, contrôle de santé et retour automatique à la version précédente en cas d'échec ; les données restent dans le volume `cybersafe-data`). Pour que cela se fasse tout seul à chaque fusion sur GitHub, voir §2 bis.
 
 > Test local sans domaine : `docker compose up -d --build` puis http://localhost:3000 (fichier `docker-compose.yml`).
+
+## 2 bis. Mise en ligne automatique depuis GitHub (option A)
+
+Une fois en place, chaque pull request fusionnée dans `main` part toute seule sur le serveur, après que les tests sont passés (workflow `.github/workflows/deploy.yml`, qui lance `scripts/deploy.sh` sur le serveur). Si la nouvelle version ne répond pas, le serveur revient à la précédente et GitHub affiche l'échec en rouge.
+
+**Sur le serveur (une fois)**
+
+1. Donnez au serveur le droit de **lire** le dépôt privé avec une *clé de déploiement* :
+   ```bash
+   ssh-keygen -t ed25519 -f ~/.ssh/github_cybersafe -N ""
+   cat ~/.ssh/github_cybersafe.pub          # à copier
+   printf 'Host github.com
+  IdentityFile ~/.ssh/github_cybersafe
+' >> ~/.ssh/config
+   ```
+   Sur GitHub : dépôt → **Settings → Deploy keys → Add deploy key**, collez la clé, **ne cochez pas** « Allow write access ».
+2. Clonez le dépôt et lancez une première fois :
+   ```bash
+   git clone git@github.com:Taumi-Cybe/cybersafe-ecoles.git cybersafe && cd cybersafe
+   cp .env.example .env && nano .env
+   FORCE=1 ./scripts/deploy.sh
+   ```
+   L'utilisateur doit pouvoir lancer Docker sans `sudo` (`sudo usermod -aG docker $USER`, puis se reconnecter).
+
+**Une clé pour que GitHub se connecte au serveur**
+
+3. Sur votre ordinateur : `ssh-keygen -t ed25519 -f cybersafe_actions -N ""`. Ajoutez le contenu de `cybersafe_actions.pub` à la fin du fichier `~/.ssh/authorized_keys` **du serveur**.
+4. Toujours sur votre ordinateur : `ssh-keyscan -H ADRESSE_DU_SERVEUR` (copiez le résultat : c'est l'empreinte du serveur, elle évite de se connecter à un imposteur).
+
+**Sur GitHub** : dépôt → **Settings → Secrets and variables → Actions**
+
+| Onglet | Nom | Valeur |
+|---|---|---|
+| Secrets | `DEPLOY_HOST` | adresse IP ou nom du serveur |
+| Secrets | `DEPLOY_USER` | utilisateur SSH du serveur |
+| Secrets | `DEPLOY_SSH_KEY` | contenu **complet** du fichier `cybersafe_actions` (clé privée) |
+| Secrets | `DEPLOY_KNOWN_HOSTS` | résultat de l'étape 4 |
+| Variables | `APP_URL` | `https://ecoles.mon-domaine.fr` (contrôle final depuis Internet) |
+| Variables | `DEPLOY_PATH` | dossier du dépôt sur le serveur, si ce n'est pas `~/cybersafe` |
+| Variables | `DEPLOY_SSH_PORT` | port SSH, si ce n'est pas 22 |
+
+5. Testez : onglet **Actions → Deploy → Run workflow**. Supprimez ensuite `cybersafe_actions` de votre ordinateur ou rangez-le en lieu sûr.
+
+Tant que ces secrets ne sont pas définis, le workflow ne fait rien (simple note « non configurée »). Ne modifiez pas les fichiers du dépôt directement sur le serveur : le script refuse alors la mise à jour pour ne rien écraser (le fichier `.env`, lui, n'est pas concerné).
 
 ## 3. Option B : plateforme gérée
 
