@@ -64,7 +64,7 @@ L'objectif est d'obtenir de vrais retours et une première référence, avant de
 
 **Recrutement** : un lycée (idéalement une classe de SNT ou de STI2D) et une formation du supérieur (BTS SIO, BUT Réseaux et Télécoms, licence informatique). Passez par votre réseau : anciens enseignants, collègues, la DANE (Délégation académique au numérique éducatif) de votre académie.
 
-**Conditions** : accès gratuit pendant le pilote (prolongez l'essai depuis la base ou proposez un tarif « pilote » écrit dans un devis à 0 €), en échange d'un point d'étape toutes les 2 semaines et d'un bilan écrit.
+**Conditions** : accès gratuit pendant le pilote, en échange d'un point d'étape toutes les 2 semaines et d'un bilan écrit. Sur `/owner.html` → **Établissements** → **Gérer** : prolongez l'essai (par exemple 60 jours), relevez la limite d'élèves si les classes dépassent 50 élèves, et notez le contact et les conditions dans la note interne. Pour un partenariat plus long, utilisez **Accès offert** (une formule pendant quelques mois, sans facture).
 
 | Semaine | Action |
 |---|---|

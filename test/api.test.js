@@ -719,3 +719,152 @@ test('vérification de la configuration de production', () => {
   assert.ok(checkConfig({ APP_URL: 'http://x.fr' }).errors.some(e => /https/.test(e)));
   assert.ok(checkConfig({ BANK_IBAN: 'pas un iban' }).errors.some(e => /IBAN/.test(e)));
 });
+
+test('suppression d\'un établissement par sa direction : tout est effacé sauf les factures, les autres intacts', async () => {
+  const TOK = 'jeton-proprietaire-1234567890';
+  const ctx = boot({ OWNER_TOKEN: TOK });
+  const own = (method, u, b) => fetch(ctx.base + u, { method, headers: { Authorization: 'Bearer ' + TOK, 'Content-Type': 'application/json' }, body: b ? JSON.stringify(b) : undefined });
+  try {
+    const A = await school(ctx, 'supp'), B = await school(ctx, 'garde');
+    const fill = async adm => {
+      const c = (await adm.post('/api/classes', { name: 'C1', level: 'lycee' })).data;
+      const st = (await adm.post('/api/users', { role: 'student', name: 'Élève', email: 'e' + Math.random().toString(36).slice(2, 8), class_id: c.id })).data;
+      await adm.post('/api/assignments', { class_id: c.id, title: 'Devoir', kind: 'text', due_at: new Date(Date.now() + 864e5).toISOString() });
+      await adm.post('/api/courses', { title: 'Mon cours', summary: 's', category: 'X', duration: 10, published: true, pages: [{ title: 'P', text: 'Texte' }], questions: [{ text: 'Q ?', options: ['a', 'b'], answer: 0 }] });
+      const s = ctx.client(); await s.post('/api/login', { email: st.login || st.email, password: st.password });
+      const m = (await s.get('/api/modules')).data[0]; await s.post(`/api/modules/${m.id}/submit`, { answers: {} });
+      return { c, st };
+    };
+    const a = await fill(A.admin); await fill(B.admin);
+    const o = (await A.admin.post('/api/billing/order', { plan: 'ecole', billing_name: 'Lycée supp', billing_address: 'Lyon' })).data;
+    await own('POST', `/api/owner/orders/${o.id}/paid`, {});
+    const count = (t, sid) => ctx.db.prepare(`SELECT COUNT(*) n FROM ${t} WHERE school_id=?`).get(sid).n;
+    // contrôles
+    assert.equal((await A.admin.del('/api/school')).status, 400, 'mot de passe requis');
+    const del = (b) => fetch(ctx.base + '/api/school', { method: 'DELETE', headers: { 'Content-Type': 'application/json', Cookie: A.admin.cookie() }, body: JSON.stringify(b) });
+    assert.equal((await del({ password: 'motdepasse1', confirm: 'Autre nom' })).status, 400, 'nom à recopier');
+    assert.equal((await del({ password: 'mauvais', confirm: 'Établissement supp' })).status, 400);
+    const t = ctx.client(); const prof = (await A.admin.post('/api/users', { role: 'teacher', name: 'P', email: 'prof.supp' })).data;
+    await t.post('/api/login', { email: 'prof.supp', password: prof.password });
+    assert.equal((await t.del('/api/school')).status, 403, 'réservé à la direction');
+    const r = await del({ password: 'motdepasse1', confirm: '  établissement SUPP ' });
+    assert.equal(r.status, 200);
+    for (const tb of ['users', 'classes', 'assignments', 'modules']) assert.equal(count(tb, A.schoolId), 0, tb + ' vidé');
+    assert.equal(ctx.db.prepare("SELECT COUNT(*) n FROM progress p WHERE p.user_id NOT IN (SELECT id FROM users)").get().n, 0, 'aucune progression orpheline');
+    assert.equal(ctx.db.prepare("SELECT COUNT(*) n FROM submissions WHERE user_id NOT IN (SELECT id FROM users)").get().n, 0);
+    const sch = ctx.db.prepare('SELECT * FROM schools WHERE id=?').get(A.schoolId);
+    assert.equal(sch.status, 'deleted'); assert.equal(sch.director_name, null);
+    const ord = ctx.db.prepare('SELECT * FROM orders WHERE school_id=?').get(A.schoolId);
+    assert.ok(ord.invoice_number, 'facture conservée'); assert.equal(ord.contact_email, null, 'e-mail de contact effacé');
+    assert.equal((await own('GET', `/api/owner/orders/${o.id}/invoice.pdf`)).status, 200, 'facture toujours téléchargeable par le propriétaire');
+    assert.equal((await ctx.client().post('/api/login', { email: 'dir-supp@test.fr', password: 'motdepasse1' })).status, 401);
+    assert.equal((await t.get('/api/modules')).status, 401, 'sessions des comptes supprimés invalides');
+    assert.equal((await A.admin.get('/api/me')).status, 401, 'session de la direction invalide');
+    // l'autre établissement est intact
+    assert.ok(count('users', B.schoolId) >= 2); assert.equal(count('modules', B.schoolId), 1); assert.equal((await B.admin.get('/api/dashboard')).status, 200);
+    // l'adresse peut resservir
+    assert.equal((await ctx.client().post('/api/register-school', { school: 'Nouveau', type: 'lycee', name: 'D', email: 'dir-supp@test.fr', password: 'motdepasse1' })).status, 200);
+    const owners = await (await own('GET', '/api/owner/schools')).json();
+    assert.ok(!owners.some(x => x.id === A.schoolId), 'établissement supprimé absent de la liste');
+  } finally { ctx.close(); }
+});
+
+test('suppression refusée tant qu\'un abonnement carte est en cours', async () => {
+  const ctx = boot();
+  try {
+    const { admin, schoolId } = await school(ctx, 'carte');
+    ctx.db.prepare("UPDATE schools SET status='active', plan='ecole', stripe_subscription_id='sub_1', period_end=? WHERE id=?").run(new Date(Date.now() + 1e10).toISOString(), schoolId);
+    const r = await fetch(ctx.base + '/api/school', { method: 'DELETE', headers: { 'Content-Type': 'application/json', Cookie: admin.cookie() }, body: JSON.stringify({ password: 'motdepasse1', confirm: 'Établissement carte' }) });
+    assert.equal(r.status, 409);
+    assert.equal((await admin.get('/api/billing')).data.auto_renew, true);
+  } finally { ctx.close(); }
+});
+
+test('maintenance : avertissement 7 jours avant, suppression après le délai, abonnés et payeurs Stripe épargnés', async () => {
+  const { runMaintenance } = require('../purge');
+  const ctx = boot();
+  const sent = [];
+  const mailer = { purgeWarning: async (to, o) => { sent.push({ to, ...o }); } };
+  const DAY = 864e5, iso = ms => new Date(ms).toISOString();
+  try {
+    const old = await school(ctx, 'vieux'), soon = await school(ctx, 'bientot'), fresh = await school(ctx, 'actif'), stripeS = await school(ctx, 'stripe');
+    const set = (id, sql, ...a) => ctx.db.prepare(`UPDATE schools SET ${sql} WHERE id=?`).run(...a, id);
+    set(old.schoolId, 'trial_ends_at=?', iso(Date.now() - 40 * DAY));                 // essai fini il y a 40 j → supprimé
+    set(soon.schoolId, 'trial_ends_at=?', iso(Date.now() - 26 * DAY));                // fin il y a 26 j → avertissement (suppression dans 4 j)
+    set(fresh.schoolId, "status='active', plan='ecole', period_end=?", iso(Date.now() + 100 * DAY));
+    set(stripeS.schoolId, "status='active', plan='ecole', period_end=?, stripe_subscription_id='sub_vivant'", iso(Date.now() - 60 * DAY));
+    const stripe = { subscriptions: { retrieve: async () => ({ status: 'active' }) } };
+    const r = await runMaintenance({ db: ctx.db, env: {}, mailer, stripe, appUrl: 'https://x.fr' });
+    assert.deepEqual(r.deleted, [old.schoolId]);
+    assert.deepEqual(r.warned, [soon.schoolId]); assert.equal(sent[0].to, 'dir-bientot@test.fr');
+    assert.deepEqual(r.skipped, [stripeS.schoolId], 'abonné Stripe actif jamais supprimé');
+    assert.equal(ctx.db.prepare("SELECT status FROM schools WHERE id=?").get(old.schoolId).status, 'deleted');
+    assert.equal(ctx.db.prepare("SELECT status FROM schools WHERE id=?").get(fresh.schoolId).status, 'active');
+    // pas de second avertissement pour la même date
+    const r2 = await runMaintenance({ db: ctx.db, env: {}, mailer, stripe });
+    assert.deepEqual(r2.warned, []); assert.equal(sent.length, 1);
+    // la direction voit la date de suppression
+    const b = (await soon.admin.get('/api/billing')).data;
+    assert.ok(b.purge_at && Math.abs(Date.parse(b.purge_at) - (Date.now() + 4 * DAY)) < DAY);
+    // désactivable
+    set(soon.schoolId, 'trial_ends_at=?', iso(Date.now() - 90 * DAY));
+    assert.deepEqual((await runMaintenance({ db: ctx.db, env: { AUTO_PURGE: 'off' }, mailer, stripe })).deleted, []);
+    // devis de plus de 3 ans sans suite effacés, gagnés conservés
+    ctx.db.prepare("INSERT INTO quotes (org,name,email,status,created_at) VALUES ('A','a','a@a.fr','perdu','2022-01-01 10:00:00'),('B','b','b@b.fr','gagné','2022-01-01 10:00:00'),('C','c','c@c.fr','nouveau',CURRENT_TIMESTAMP)").run();
+    const r3 = await runMaintenance({ db: ctx.db, env: {}, mailer, stripe });
+    assert.equal(r3.quotes, 1); assert.equal(ctx.db.prepare('SELECT COUNT(*) n FROM quotes').get().n, 2);
+  } finally { ctx.close(); }
+});
+
+test('propriétaire : pilotes (essai prolongé, limite d\'élèves), accès offert, note', async () => {
+  const TOK = 'jeton-proprietaire-1234567890';
+  const ctx = boot({ OWNER_TOKEN: TOK });
+  const own = (method, u, b) => fetch(ctx.base + u, { method, headers: { Authorization: 'Bearer ' + TOK, 'Content-Type': 'application/json' }, body: b ? JSON.stringify(b) : undefined });
+  try {
+    const { admin, schoolId } = await school(ctx, 'pilote');
+    assert.equal((await fetch(ctx.base + '/api/owner/schools')).status, 401);
+    let list = await (await own('GET', '/api/owner/schools')).json();
+    assert.equal(list.length, 1); assert.equal(list[0].state, 'trial'); assert.equal(list[0].limit, 50); assert.equal(list[0].admin_email, 'dir-pilote@test.fr');
+    // essai terminé → rouvert pour 60 jours avec 120 élèves
+    ctx.db.prepare('UPDATE schools SET trial_ends_at=? WHERE id=?').run(new Date(Date.now() - 1000).toISOString(), schoolId);
+    assert.equal((await admin.get('/api/dashboard')).status, 402);
+    assert.equal((await own('POST', `/api/owner/schools/${schoolId}/trial`, { days: 400 })).status, 400);
+    assert.equal((await own('POST', `/api/owner/schools/${schoolId}/trial`, {})).status, 400);
+    const t = await own('POST', `/api/owner/schools/${schoolId}/trial`, { days: 60, limit: 120 });
+    assert.equal(t.status, 200); const tb = await t.json();
+    assert.equal(tb.state, 'trial'); assert.equal(tb.limit, 120);
+    assert.ok(Math.abs(Date.parse(tb.ends_at) - Date.now() - 60 * 864e5) < 864e5);
+    assert.equal((await admin.get('/api/dashboard')).status, 200, 'accès rétabli');
+    const c = (await admin.post('/api/classes', { name: 'Pilote', level: 'lycee' })).data;
+    const imp = await admin.post('/api/users/import', { class_id: c.id, rows: Array.from({ length: 60 }, (_, i) => ({ name: `Élève Pilote ${i}` })) });
+    assert.equal(imp.status, 200, 'plus de 50 élèves autorisés pendant le pilote');
+    // accès offert 3 mois
+    assert.equal((await own('POST', `/api/owner/schools/${schoolId}/grant`, { plan: 'academie', months: 3 })).status, 400);
+    const g = await (await own('POST', `/api/owner/schools/${schoolId}/grant`, { plan: 'etablissement', months: 3 })).json();
+    assert.equal(g.state, 'active'); assert.equal(g.plan, 'etablissement'); assert.equal(g.auto_renew, false);
+    assert.equal((await own('POST', `/api/owner/schools/${schoolId}/trial`, { days: 10 })).status, 409, 'pas d\'essai par-dessus un abonnement');
+    const b = (await admin.get('/api/billing')).data; assert.equal(b.auto_renew, false); assert.equal(b.purge_at, null);
+    // un virement payé ensuite s'ajoute à la suite de l'accès offert
+    const o = (await admin.post('/api/billing/order', { plan: 'etablissement', billing_name: 'Lycée pilote', billing_address: 'Paris' })).data;
+    await own('POST', `/api/owner/orders/${o.id}/paid`, {});
+    const b2 = (await admin.get('/api/billing')).data;
+    assert.ok((Date.parse(b2.ends_at) - Date.parse(b.ends_at)) / 864e5 > 364);
+    // note interne
+    assert.equal((await own('PUT', `/api/owner/schools/${schoolId}/note`, { note: 'Pilote SNT, Mme X' })).status, 200);
+    list = await (await own('GET', '/api/owner/schools')).json(); assert.equal(list[0].note, 'Pilote SNT, Mme X');
+    assert.equal((await own('POST', '/api/owner/schools/9999/grant', { plan: 'ecole', months: 1 })).status, 404);
+  } finally { ctx.close(); }
+});
+
+test('un compte supprimé perd sa session immédiatement', async () => {
+  const ctx = boot();
+  try {
+    const { admin } = await school(ctx, 'sess');
+    const c = (await admin.post('/api/classes', { name: 'C', level: 'lycee' })).data;
+    const st = (await admin.post('/api/users', { role: 'student', name: 'Léo', email: 'leo.sess', class_id: c.id })).data;
+    const s = ctx.client(); await s.post('/api/login', { email: 'leo.sess', password: st.password });
+    assert.equal((await s.get('/api/modules')).status, 200);
+    assert.equal((await admin.del('/api/users/' + st.id)).status, 200);
+    assert.equal((await s.get('/api/modules')).status, 401);
+  } finally { ctx.close(); }
+});

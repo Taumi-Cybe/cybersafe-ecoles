@@ -211,16 +211,18 @@
     const live = bill.state === 'active' || bill.state === 'past_due';
     const status = `<section class="card"><div class="toolbar"><h2>${STATE[bill.state] || 'Abonnement'}</h2>${bill.can_manage ? `<button class="btn secondary sm" id="portal">Gérer l'abonnement et les factures</button>` : ''}</div>
       <p class="mute">${bill.state === 'trial' ? `Votre essai se termine le <b>${fmtDate(bill.ends_at)}</b> (${daysLeft(bill.ends_at)} jours). Pendant l'essai : ${bill.limit} élèves maximum.`
-        : live ? `Formule <b>${esc(bill.plan_name || '')}</b>, valable jusqu'au <b>${fmtDate(bill.ends_at)}</b>${bill.cancel_at_period_end ? ' (non renouvelée).' : ', renouvelée automatiquement.'}`
+        : live ? `Formule <b>${esc(bill.plan_name || '')}</b>, valable jusqu'au <b>${fmtDate(bill.ends_at)}</b>${bill.cancel_at_period_end ? ' (non renouvelée).' : bill.auto_renew ? ', renouvelée automatiquement.' : '. Pas de renouvellement automatique : demandez un nouveau devis avant l\'échéance.'}`
         : 'L\'accès est suspendu. Choisissez une formule pour retrouver immédiatement vos classes et vos résultats.'}</p>
       ${bill.limit ? `<div class="seats"><div class="meter"><i style="width:${Math.min(100, 100 * bill.students / bill.limit)}%"></i></div><span>${bill.students} / ${bill.limit} élèves</span></div>` : `<p class="note">${bill.students} élève${bill.students > 1 ? 's' : ''} enregistré${bill.students > 1 ? 's' : ''}.</p>`}</section>`;
-    const showPlans = !live || bill.cancel_at_period_end;
+    const showPlans = !live || bill.cancel_at_period_end || (!bill.auto_renew && daysLeft(bill.ends_at) <= 60);
+    const cardOk = bill.can_pay && (!live || bill.cancel_at_period_end);
+    const purgeNote = bill.purge_at ? `<p class="notice warn" role="status">Sans nouvelle formule, toutes les données de l'établissement seront <b>définitivement supprimées le ${fmtDate(bill.purge_at)}</b>. Exportez-les ci-dessous si vous souhaitez les garder.</p>` : '';
     const cards = showPlans ? `<div class="bgrid">${P.plans.map(p => `<article class="bplan ${p.popular ? 'pop' : ''}"><h3>${esc(p.name)}</h3><p class="mute">${esc(p.description)}</p>
       <div class="bprice">${p.price_cents ? `<b>${money(p.price_cents, P.currency)}</b> <span>/ an HT</span>` : '<b>Sur devis</b>'}</div>
       <ul>${p.features.map(f => `<li>${icon('check', 15, 2.2)}<span>${esc(f)}</span></li>`).join('')}</ul>
       ${p.contact ? `<button type="button" class="btn secondary block" data-quote>Demander un devis</button>`
-        : `${bill.can_pay ? `<button class="btn block" data-plan="${p.id}">Payer par carte</button>` : ''}
-          <button type="button" class="btn ${bill.can_pay ? 'secondary' : ''} block" data-order="${p.id}">Virement ou mandat administratif</button>`}</article>`).join('')}</div>
+        : `${cardOk ? `<button class="btn block" data-plan="${p.id}">Payer par carte</button>` : ''}
+          <button type="button" class="btn ${cardOk ? 'secondary' : ''} block" data-order="${p.id}">Virement ou mandat administratif</button>`}</article>`).join('')}</div>
       <p class="note">${esc(P.note)} Établissements publics : le virement sur devis (bon de commande, mandat administratif) est accepté, l'accès est activé à réception du paiement.</p>` : '';
     const O = await api('/api/billing/orders').catch(() => ({ orders: [] }));
     const OST = { pending: ['En attente de paiement', 'mid'], paid: ['Payée', 'good'], canceled: ['Annulée', ''] };
@@ -233,7 +235,10 @@
       ${O.orders.some(o => o.status === 'pending') ? `<p class="note">Virement à ${O.terms_days} jours, en indiquant le numéro du devis. L'abonnement démarre dès que le paiement est reçu, et la facture acquittée apparaît ici.</p>` : ''}</section>` : '';
     const exportCard = `<section class="card"><div class="toolbar"><div><h2>Vos données</h2><p class="mute">Téléchargez à tout moment l'ensemble des données de l'établissement : classes, comptes, résultats, devoirs, appréciations et cours créés (format JSON, sans les mots de passe).</p></div>
       <a class="btn secondary sm" href="/api/export" download>${icon('download', 16)} Exporter toutes les données</a></div></section>`;
-    pane.innerHTML = status + cards + '<div id="bmsg"></div>' + ordersCard + exportCard;
+    const dangerCard = `<section class="card danger-zone"><div class="toolbar"><div><h2>Supprimer l'établissement</h2><p class="mute">Efface définitivement les classes, les comptes (direction comprise), les résultats, les devoirs et les cours créés. Les factures déjà émises sont conservées, comme l'exige la loi. ${bill.purge_at ? '' : `Sans abonnement, cette suppression a lieu automatiquement ${bill.retention_days} jours après la fin de l'accès.`}</p></div>
+      <button type="button" class="btn danger sm" id="delschool">Supprimer…</button></div></section>`;
+    pane.innerHTML = status.replace('</section>', purgeNote + '</section>') + cards + '<div id="bmsg"></div>' + ordersCard + exportCard + dangerCard;
+    $('#delschool').onclick = () => deleteSchoolDialog(bill);
     const go = async (path, body) => { try { const r = await api(path, 'POST', body); location.href = r.url; } catch (x) { if (!x.handled) $('#bmsg').innerHTML = `<p class="notice warn" role="alert">${esc(x.message)}</p>`; } };
     if ($('#portal')) $('#portal').onclick = () => go('/api/billing/portal');
     pane.querySelectorAll('[data-quote]').forEach(b => b.onclick = () => openQuote({ org: me.school || '', name: me.name }));
@@ -243,6 +248,32 @@
       if (!await confirmBox('Annuler ce devis ?', 'Le devis ne pourra plus être réglé. Vous pourrez en créer un nouveau.', 'Annuler le devis')) return;
       try { await api(`/api/billing/orders/${b.dataset.ocancel}/cancel`, 'POST'); adminView('billing'); } catch (x) { if (!x.handled) toast(x.message); }
     });
+  }
+
+  // Suppression définitive : mot de passe + nom recopié, après rappel de l'export.
+  function deleteSchoolDialog(bill) {
+    const d = document.createElement('dialog'); d.className = 'dlg';
+    d.innerHTML = `<form id="dsf"><h2>Supprimer définitivement l'établissement ?</h2>
+      <p>Toutes les données de <b>${esc(me.school || '')}</b> seront effacées <b>immédiatement et sans retour possible</b> : classes, comptes des élèves, des enseignants et de la direction, résultats, devoirs, appréciations, cours créés.</p>
+      <p class="mute">Pensez à <a href="/api/export" download>exporter vos données</a> avant. ${bill.auto_renew ? 'Résiliez d\'abord votre abonnement par carte.' : ''}</p>
+      ${field('ds1', `Recopiez le nom de l'établissement : <b>${esc(me.school || '')}</b>`, 'required autocomplete="off"')}
+      ${field('ds2', 'Votre mot de passe', 'type="password" required autocomplete="current-password"')}
+      <div class="err" id="dserr" role="alert"></div>
+      <div class="dlg-act"><button type="button" class="btn secondary sm" id="dsx">Annuler</button><button class="btn danger sm">Supprimer définitivement</button></div></form>`;
+    document.body.appendChild(d); d.showModal();
+    const close = () => { d.close(); d.remove(); };
+    d.querySelector('#dsx').onclick = close;
+    d.querySelector('#dsf').onsubmit = async e => {
+      e.preventDefault();
+      try {
+        await api('/api/school', 'DELETE', { confirm: d.querySelector('#ds1').value, password: d.querySelector('#ds2').value });
+        close(); me = null;
+        app.innerHTML = `<div class="container"><div class="card gate"><span class="gate-ic">${icon('check', 26, 2)}</span><h1>Établissement supprimé</h1>
+          <p class="mute">Toutes les données ont été effacées. Les sauvegardes qui les contiennent encore disparaissent sous 7 jours. Merci d'avoir utilisé CyberSafe Écoles.</p>
+          <p><a class="btn secondary" href="/">Retour à l'accueil</a></p></div></div>`;
+        const nav = document.getElementById('nav'); if (nav) nav.innerHTML = '';
+      } catch (x) { if (!x.handled) d.querySelector('#dserr').textContent = x.message; }
+    };
   }
 
   // Commande par virement : coordonnées de facturation, puis devis PDF à transmettre au service financier.

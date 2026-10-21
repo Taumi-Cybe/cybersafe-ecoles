@@ -70,6 +70,16 @@ ${cta ? `<p style="margin:26px 0 8px"><a href="${esc(cta.url)}" style="backgroun
         ${o.purchase_order ? `<p>Bon de commande : ${esc(o.purchase_order)}</p>` : ''}<p>Quand le virement arrive, marquez la commande comme payée : l'accès est activé pour un an et la facture est émise.</p>`,
       text: `${o.billing_name} a demandé le devis ${o.number} (formule ${o.plan_name}, ${o.amount} HT).`,
       cta: { label: 'Voir les commandes', url } }),
+    purgeWarning: (to, { name, school, date, url }) => send({
+      to, subject: `Vos données seront supprimées le ${date}`, title: 'Suppression prochaine de vos données',
+      html: `<p>Bonjour ${esc(name)},</p><p>L'accès de <b>${esc(school)}</b> à CyberSafe Écoles a pris fin. Comme prévu par nos conditions, ses données (classes, comptes, résultats, devoirs, cours créés) seront <b>définitivement supprimées le ${esc(date)}</b>.</p>
+        <p>D'ici là, vous pouvez <b>exporter toutes vos données</b> ou <b>choisir une formule</b> pour retrouver immédiatement votre espace, depuis l'onglet « Facturation ». Les factures déjà émises restent conservées.</p>`,
+      text: `Bonjour ${name},\nL'accès de ${school} a pris fin. Ses données seront définitivement supprimées le ${date}. Exportez-les ou choisissez une formule depuis l'onglet Facturation pour les conserver.`,
+      cta: { label: 'Exporter ou renouveler', url } }),
+    schoolDeleted: (to, { name, school }) => send({
+      to, subject: 'Établissement supprimé', title: 'Vos données ont été supprimées',
+      html: `<p>Bonjour ${esc(name)},</p><p>À votre demande, l'espace de <b>${esc(school)}</b> et toutes ses données (classes, comptes, résultats, devoirs, cours) ont été supprimés. Les sauvegardes qui les contiennent encore sont effacées sous 7 jours. Seules les factures émises sont conservées, comme l'exige la loi.</p><p>Merci d'avoir utilisé CyberSafe Écoles.</p>`,
+      text: `Bonjour ${name},\nÀ votre demande, l'espace de ${school} et toutes ses données ont été supprimés. Les sauvegardes sont effacées sous 7 jours. Seules les factures émises sont conservées.` }),
     orderPaid: (to, o, url) => send({
       to, subject: `Paiement reçu : abonnement activé (${o.invoice_number})`, title: 'Merci, votre abonnement est actif',
       html: `<p>Nous avons bien reçu votre règlement pour la commande <b>${esc(o.number)}</b>. L'abonnement de votre établissement (formule <b>${esc(o.plan_name)}</b>) est actif jusqu'au <b>${esc(o.until)}</b>.</p>

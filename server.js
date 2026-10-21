@@ -13,6 +13,7 @@ const report = require('./report');
 const { createMailer } = require('./mailer');
 const { company, publicInfo } = require('./company');
 const invoice = require('./invoice');
+const purge = require('./purge');
 
 const LEVELS = ['lycee', 'superieur'];   // niveaux proposés (voir content.js)
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -46,7 +47,7 @@ function createApp(opts = {}) {
   const sweep = setInterval(() => { const now = Date.now(); for (const [k, b] of buckets) if (b.reset < now) buckets.delete(k); }, 600000); sweep.unref();
 
   const app = express();
-  app.locals.db = db; app.locals.billing = billing; app.locals.mailer = mailer; app.locals.dbFile = dbFile; app.locals.sweep = sweep;
+  app.locals.db = db; app.locals.stripe = stripe; app.locals.billing = billing; app.locals.mailer = mailer; app.locals.dbFile = dbFile; app.locals.sweep = sweep;
   app.disable('x-powered-by');
   if (prod || env.TRUST_PROXY) app.set('trust proxy', Number(env.TRUST_PROXY ?? 1));
 
@@ -84,6 +85,10 @@ function createApp(opts = {}) {
   const auth = roles => (req, res, next) => {
     let u;
     try { u = jwt.verify(req.cookies.token, secret); } catch { return res.status(401).json({ error: 'Non connecté' }); }
+    // Un compte supprimé (ou son établissement) perd l'accès immédiatement, sans attendre l'expiration de la session.
+    const cur = db.prepare('SELECT role, school_id FROM users WHERE id=?').get(u.id);
+    if (!cur || cur.school_id !== u.school_id) return res.clearCookie('token').status(401).json({ error: 'Non connecté' });
+    u.role = cur.role;
     if (roles && !roles.includes(u.role)) return res.status(403).json({ error: 'Accès refusé' });
     req.user = u; next();
   };
@@ -182,7 +187,25 @@ function createApp(opts = {}) {
     plans: plans.PLANS.map(({ id, name, price_cents, students, description, features, popular, contact }) => ({ id, name, price_cents, students, description, features, popular: !!popular, contact: !!contact })),
     currency: plans.CURRENCY, trial_days: plans.TRIAL_DAYS, note: plans.PRICE_NOTE, contact_email: env.CONTACT_EMAIL || ''
   }));
-  app.get('/api/billing', auth(['admin']), (req, res) => res.json(billing.summary(billing.getSchool(req.user.school_id))));
+  app.get('/api/billing', auth(['admin']), (req, res) => {
+    const s = billing.getSchool(req.user.school_id);
+    res.json({ ...billing.summary(s), purge_at: purge.purgeAt(s, env), retention_days: purge.retentionDays(env) });
+  });
+  // Suppression définitive de l'établissement par sa direction (mot de passe + nom de l'établissement recopié).
+  app.delete('/api/school', auth(['admin']), wrap(async (req, res) => {
+    const s = billing.getSchool(req.user.school_id), b = req.body || {};
+    if (rate('del:' + req.user.id, 5, 900000)) return res.status(429).json({ error: 'Trop de tentatives. Réessayez dans 15 minutes.' });
+    const u = db.prepare('SELECT * FROM users WHERE id=?').get(req.user.id);
+    if (!(await verifyPassword(String(b.password ?? ''), u.password_hash))) return res.status(400).json({ error: 'Mot de passe incorrect.' });
+    if (norm(b.confirm) !== norm(s.name)) return res.status(400).json({ error: 'Recopiez exactement le nom de l\'établissement pour confirmer.' });
+    if (s.stripe_subscription_id && (s.status === 'active' || s.status === 'past_due') && !s.cancel_at_period_end)
+      return res.status(409).json({ error: 'Un abonnement par carte est en cours : résiliez-le d\'abord avec « Gérer l\'abonnement », puis revenez supprimer l\'établissement.' });
+    const to = EMAIL.test(u.email) ? u.email : null;
+    purge.deleteSchool(db, s.id);
+    console.log(`Établissement n°${s.id} supprimé par sa direction.`);
+    if (to) mailer.schoolDeleted(to, { name: u.name, school: s.name }).catch(() => {});
+    res.clearCookie('token').json({ ok: true });
+  }));
   app.post('/api/billing/checkout', auth(['admin']), wrap(async (req, res) => {
     const me = db.prepare('SELECT email FROM users WHERE id=?').get(req.user.id);
     res.json({ url: await billing.checkout(billing.getSchool(req.user.school_id), me.email, String(req.body?.plan || ''), baseUrl(req)) });
@@ -615,6 +638,54 @@ function createApp(opts = {}) {
     orders: db.prepare("SELECT status, COUNT(*) n, SUM(amount_cents) cents FROM orders GROUP BY status").all()
   }));
 
+  /* Établissements : pilotes, essais prolongés, accès offerts, notes internes */
+  app.get('/api/owner/schools', owner, (req, res) => {
+    const rows = db.prepare(`SELECT s.*, (SELECT COUNT(*) FROM users u WHERE u.school_id=s.id AND u.role='student') students,
+      (SELECT COUNT(*) FROM users u WHERE u.school_id=s.id AND u.role='teacher') teachers,
+      (SELECT email FROM users u WHERE u.school_id=s.id AND u.role='admin' ORDER BY id LIMIT 1) admin_email
+      FROM schools s WHERE s.status <> 'deleted' ORDER BY s.id DESC LIMIT 1000`).all();
+    res.json(rows.map(s => {
+      const a = billing.summary(s);
+      return { id: s.id, name: s.name, type: s.type, created_at: s.created_at, students: s.students, teachers: s.teachers, admin_email: s.admin_email,
+        state: a.state, allowed: a.allowed, ends_at: a.ends_at, plan: a.plan, plan_name: a.plan_name, limit: a.limit, auto_renew: a.auto_renew,
+        trial_limit: s.trial_limit, note: s.owner_note || '', purge_at: purge.purgeAt(s, env) };
+    }));
+  });
+  const ownerSchool = req => { const s = billing.getSchool(Number(req.params.id)); return s && s.status !== 'deleted' ? s : null; };
+  // Prolonger (ou rouvrir) l'essai gratuit, et/ou changer le nombre d'élèves autorisés pendant l'essai.
+  app.post('/api/owner/schools/:id/trial', owner, (req, res) => {
+    const s = ownerSchool(req); if (!s) return res.status(404).json({ error: 'Établissement introuvable.' });
+    const days = Math.round(Number(req.body?.days) || 0), lim = req.body?.limit === '' || req.body?.limit == null ? undefined : Math.round(Number(req.body.limit));
+    if (days < 0 || days > 365) return res.status(400).json({ error: 'Durée : de 0 à 365 jours.' });
+    if (lim !== undefined && (!(lim >= 1) || lim > 100000)) return res.status(400).json({ error: 'Limite d\'élèves invalide.' });
+    if (!days && lim === undefined) return res.status(400).json({ error: 'Rien à modifier.' });
+    if (s.status !== 'trial' && days) {
+      const a = billing.summary(s);
+      if (a.allowed) return res.status(409).json({ error: 'Cet établissement a un abonnement en cours : utilisez « Accès offert » pour le prolonger.' });
+    }
+    const base = Math.max(Date.now(), Date.parse(s.trial_ends_at) || 0);
+    if (days) db.prepare("UPDATE schools SET status='trial', trial_ends_at=? WHERE id=?").run(new Date(base + days * DAY).toISOString(), s.id);
+    if (lim !== undefined) db.prepare('UPDATE schools SET trial_limit=? WHERE id=?').run(lim, s.id);
+    res.json(billing.summary(billing.getSchool(s.id)));
+  });
+  // Accès offert (pilote, partenariat, geste commercial) : formule active pendant N mois, sans paiement ni facture.
+  app.post('/api/owner/schools/:id/grant', owner, (req, res) => {
+    const s = ownerSchool(req); if (!s) return res.status(404).json({ error: 'Établissement introuvable.' });
+    const plan = plans.PLANS.find(p => p.id === req.body?.plan && p.students), months = Math.round(Number(req.body?.months) || 0);
+    if (!plan) return res.status(400).json({ error: 'Formule inconnue.' });
+    if (months < 1 || months > 36) return res.status(400).json({ error: 'Durée : de 1 à 36 mois.' });
+    if (s.stripe_subscription_id && (s.status === 'active' || s.status === 'past_due') && !s.cancel_at_period_end)
+      return res.status(409).json({ error: 'Cet établissement paie par carte (Stripe) : modifiez son abonnement depuis Stripe.' });
+    const cur = (s.status === 'active' || s.status === 'past_due') ? Date.parse(s.period_end) || 0 : 0;
+    const end = new Date(Math.max(Date.now(), cur)); end.setMonth(end.getMonth() + months);
+    db.prepare("UPDATE schools SET status='active', plan=?, period_end=?, cancel_at_period_end=0 WHERE id=?").run(plan.id, end.toISOString(), s.id);
+    console.log(`Accès offert : établissement n°${s.id}, formule ${plan.id}, ${months} mois.`);
+    res.json(billing.summary(billing.getSchool(s.id)));
+  });
+  app.put('/api/owner/schools/:id/note', owner, (req, res) => {
+    const s = ownerSchool(req); if (!s) return res.status(404).json({ error: 'Établissement introuvable.' });
+    db.prepare('UPDATE schools SET owner_note=? WHERE id=?').run(text(req.body?.note, 2000) || null, s.id); res.json({ ok: true });
+  });
   app.get('/api/owner/orders', owner, (req, res) => res.json(db.prepare(`SELECT o.*, s.name school_name, s.type school_type FROM orders o JOIN schools s ON s.id=o.school_id ORDER BY o.id DESC LIMIT 500`).all().map(orderView)));
   // Encaissement constaté : l'accès est prolongé d'un an (à partir de l'échéance en cours si elle est future) et la facture est numérotée.
   app.post('/api/owner/orders/:id/paid', owner, (req, res) => {
@@ -792,8 +863,9 @@ if (require.main === module) {
     for (const m of [...errors, ...warnings]) console.warn('Configuration : ' + m);
   }
   const stopBackups = startBackups(db, env.BACKUP_DIR || path.join(path.dirname(dbFile), 'backups'));
+  const stopMaintenance = purge.startMaintenance({ db, env, mailer: app.locals.mailer, stripe: app.locals.stripe, appUrl: (env.APP_URL || '').replace(/\/$/, '') });
   const server = app.listen(Number(env.PORT) || 3000, () => console.log(`CyberSafe Écoles prête sur le port ${server.address().port}`));
-  const bye = () => { stopBackups(); server.close(() => { try { db.close(); } catch {} process.exit(0); }); setTimeout(() => process.exit(0), 8000).unref(); };
+  const bye = () => { stopBackups(); stopMaintenance(); server.close(() => { try { db.close(); } catch {} process.exit(0); }); setTimeout(() => process.exit(0), 8000).unref(); };
   process.on('SIGTERM', bye); process.on('SIGINT', bye);
 }
 module.exports = { createApp };

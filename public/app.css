@@ -228,3 +228,4 @@ a.btn{text-decoration:none}
 .row-act{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end}
 .btn.ghost{background:transparent;color:var(--mute);border-color:transparent}.btn.ghost:hover:not(:disabled){color:var(--ink);background:var(--bg)}
 .bplan .btn+.btn{margin-top:8px}
+.danger-zone{border-color:#f1c4cc}.danger-zone h2{color:var(--bad)}
