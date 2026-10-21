@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CyberSafe Écoles</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23d9480f' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/app.css">
+<link rel="stylesheet" href="/site.css">
+<link rel="stylesheet" href="/campus.css">
+<script src="/icons.js"></script>
+<script src="/vendor/globe.gl.min.js"></script>
+<script src="/vendor/lenis.min.js"></script>
+<script src="/land-dots.js"></script>
+<script src="/sample.js"></script>
+<script src="/landing.js"></script>
+<script src="/student.js"></script>
+<script src="/play.js"></script>
+<script src="/campus.js"></script>
+<script src="/admin.js"></script>
+<script src="/staff.js"></script>
+<script src="/quote.js"></script>
+<script src="/account.js"></script>
+<script src="/site.js"></script>
+</head>
+<body>
+<header class="top"><div class="top-in"><div class="brand" id="brand"></div><div id="nav"></div></div></header>
+<main id="app"></main>
+<script>
+const $=s=>document.querySelector(s), app=$('#app');
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const LV={lycee:'Lycée',superieur:'Université / Supérieur'};
+const ROLE={admin:'Établissement',teacher:'Enseignant',student:'Élève'};
+let me=null, globeCtl=null;
+
+// Appel à l'API. 401 : session expirée. 402 : abonnement inactif (traité ici, l'erreur est marquée « handled »).
+async function api(url,method='GET',body){
+  let r;
+  try{r=await fetch(url,{method,headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined})}
+  catch{const e=new Error('Connexion impossible. Vérifiez votre réseau.');throw e}
+  const d=await r.json().catch(()=>({}));
+  if(r.ok)return d;
+  const e=Object.assign(new Error(d.error||'Une erreur est survenue.'),{status:r.status,code:d.code,data:d});
+  if(r.status===401&&me&&url!=='/api/login'){me=null;e.handled=true;render();}
+  else if(r.status===402&&d.code==='subscription_required'){e.handled=true;Admin.gateScreen(d);}
+  throw e;
+}
+addEventListener('unhandledrejection',ev=>{if(ev.reason&&ev.reason.handled)ev.preventDefault()});
+
+async function init(){
+  try{me=await api('/api/me')}catch{me=null}
+  if(me&&me.role==='admin'&&new URLSearchParams(location.search).has('billing')){nav();await Admin.stripeReturn().catch(()=>{});return}
+  render();
+}
+$('#brand').innerHTML=icon('shield-check',24,2)+'CyberSafe <span>Écoles</span>';
+const initials=n=>n.split(/\s+/).map(w=>w[0]).slice(0,2).join('').toUpperCase();
+function nav(){
+  $('#nav').innerHTML=me?`<div class="who"><span class="avatar" aria-hidden="true">${esc(initials(me.name))}</span><span class="who-txt"><b>${esc(me.name)}</b><small>${ROLE[me.role]||''}</small></span><button class="btn secondary sm" id="pw" aria-label="Changer mon mot de passe">${icon('key-round',16,2)}<span class="hide-sm">Mot de passe</span></button><button class="btn secondary sm" id="lo">Déconnexion</button></div>`:'';
+  if(me){
+    $('#lo').onclick=async()=>{await api('/api/logout','POST').catch(()=>{});me=null;render()};
+    $('#pw').onclick=()=>Admin.passwordDialog();
+  }
+}
+function render(){
+  scrollTo(0,0);nav();Student.clear();
+  if(globeCtl){globeCtl.destroy();globeCtl=null}
+  if(!me)return landing();
+  const view={admin:()=>Admin.adminView('follow'),teacher:()=>Admin.teacherView(),student:()=>Campus.home('home')}[me.role];
+  Promise.resolve().then(view).catch(e=>{
+    if(e.handled)return;
+    app.innerHTML=`<div class="container"><div class="card gate"><h1>Un problème est survenu</h1><p class="mute">${esc(e.message)}</p><button class="btn" onclick="init()">Réessayer</button></div></div>`;
+  });
+}
+
+/* ───────── Page d'accueil ───────── */
+function landing(){
+  globeCtl=Site.mount(app,{
+    login:async d=>{await api('/api/login','POST',d);init()},
+    register:async d=>{await api('/api/register-school','POST',d);init()},
+    plans:()=>api('/api/plans')
+  });
+}
+init();
+</script>
+</body>
+</html>

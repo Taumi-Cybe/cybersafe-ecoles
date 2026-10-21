@@ -1,0 +1,41 @@
+# Render (render.com) : « New + » → « Blueprint » → choisir ce dépôt.
+# Le disque persistant demande une offre payante (Starter ou plus) : sans disque, la base serait effacée à chaque déploiement.
+services:
+  - type: web
+    name: cybersafe-ecoles
+    runtime: docker
+    region: frankfurt
+    plan: starter
+    healthCheckPath: /api/health
+    numInstances: 1            # SQLite : une seule instance
+    disk:
+      name: cybersafe-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DB_FILE
+        value: /data/data.db
+      - key: TRUST_PROXY
+        value: "1"
+      - key: JWT_SECRET
+        generateValue: true
+      - key: OWNER_TOKEN
+        generateValue: true
+      - key: APP_URL
+        sync: false
+      - key: CONTACT_EMAIL
+        sync: false
+      - key: STRIPE_SECRET_KEY
+        sync: false
+      - key: STRIPE_WEBHOOK_SECRET
+        sync: false
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASS
+        sync: false
+      - key: MAIL_FROM
+        sync: false

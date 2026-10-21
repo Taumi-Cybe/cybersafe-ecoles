@@ -1,0 +1,234 @@
+// Personnel (direction et enseignants) : devoirs, appréciations, relevés de notes et signature de la direction.
+(function () {
+  const UI = () => Admin.ui;
+  const DAY = 864e5;
+  const KIND = { module: 'Cours à terminer', exam: 'Quiz final', ctf: 'Défi CTF', text: 'Réponse écrite' };
+  const STATUS = { todo: ['À faire', ''], late: ['En retard', 'late'], done: ['Rendu', 'done'], late_done: ['Rendu en retard', 'done'] };
+  const dt = d => new Date(d).toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' }) + ' ' + new Date(d).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+  const localInput = d => { const x = new Date(d.getTime() - d.getTimezoneOffset() * 60000); return x.toISOString().slice(0, 16); };
+
+  /* ═════════ Devoirs ═════════ */
+  async function homeworkPane(pane) {
+    const [classes, list] = await Promise.all([api('/api/classes'), api('/api/assignments')]);
+    if (!classes.length) { pane.innerHTML = '<div class="empty">Aucune classe. Les devoirs se donnent à une classe dont vous êtes l\'enseignant référent.</div>'; return; }
+    const due = new Date(Date.now() + 7 * DAY); due.setHours(18, 0, 0, 0);
+    pane.innerHTML = `<form class="card" id="hf"><h2>Nouveau devoir</h2><div class="grid2 tight">
+        ${UI().sel('hc', 'class_id', classes.map(c => `<option value="${c.id}" data-level="${c.level}">${esc(c.name)} (${LV[c.level] || ''})</option>`).join(''), 'Classe')}
+        ${UI().sel('hk', 'kind', Object.entries(KIND).map(([k, v]) => `<option value="${k}">${v}</option>`).join(''), 'Type de devoir')}</div>
+        <div class="field" id="hrefw"><label for="hr">Activité</label><select id="hr" name="ref"></select></div>
+        ${UI().field('ht', 'Titre', 'name="title" required maxlength="120"')}
+        <div class="field"><label for="hi">Consignes <span class="mute">(facultatif)</span></label><textarea id="hi" name="instructions" rows="3" maxlength="4000" placeholder="Ex : Terminez le cours et notez deux réflexes à adopter."></textarea></div>
+        <div class="field"><label for="hd">Date limite</label><input id="hd" name="due_at" type="datetime-local" required value="${localInput(due)}"></div>
+        <div class="err" id="herr" role="alert"></div><button class="btn">Donner le devoir</button></form>
+      <section class="card"><h2>Devoirs donnés</h2>${list.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Devoir</th><th>Classe</th><th>Date limite</th><th>Rendus</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>
+        ${list.map(a => `<tr><td><b>${esc(a.title)}</b><br><small class="mute">${KIND[a.kind]}${a.ref_title ? ' · ' + esc(a.ref_title) : ''}</small></td><td>${esc(a.class_name)}</td>
+          <td class="nowrap">${dt(a.due_at)}${Date.parse(a.due_at) < Date.now() ? ' <span class="badge">Échu</span>' : ''}</td>
+          <td><div class="prog-cell"><div class="meter"><i style="width:${a.students ? 100 * a.done / a.students : 0}%"></i></div><span>${a.done}/${a.students}</span></div>${a.late ? `<small class="late-t">${a.late} en retard</small>` : ''}</td>
+          <td class="right nowrap"><button class="btn secondary sm" data-see="${a.id}">Détail</button> <button class="btn secondary sm" data-del="${a.id}" aria-label="Supprimer ${esc(a.title)}">${icon('trash-2', 15)}</button></td></tr>`).join('')}</tbody></table></div>`
+        : '<div class="empty">Aucun devoir pour le moment.</div>'}</section>`;
+    const f = pane.querySelector('#hf'), hc = f.querySelector('#hc'), hk = f.querySelector('#hk'), hr = f.querySelector('#hr'), ht = f.querySelector('#ht');
+    const cache = {};
+    let autoTitle = true; ht.oninput = () => { autoTitle = !ht.value; };
+    const refresh = async () => {
+      const level = hc.selectedOptions[0].dataset.level, k = hk.value;
+      pane.querySelector('#hrefw').hidden = !(k === 'module' || k === 'ctf');
+      if (k === 'module') { cache.m = cache.m || {}; cache.m[level] = cache.m[level] || await api('/api/modules?level=' + level); hr.innerHTML = cache.m[level].map(m => `<option value="${m.id}">${esc(m.category)} · ${esc(m.title)}</option>`).join(''); }
+      if (k === 'ctf') { cache.c = cache.c || {}; cache.c[level] = cache.c[level] || (await api('/api/ctf?level=' + level)).challenges; hr.innerHTML = cache.c[level].map(c => `<option value="${c.id}">${esc(c.category)} · ${esc(c.title)} (${c.points} pts)</option>`).join(''); }
+      if (autoTitle) ht.value = k === 'module' || k === 'ctf' ? (hr.selectedOptions[0]?.textContent.split(' · ').slice(1).join(' · ').replace(/ \(\d+ pts\)$/, '') || '') : k === 'exam' ? 'Quiz final du niveau' : '';
+    };
+    hc.onchange = refresh; hk.onchange = refresh; hr.onchange = () => { if (autoTitle || !ht.value) { autoTitle = true; refresh(); } };
+    await refresh();
+    f.onsubmit = async e => {
+      e.preventDefault(); pane.querySelector('#herr').textContent = '';
+      const d = Object.fromEntries(new FormData(f)); d.due_at = new Date(d.due_at).toISOString();
+      if (!(hk.value === 'module' || hk.value === 'ctf')) delete d.ref;
+      try { await api('/api/assignments', 'POST', d); UI().toast('Devoir donné à la classe.'); homeworkPane(pane); }
+      catch (x) { if (!x.handled) pane.querySelector('#herr').textContent = x.message; }
+    };
+    pane.querySelectorAll('[data-see]').forEach(b => b.onclick = () => detail(+b.dataset.see));
+    pane.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => {
+      if (!await UI().confirmBox('Supprimer le devoir', 'Le devoir et les réponses écrites des élèves seront supprimés.', 'Supprimer')) return;
+      await api('/api/assignments/' + b.dataset.del, 'DELETE'); homeworkPane(pane);
+    });
+  }
+  async function detail(id) {
+    const a = await api('/api/assignments/' + id);
+    await UI().modal(a.title, `<p class="mute">${KIND[a.kind]}${a.ref_title ? ' · ' + esc(a.ref_title) : ''} · ${esc(a.class_name)} · à rendre le ${dt(a.due_at)}</p>
+      <div class="tbl-wrap short"><table class="tbl"><tbody>${a.students.map(s => `<tr><td>${esc(s.name)}</td><td><span class="badge ${STATUS[s.status][1]}">${STATUS[s.status][0]}</span></td>
+        <td class="mute nowrap">${s.done_at ? dt(s.done_at) : ''}</td></tr>${s.answer ? `<tr class="ans"><td colspan="3"><div class="answer">${esc(s.answer)}</div></td></tr>` : ''}`).join('') || '<tr><td class="mute">Aucun élève.</td></tr>'}</tbody></table></div>`,
+      [{ label: 'Fermer', value: 'ok', cls: '' }]);
+  }
+
+  /* ═════════ Bulletins : signature, appréciations, relevés PDF ═════════ */
+  async function reportsPane(pane, isAdmin) {
+    const [dash, school] = await Promise.all([api('/api/dashboard'), isAdmin ? api('/api/school') : Promise.resolve(null)]);
+    pane.innerHTML = `${isAdmin ? `<form class="card" id="sf"><h2>Établissement et signature</h2>
+        <p class="mute">Ces informations et la signature apparaissent en bas de chaque relevé de notes.</p>
+        <div class="grid2 tight">${UI().field('sn', 'Nom de l\'établissement', `name="name" required maxlength="150" value="${esc(school.name || '')}"`)}${UI().field('sc', 'Ville', `name="city" maxlength="80" value="${esc(school.city || '')}"`)}
+          ${UI().field('sd', 'Nom du directeur / de la directrice', `name="director_name" maxlength="100" value="${esc(school.director_name || '')}" placeholder="Ex : Claire Martin"`)}
+          ${UI().field('st', 'Fonction', `name="director_title" maxlength="80" value="${esc(school.director_title || '')}" placeholder="Ex : La proviseure, Le directeur des études"`)}
+          ${UI().field('sy', 'Année scolaire', `name="school_year" maxlength="20" value="${esc(school.school_year || '')}"`)}</div>
+        <div class="sig-zone"><div><b>Signature</b><p class="note">Signez dans le cadre à la souris ou au doigt, ou importez une image (PNG ou JPEG, fond blanc ou transparent).</p></div>
+          <div class="sig-pad"><canvas id="sigc" width="560" height="180" aria-label="Zone de signature"></canvas><span class="sig-hint" id="sigh">Signez ici</span></div>
+          <div class="sig-actions"><button type="button" class="mini-btn" id="sigclr">Effacer</button><label class="mini-btn" for="sigf">Importer une image</label><input type="file" id="sigf" accept="image/png,image/jpeg" hidden>
+            ${school.signature ? '<button type="button" class="mini-btn" id="sigdel">Retirer la signature enregistrée</button>' : ''}</div>
+          ${school.signature ? `<div class="sig-cur"><span class="note">Signature actuelle :</span><img src="${school.signature}" alt="Signature enregistrée"></div>` : ''}</div>
+        <div class="err" id="serr" role="alert"></div><button class="btn">Enregistrer</button></form>` : ''}
+      <section class="card"><h2>Relevés de notes</h2><p class="mute">Téléchargez le relevé d'un élève ou de toute une classe (un élève par page), et rédigez les appréciations.</p>
+        ${dash.length ? dash.map(c => `<div class="rep-class"><div class="toolbar"><h3>${esc(c.name)} <span class="tag">${LV[c.level] || ''}</span></h3>
+          <a class="btn sm" href="/api/report/class/${c.id}.pdf" download>${icon('download', 15)} Toute la classe (PDF)</a></div>
+          <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Élève</th><th>Score cours</th><th>Quiz final</th><th>CTF</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>
+          ${c.students.map(s => `<tr><td>${esc(s.name)}</td><td>${s.avgScore == null ? '–' : s.avgScore + '%'}</td><td>${s.exam == null ? '–' : s.exam + '%'}</td><td>${s.ctf || 0} pts</td>
+            <td class="right nowrap"><button class="btn secondary sm" data-appr="${s.id}" data-name="${esc(s.name)}">Appréciation</button> <a class="btn secondary sm" href="/api/report/student/${s.id}.pdf" download aria-label="Relevé PDF de ${esc(s.name)}">${icon('download', 15)} PDF</a></td></tr>`).join('') || '<tr><td colspan="5" class="mute">Aucun élève</td></tr>'}</tbody></table></div></div>`).join('') : '<div class="empty">Aucune classe.</div>'}</section>`;
+    pane.querySelectorAll('[data-appr]').forEach(b => b.onclick = () => appreciation(+b.dataset.appr, b.dataset.name));
+    if (isAdmin) wireSignature(pane, school);
+  }
+
+  async function appreciation(id, name) {
+    const g = await api('/api/grades/' + id);
+    const d = document.createElement('dialog'); d.className = 'dlg';
+    const f = n => n == null ? '–' : String(n).replace('.', ',');
+    d.innerHTML = `<form id="apf"><h2>Appréciation · ${esc(name)}</h2>
+      <p class="mute">Moyenne des cours ${f(g.averages.courses)} · Quiz final ${f(g.averages.exam)} · CTF ${f(g.averages.ctf)} · <b>Moyenne générale ${f(g.averages.general)}</b></p>
+      <div class="field"><label for="apt">Appréciation (apparaît sur le relevé)</label><textarea id="apt" rows="5" maxlength="1200">${esc(g.appreciation || '')}</textarea></div>
+      <div class="err" id="aperr" role="alert"></div>
+      <div class="dlg-act"><button type="button" class="btn secondary sm" id="apx">Annuler</button><button class="btn sm">Enregistrer</button></div></form>`;
+    document.body.appendChild(d); d.showModal();
+    const close = () => { d.close(); d.remove(); };
+    d.querySelector('#apx').onclick = close;
+    d.querySelector('#apf').onsubmit = async e => {
+      e.preventDefault();
+      try { await api('/api/appreciations/' + id, 'PUT', { text: d.querySelector('#apt').value }); close(); UI().toast('Appréciation enregistrée.'); }
+      catch (x) { if (!x.handled) d.querySelector('#aperr').textContent = x.message; }
+    };
+  }
+
+  // Pad de signature : dessin à la souris / au doigt, ou import d'image, exporté en PNG transparent.
+  function wireSignature(pane, school) {
+    const c = pane.querySelector('#sigc'), ctx = c.getContext('2d'), hint = pane.querySelector('#sigh');
+    let drawing = false, dirty = false, imported = null, remove = false, last = null;
+    ctx.lineWidth = 2.6; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#14235c';
+    const pos = e => { const r = c.getBoundingClientRect(); return [(e.clientX - r.left) * c.width / r.width, (e.clientY - r.top) * c.height / r.height]; };
+    c.onpointerdown = e => { drawing = true; last = pos(e); c.setPointerCapture(e.pointerId); hint.hidden = true; imported = null; remove = false; };
+    c.onpointermove = e => { if (!drawing) return; const p = pos(e); ctx.beginPath(); ctx.moveTo(...last); ctx.lineTo(...p); ctx.stroke(); last = p; dirty = true; };
+    c.onpointerup = c.onpointercancel = () => { drawing = false; };
+    pane.querySelector('#sigclr').onclick = () => { ctx.clearRect(0, 0, c.width, c.height); dirty = false; imported = null; hint.hidden = false; };
+    const del = pane.querySelector('#sigdel'); if (del) del.onclick = () => { remove = true; dirty = false; imported = null; pane.querySelector('.sig-cur')?.remove(); del.remove(); UI().toast('La signature sera retirée à l\'enregistrement.'); };
+    pane.querySelector('#sigf').onchange = e => {
+      const file = e.target.files[0]; if (!file) return;
+      const rd = new FileReader();
+      rd.onload = () => {
+        const img = new Image();
+        img.onload = () => {
+          // Redimensionne dans le cadre et l'affiche ; l'export final se fait depuis le canevas.
+          ctx.clearRect(0, 0, c.width, c.height);
+          const k = Math.min(c.width / img.width, c.height / img.height, 1), w = img.width * k, h = img.height * k;
+          ctx.drawImage(img, (c.width - w) / 2, (c.height - h) / 2, w, h);
+          imported = true; dirty = true; remove = false; hint.hidden = true;
+        };
+        img.src = rd.result;
+      };
+      rd.readAsDataURL(file);
+    };
+    pane.querySelector('#sf').onsubmit = async e => {
+      e.preventDefault(); pane.querySelector('#serr').textContent = '';
+      const d = Object.fromEntries(new FormData(e.target));
+      if (dirty) d.signature = trimmed(c); else if (remove) d.signature = null;
+      try { await api('/api/school', 'PUT', d); me.school = d.name; UI().toast('Informations enregistrées.'); reportsPane(pane, true); }
+      catch (x) { if (!x.handled) pane.querySelector('#serr').textContent = x.message; }
+    };
+  }
+  // Recadre la signature sur son contenu (moins de blanc, fichier plus léger).
+  function trimmed(c) {
+    const ctx = c.getContext('2d'), { width: W, height: H } = c, px = ctx.getImageData(0, 0, W, H).data;
+    let x0 = W, y0 = H, x1 = 0, y1 = 0;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (px[(y * W + x) * 4 + 3] > 10) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    if (x1 <= x0) return c.toDataURL('image/png');
+    const m = 6, o = document.createElement('canvas'); o.width = x1 - x0 + 2 * m; o.height = y1 - y0 + 2 * m;
+    o.getContext('2d').drawImage(c, x0 - m, y0 - m, o.width, o.height, 0, 0, o.width, o.height);
+    return o.toDataURL('image/png');
+  }
+
+
+  /* ═════════ Éditeur de cours de l'établissement ═════════ */
+  async function coursesPane(pane) {
+    const list = await api('/api/courses');
+    pane.innerHTML = `<div class="toolbar"><div><h2>Cours de l'établissement</h2><p class="mute">Créez vos propres cours : ils s'ajoutent au parcours de vos élèves, avec suivi, notes et devoirs.</p></div>
+        <button class="btn" id="newc">${icon('plus', 16, 2.2)} Nouveau cours</button></div>
+      ${list.length ? `<section class="card"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Cours</th><th>Auteur</th><th>Questions</th><th>Terminé par</th><th>État</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>
+        ${list.map(c => `<tr><td><b>${esc(c.title)}</b><br><small class="mute">${esc(c.category)} · ${c.duration} min</small></td><td>${esc(c.author || '–')}</td><td>${c.questions}</td><td>${c.done} élève${c.done > 1 ? 's' : ''}</td>
+          <td><span class="badge ${c.published ? 'done' : ''}">${c.published ? 'Publié' : 'Brouillon'}</span></td>
+          <td class="right nowrap">${c.editable ? `<button class="btn secondary sm" data-edit="${c.id}">Modifier</button> <button class="btn secondary sm" data-delc="${c.id}" aria-label="Supprimer ${esc(c.title)}">${icon('trash-2', 15)}</button>` : '<span class="mute">Lecture seule</span>'}</td></tr>`).join('')}</tbody></table></div></section>`
+        : '<div class="empty">Aucun cours pour le moment. Les cours que vous créez apparaissent ici, puis chez vos élèves une fois publiés.</div>'}`;
+    pane.querySelector('#newc').onclick = () => editor(pane, null);
+    pane.querySelectorAll('[data-edit]').forEach(b => b.onclick = async () => editor(pane, await api('/api/courses/' + b.dataset.edit)));
+    pane.querySelectorAll('[data-delc]').forEach(b => b.onclick = async () => {
+      if (!await UI().confirmBox('Supprimer le cours', 'Le cours, ses questions, les résultats des élèves et les devoirs associés seront supprimés.', 'Supprimer')) return;
+      await api('/api/courses/' + b.dataset.delc, 'DELETE'); UI().toast('Cours supprimé.'); coursesPane(pane);
+    });
+  }
+
+  function editor(pane, course) {
+    const c = course || { title: '', summary: '', category: '', duration: 20, published: false, pages: [{ title: 'Introduction', text: '', tip: '' }], questions: [] };
+    let pages = c.pages.map(x => ({ ...x })), questions = c.questions.map(q => ({ ...q, options: [...q.options] }));
+    const pageHTML = (pg, i) => `<div class="ed-block" data-p="${i}"><div class="ed-bh"><b>Page ${i + 1}</b><span>
+        <button type="button" class="mini-btn" data-pu="${i}" ${i ? '' : 'disabled'} aria-label="Monter">↑</button><button type="button" class="mini-btn" data-pd="${i}" ${i < pages.length - 1 ? '' : 'disabled'} aria-label="Descendre">↓</button>
+        <button type="button" class="mini-btn" data-pp="${i}">Aperçu</button><button type="button" class="mini-btn" data-px="${i}" ${pages.length > 1 ? '' : 'disabled'}>Retirer</button></span></div>
+      <div class="field"><label>Titre de la page</label><input data-k="title" aria-label="Titre de la page ${i + 1}" value="${esc(pg.title)}" maxlength="120"></div>
+      <div class="field"><label>Contenu</label><textarea data-k="text" aria-label="Contenu de la page ${i + 1}" rows="7" maxlength="12000" placeholder="Paragraphes séparés par une ligne vide. **gras**, \`code\`, listes avec « - » ou « 1. », blocs de code entre \`\`\`.">${esc(pg.text)}</textarea></div>
+      <div class="field"><label>À retenir <span class="mute">(facultatif)</span></label><input data-k="tip" aria-label="À retenir, page ${i + 1}" value="${esc(pg.tip || '')}" maxlength="400"></div><div class="ed-prev" hidden></div></div>`;
+    const qHTML = (q, i) => `<div class="ed-block" data-q="${i}"><div class="ed-bh"><b>Question ${i + 1}</b><button type="button" class="mini-btn" data-qx="${i}">Retirer</button></div>
+      <div class="field"><label>Énoncé</label><input data-k="text" value="${esc(q.text)}" maxlength="400"></div>
+      <div class="ed-opts">${q.options.map((o, k) => `<label class="ed-opt"><input type="radio" name="ans${i}" value="${k}" ${q.answer === k ? 'checked' : ''} aria-label="Bonne réponse"><input data-o="${k}" value="${esc(o)}" maxlength="200" placeholder="Réponse ${'ABCDEF'[k]}">
+        ${q.options.length > 2 ? `<button type="button" class="mini-btn" data-ox="${i}:${k}" aria-label="Retirer la réponse">×</button>` : ''}</label>`).join('')}
+        ${q.options.length < 6 ? `<button type="button" class="mini-btn" data-oa="${i}">+ Réponse</button>` : ''}</div>
+      <p class="note">Cochez la bonne réponse.</p>
+      <div class="field"><label>Explication affichée après la réponse</label><input data-k="explanation" value="${esc(q.explanation || '')}" maxlength="600"></div></div>`;
+    const sync = () => {
+      const v = id => pane.querySelector(id);
+      if (v('#ct')) Object.assign(c, { title: v('#ct').value, category: v('#cc').value, summary: v('#cs').value, duration: v('#cd').value, published: v('#cpub').checked });
+      pane.querySelectorAll('[data-p]').forEach(b => { const pg = pages[+b.dataset.p]; b.querySelectorAll('[data-k]').forEach(x => pg[x.dataset.k] = x.value); });
+      pane.querySelectorAll('[data-q]').forEach(b => { const i = +b.dataset.q, q = questions[i];
+        b.querySelectorAll(':scope > .field [data-k]').forEach(x => q[x.dataset.k] = x.value);
+        b.querySelectorAll('[data-o]').forEach(x => q.options[+x.dataset.o] = x.value);
+        const r = b.querySelector(`input[name=ans${i}]:checked`); q.answer = r ? +r.value : -1; });
+    };
+    const render = () => {
+      pane.innerHTML = `<form class="stack" id="cedit"><div class="toolbar"><h2>${course ? 'Modifier le cours' : 'Nouveau cours'}</h2><button type="button" class="btn secondary sm" id="cback">${icon('arrow-left', 16, 2)} Retour à la liste</button></div>
+        <section class="card"><h3>Présentation</h3><div class="grid2 tight">
+          ${UI().field('ct', 'Titre', `value="${esc(c.title)}" maxlength="120" required`)}${UI().field('cc', 'Domaine', `value="${esc(c.category)}" maxlength="60" placeholder="Ex : Bureautique, Réseaux, Projet"`)}</div>
+          ${UI().field('cs', 'Résumé (une phrase)', `value="${esc(c.summary)}" maxlength="300"`)}${UI().field('cd', 'Durée estimée (minutes)', `type="number" min="5" max="600" value="${c.duration}"`)}</section>
+        <section class="card"><h3>Pages du cours <span class="mute">(${pages.length})</span></h3><div class="ed-list">${pages.map(pageHTML).join('')}</div>
+          <button type="button" class="btn secondary sm" id="addp">${icon('plus', 15, 2.2)} Ajouter une page</button></section>
+        <section class="card"><h3>Quiz <span class="mute">(${questions.length} question${questions.length > 1 ? 's' : ''})</span></h3><p class="mute">Le quiz est noté : le résultat apparaît dans le suivi et sur le relevé de notes.</p>
+          <div class="ed-list">${questions.map(qHTML).join('')}</div><button type="button" class="btn secondary sm" id="addq">${icon('plus', 15, 2.2)} Ajouter une question</button></section>
+        <section class="card ed-save"><label class="ed-pub"><input type="checkbox" id="cpub" ${c.published ? 'checked' : ''}> <span><b>Publier</b> : visible par les élèves de l'établissement</span></label>
+          <div class="err" id="cerr" role="alert"></div><button class="btn">Enregistrer le cours</button></section></form>`;
+      const $ = s => pane.querySelector(s);
+      $('#cback').onclick = () => coursesPane(pane);
+      $('#addp').onclick = () => { sync(); pages.push({ title: '', text: '', tip: '' }); render(); pane.querySelector(`[data-p="${pages.length - 1}"] input`).focus(); };
+      $('#addq').onclick = () => { sync(); questions.push({ text: '', options: ['', ''], answer: 0, explanation: '' }); render(); pane.querySelector(`[data-q="${questions.length - 1}"] input`).focus(); };
+      pane.querySelectorAll('[data-px]').forEach(b => b.onclick = () => { sync(); pages.splice(+b.dataset.px, 1); render(); });
+      pane.querySelectorAll('[data-pu]').forEach(b => b.onclick = () => { sync(); const i = +b.dataset.pu; [pages[i - 1], pages[i]] = [pages[i], pages[i - 1]]; render(); });
+      pane.querySelectorAll('[data-pd]').forEach(b => b.onclick = () => { sync(); const i = +b.dataset.pd; [pages[i + 1], pages[i]] = [pages[i], pages[i + 1]]; render(); });
+      pane.querySelectorAll('[data-pp]').forEach(b => b.onclick = () => { sync(); const box = b.closest('.ed-block'), pv = box.querySelector('.ed-prev'), pg = pages[+b.dataset.pp];
+        pv.hidden = !pv.hidden; pv.innerHTML = `<h3>${esc(pg.title)}</h3>${Student.ui.md(pg.text)}${pg.tip ? `<div class="tipbox"><div><strong>À retenir</strong>${Student.ui.md(pg.tip)}</div></div>` : ''}`; });
+      pane.querySelectorAll('[data-qx]').forEach(b => b.onclick = () => { sync(); questions.splice(+b.dataset.qx, 1); render(); });
+      pane.querySelectorAll('[data-oa]').forEach(b => b.onclick = () => { sync(); questions[+b.dataset.oa].options.push(''); render(); });
+      pane.querySelectorAll('[data-ox]').forEach(b => b.onclick = () => { sync(); const [i, k] = b.dataset.ox.split(':').map(Number); const q = questions[i]; q.options.splice(k, 1); if (q.answer >= q.options.length) q.answer = 0; render(); });
+      $('#cedit').onsubmit = async e => {
+        e.preventDefault(); sync(); $('#cerr').textContent = '';
+        const body = { title: $('#ct').value, category: $('#cc').value, summary: $('#cs').value, duration: $('#cd').value, published: $('#cpub').checked,
+          pages, questions: questions.map(q => ({ ...q, options: q.options.map(o => o.trim()) })) };
+        Object.assign(c, { title: body.title, category: body.category, summary: body.summary, duration: body.duration, published: body.published });
+        try {
+          if (course) await api('/api/courses/' + course.id, 'PUT', body); else await api('/api/courses', 'POST', body);
+          UI().toast(body.published ? 'Cours enregistré et publié.' : 'Brouillon enregistré.'); coursesPane(pane);
+        } catch (x) { if (!x.handled) $('#cerr').textContent = x.message; }
+      };
+    };
+    render(); scrollTo(0, 0);
+  }
+
+  window.Staff = { homeworkPane, reportsPane, coursesPane };
+})();

@@ -1,0 +1,32 @@
+# Intégration continue : à chaque envoi sur GitHub, les tests tournent et l'image Docker est construite.
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm audit --omit=dev --audit-level=high
+  docker:
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+      - name: Construire l'image
+        run: docker build -t cybersafe-ecoles:ci .
+      - name: Démarrer et vérifier la santé
+        run: |
+          docker run -d --name app -p 3000:3000 -e JWT_SECRET=$(openssl rand -hex 32) -e APP_URL=https://ci.example cybersafe-ecoles:ci
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:3000/api/health && exit 0; sleep 1; done
+          docker logs app; exit 1

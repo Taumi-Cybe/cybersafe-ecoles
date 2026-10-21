@@ -1,0 +1,32 @@
+# Serveur dédié ou VPS (OVH, Scaleway, Hetzner…) avec HTTPS automatique.
+# 1. Faites pointer votre domaine (enregistrement A/AAAA) vers l'adresse IP du serveur.
+# 2. cp .env.example .env  puis remplissez-le (APP_URL=https://votre-domaine, DOMAIN=votre-domaine).
+# 3. docker compose -f docker-compose.prod.yml up -d --build
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      DB_FILE: /data/data.db
+      TRUST_PROXY: "1"
+    volumes:
+      - cybersafe-data:/data          # base SQLite + sauvegardes quotidiennes : à conserver !
+    expose: ["3000"]                  # pas exposé directement : Caddy s'en charge
+    logging: { driver: json-file, options: { max-size: "10m", max-file: "5" } }
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on: [app]
+    ports: ["80:80", "443:443", "443:443/udp"]
+    environment:
+      DOMAIN: ${DOMAIN:?Indiquez DOMAIN=votre-domaine dans .env}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data              # certificats HTTPS
+      - caddy-config:/config
+volumes:
+  cybersafe-data:
+  caddy-data:
+  caddy-config:

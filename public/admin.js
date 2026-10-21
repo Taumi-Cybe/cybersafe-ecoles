@@ -1,0 +1,306 @@
+// Espace établissement (suivi, classes, comptes, facturation) et espace enseignant.
+// Utilise les fonctions globales de index.html : $, app, esc, api, me, LV, ROLE, init, render.
+(function () {
+  const fmtDate = d => d ? new Date(d).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' }) : '';
+  const daysLeft = d => Math.max(0, Math.ceil((Date.parse(d) - Date.now()) / 864e5));
+  const money = (c, cur = 'eur') => (c / 100).toLocaleString('fr-FR', { style: 'currency', currency: cur.toUpperCase(), maximumFractionDigits: 0 });
+  const field = (id, label, attrs = '') => `<div class="field"><label for="${id}">${label}</label><input id="${id}" ${attrs}></div>`;
+  const sel = (id, name, opts, label) => `<div class="field"><label for="${id}">${label}</label><select id="${id}" name="${name}">${opts}</select></div>`;
+  const scoreClass = s => s === null ? '' : s >= 75 ? 'good' : s >= 50 ? 'mid' : 'low';
+  const levelOpts = () => Object.entries(LV).map(([k, v]) => `<option value="${k}">${v}</option>`).join('');
+
+  /* ── Fichiers CSV (séparateur « ; » et BOM pour Excel en français) ── */
+  const cell = v => { v = String(v ?? ''); if (/^[=+\-@\t\r]/.test(v)) v = "'" + v; return /[;"\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+  function download(name, rows) {
+    const blob = new Blob(['﻿' + rows.map(r => r.map(cell).join(';')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+  }
+
+  /* ── Boîtes de dialogue ── */
+  function modal(title, body, buttons) {
+    return new Promise(resolve => {
+      const d = document.createElement('dialog'); d.className = 'dlg';
+      d.innerHTML = `<form method="dialog"><h2>${esc(title)}</h2><div class="dlg-body">${body}</div><div class="dlg-act">${buttons.map(b => `<button class="btn ${b.cls || 'secondary'} sm" value="${b.value}">${esc(b.label)}</button>`).join('')}</div></form>`;
+      document.body.appendChild(d);
+      d.addEventListener('close', () => { resolve(d.returnValue); d.remove(); });
+      d.showModal();
+    });
+  }
+  const confirmBox = (title, text, label) => modal(title, `<p>${text}</p>`, [{ label: 'Annuler', value: 'no' }, { label, value: 'yes', cls: 'danger' }]).then(v => v === 'yes');
+  const credBox = (title, rows) => modal(title, `<p class="mute">Notez ou téléchargez ces identifiants : le mot de passe ne sera plus affiché ensuite.</p>
+    <div class="tbl-wrap"><table class="tbl"><tbody>${rows.map(r => `<tr><td>${esc(r[0])}</td><td><code>${esc(r[1])}</code></td><td><code>${esc(r[2])}</code></td></tr>`).join('')}</tbody></table></div>`, [{ label: 'Fermer', value: 'ok', cls: '' }]);
+
+  function passwordDialog() {
+    const d = document.createElement('dialog'); d.className = 'dlg';
+    d.innerHTML = `<form id="pwf"><h2>Changer mon mot de passe</h2>
+      ${field('pw0', 'Mot de passe actuel', 'type="password" autocomplete="current-password" required')}
+      ${field('pw1', 'Nouveau mot de passe (8 caractères minimum)', 'type="password" autocomplete="new-password" minlength="8" required')}
+      <div class="err" id="pwerr" role="alert"></div>
+      <div class="dlg-act"><button type="button" class="btn secondary sm" id="pwx">Annuler</button><button class="btn sm">Enregistrer</button></div></form>`;
+    document.body.appendChild(d); d.showModal();
+    d.querySelector('#pwx').onclick = () => { d.close(); d.remove(); };
+    d.querySelector('#pwf').onsubmit = async e => {
+      e.preventDefault();
+      try { await api('/api/password', 'POST', { current: d.querySelector('#pw0').value, next: d.querySelector('#pw1').value }); d.close(); d.remove(); toast('Mot de passe modifié.'); }
+      catch (x) { if (!x.handled) d.querySelector('#pwerr').textContent = x.message; }
+    };
+  }
+  function toast(msg) {
+    const t = document.createElement('div'); t.className = 'toast'; t.setAttribute('role', 'status'); t.textContent = msg;
+    document.body.appendChild(t); setTimeout(() => t.remove(), 4000);
+  }
+
+  /* ── Suivi (tableau de bord) ── */
+  function metrics(d) {
+    const students = d.reduce((a, c) => a + c.students.length, 0), scored = d.filter(c => c.avgScore !== null);
+    const avg = scored.length ? Math.round(scored.reduce((a, c) => a + c.avgScore, 0) / scored.length) : null;
+    const comp = d.length ? Math.round(d.reduce((a, c) => a + c.completion, 0) / d.length) : 0;
+    return `<div class="metrics"><div class="metric"><b>${d.length}</b><span>Classes</span></div><div class="metric"><b>${students}</b><span>Élèves</span></div><div class="metric"><b>${comp}%</b><span>Avancement moyen</span></div><div class="metric"><b>${avg === null ? '–' : avg + '%'}</b><span>Score moyen</span></div></div>`;
+  }
+  function dashHTML(d) {
+    if (!d.length) return '<div class="empty">Aucune classe pour le moment.</div>';
+    return d.map(c => `<section class="card"><div class="class-head"><h3>${esc(c.name)} <span class="tag">${LV[c.level] || ''}</span></h3>
+        <a class="btn secondary sm" href="/api/report/class/${c.id}.pdf" download>${icon('download', 15)} Relevés de la classe (PDF)</a></div>
+      <div class="class-sum"><span>Avancement <b>${c.completion}%</b></span><span>Score moyen <b>${c.avgScore ?? '–'}${c.avgScore !== null ? '%' : ''}</b></span><span>${c.students.length} élève${c.students.length > 1 ? 's' : ''}</span></div>
+      <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Élève</th><th>Cours terminés</th><th>Score cours</th><th>Quiz final</th><th>CTF</th></tr></thead><tbody>${c.students.map(s => `<tr><td>${esc(s.name)}</td>
+        <td><div class="prog-cell"><div class="meter"><i style="width:${s.modulesTotal ? 100 * s.modulesDone / s.modulesTotal : 0}%"></i></div><span>${s.modulesDone}/${s.modulesTotal}</span></div></td>
+        <td><span class="pill ${scoreClass(s.avgScore)}">${s.avgScore === null ? '–' : s.avgScore + '%'}</span></td>
+        <td><span class="pill ${scoreClass(s.exam ?? null)}">${s.exam == null ? '–' : s.exam + '%'}</span></td><td>${s.ctf ? `<b>${s.ctf}</b> pts` : '<span class="mute">–</span>'}</td></tr>`).join('') || '<tr><td colspan="5" class="mute">Aucun élève dans cette classe</td></tr>'}</tbody></table></div></section>`).join('');
+  }
+  const exportResults = d => download('resultats-cybersafe.csv', [['Classe', 'Niveau', 'Élève', 'Cours terminés', 'Cours au total', 'Score cours (%)', 'Quiz final (%)', 'Points CTF'],
+    ...d.flatMap(c => c.students.map(s => [c.name, LV[c.level] || c.level, s.name, s.modulesDone, s.modulesTotal, s.avgScore ?? '', s.exam ?? '', s.ctf || 0]))]);
+
+  /* ── Accès suspendu / expiré ── */
+  function gateScreen(info) {
+    if (me && me.role === 'admin') { adminView('billing', 'Votre accès est suspendu : choisissez une formule pour le rétablir.'); return; }
+    app.innerHTML = `<div class="container"><div class="card gate"><span class="gate-ic">${icon('lock', 26, 2)}</span><h1>Accès suspendu</h1>
+      <p class="mute">L'abonnement de votre établissement n'est plus actif. Vos résultats sont conservés : prévenez l'administrateur de l'établissement pour rétablir l'accès.</p></div></div>`;
+  }
+
+  /* ── Espace établissement ── */
+  let tab = 'follow';
+  const TABS = [['follow', 'Suivi'], ['classes', 'Classes'], ['accounts', 'Comptes'], ['courses', 'Cours'], ['homework', 'Devoirs'], ['reports', 'Bulletins'], ['billing', 'Facturation']];
+
+  async function adminView(want, notice) {
+    if (want) tab = want;
+    const bill = await api('/api/billing');
+    if (!bill.allowed && tab !== 'billing') tab = 'billing';
+    app.innerHTML = `<div class="container stack"><div class="page-title"><h1>Espace établissement</h1><p class="mute">${esc(me.school || '')}</p></div>
+      <div class="atabs" role="tablist" aria-label="Sections">${TABS.map(([k, v]) => `<button role="tab" data-tab="${k}" aria-selected="${k === tab}" ${!bill.allowed && k !== 'billing' ? 'disabled' : ''}>${v}</button>`).join('')}</div>
+      ${banner(bill)}${notice ? `<div class="notice warn" role="alert">${esc(notice)}</div>` : ''}<div id="pane" class="stack"></div></div>`;
+    app.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => adminView(b.dataset.tab));
+    const pane = $('#pane');
+    ({ follow: followPane, classes: classesPane, accounts: accountsPane, courses: p => Staff.coursesPane(p), homework: p => Staff.homeworkPane(p), reports: p => Staff.reportsPane(p, true), billing: billingPane })[tab](pane, bill);
+  }
+
+  function banner(b) {
+    if (b.state === 'trial') { const n = daysLeft(b.ends_at); return `<div class="notice">Essai gratuit : <b>${n} jour${n > 1 ? 's' : ''}</b> restant${n > 1 ? 's' : ''} (${b.students}/${b.limit} élèves). <a href="#" onclick="adminGo('billing');return false">Voir les formules</a></div>`; }
+    if (b.state === 'past_due') return `<div class="notice warn">Le dernier paiement n'a pas abouti. Mettez à jour votre moyen de paiement dans l'onglet Facturation pour éviter la suspension.</div>`;
+    if (b.cancel_at_period_end && b.allowed) return `<div class="notice">Votre abonnement prend fin le ${fmtDate(b.ends_at)}.</div>`;
+    return '';
+  }
+
+  async function followPane(pane) {
+    const d = await api('/api/dashboard');
+    pane.innerHTML = metrics(d) + `<div class="toolbar"><h2>Résultats par classe</h2><button class="btn secondary sm" id="exp" ${d.length ? '' : 'disabled'}>${icon('download', 16)} Exporter (CSV)</button></div>` + dashHTML(d);
+    $('#exp').onclick = () => exportResults(d);
+  }
+
+  async function classesPane(pane) {
+    const [classes, users] = await Promise.all([api('/api/classes'), api('/api/users')]);
+    const teachers = users.filter(u => u.role === 'teacher');
+    const tOpts = id => '<option value="">Aucun</option>' + teachers.map(t => `<option value="${t.id}" ${t.id === id ? 'selected' : ''}>${esc(t.name)}</option>`).join('');
+    pane.innerHTML = `<div class="grid2"><form class="card" id="cf"><h2>Nouvelle classe</h2>
+      ${field('cn', 'Nom de la classe', `name="name" placeholder="${me.school_type === 'superieur' ? 'Ex : Licence 2 Informatique' : 'Ex : Seconde 3'}" required maxlength="80"`)}
+      <p class="note">Parcours : <span class="tag">${LV[me.school_type] || ''}</span></p>${sel('ct', 'teacher_id', tOpts(0), 'Enseignant référent')}
+      <div class="err" id="cerr" role="alert"></div><button class="btn">Ajouter la classe</button></form>
+      <div class="card hint"><h2>Comment ça marche</h2><p class="mute">Votre établissement suit le parcours <b>${LV[me.school_type] || ''}</b> : toutes vos classes reçoivent ses cours, son quiz final et ses défis. L'enseignant référent suit la classe, donne les devoirs et rédige les appréciations.</p></div></div>
+      <section class="card"><h2>Vos classes</h2>${classes.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Classe</th><th>Niveau</th><th>Enseignant</th><th>Élèves</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>
+      ${classes.map(c => `<tr><td>${esc(c.name)}</td><td><span class="tag">${LV[c.level] || ''}</span></td>
+        <td><select class="mini" data-cls="${c.id}" aria-label="Enseignant de ${esc(c.name)}">${tOpts(c.teacher_id)}</select></td><td>${c.students}</td>
+        <td class="right"><button class="btn secondary sm" data-del="${c.id}" data-name="${esc(c.name)}">Supprimer</button></td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">Aucune classe : créez la première ci-dessus.</div>'}</section>`;
+    $('#cf').onsubmit = async e => {
+      e.preventDefault();
+      try { await api('/api/classes', 'POST', Object.fromEntries(new FormData(e.target))); adminView('classes'); } catch (x) { if (!x.handled) $('#cerr').textContent = x.message; }
+    };
+    pane.querySelectorAll('[data-cls]').forEach(s => s.onchange = async () => {
+      try { await api('/api/classes/' + s.dataset.cls, 'PATCH', { teacher_id: s.value }); toast('Enseignant mis à jour.'); } catch (x) { if (!x.handled) toast(x.message); }
+    });
+    pane.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => {
+      if (!await confirmBox('Supprimer la classe', `La classe <b>${esc(b.dataset.name)}</b> sera supprimée. Les élèves restent dans l'établissement, sans classe.`, 'Supprimer')) return;
+      try { await api('/api/classes/' + b.dataset.del, 'DELETE'); adminView('classes'); } catch (x) { if (!x.handled) toast(x.message); }
+    });
+  }
+
+  // Une ligne par élève : « Nom Prénom » ou « Nom Prénom ; identifiant » (séparateur ; , ou tabulation).
+  function parseRows(txt) {
+    const rows = txt.split(/\r?\n/).map(l => l.trim()).filter(Boolean).map(l => { const p = l.split(/[;\t]/).map(x => x.trim()); return { name: p[0], login: p[1] || '' }; });
+    if (rows.length && /^(nom|name|élève|eleve)\b/i.test(rows[0].name) && /^(identifiant|login|id)?$/i.test(rows[0].login)) rows.shift();
+    return rows;
+  }
+
+  async function accountsPane(pane) {
+    const [classes, users] = await Promise.all([api('/api/classes'), api('/api/users')]);
+    const cOpts = (cur, none = 'Aucune') => `<option value="">${none}</option>` + classes.map(c => `<option value="${c.id}" ${c.id === cur ? 'selected' : ''}>${esc(c.name)} (${LV[c.level] || ''})</option>`).join('');
+    pane.innerHTML = `<div class="grid2">
+      <form class="card" id="uf"><h2>Nouveau compte</h2>${sel('ur', 'role', '<option value="student">Élève</option><option value="teacher">Enseignant</option>', 'Rôle')}
+        ${field('un', 'Nom complet', 'name="name" required maxlength="100"')}${field('ue', 'Identifiant de connexion (e-mail ou pseudo)', 'name="email" required minlength="3" autocapitalize="none" autocomplete="off"')}
+        ${sel('uc', 'class_id', cOpts(0), 'Classe (pour un élève)')}
+        <p class="note">Un mot de passe provisoire est généré et affiché une seule fois.</p>
+        <div class="err" id="uerr" role="alert"></div><button class="btn">Créer le compte</button></form>
+      <form class="card" id="imp"><h2>Importer une liste d'élèves</h2>
+        ${sel('ic', 'class_id', cOpts(0, 'Choisir une classe'), 'Classe')}
+        <div class="field"><label for="itx">Un élève par ligne</label><textarea id="itx" rows="6" placeholder="Martin Léa&#10;Durand Hugo ; hdurand&#10;(identifiant facultatif après un point-virgule)"></textarea></div>
+        <p class="note">Collez la colonne « Nom » d'un tableur. 500 élèves maximum par import.</p>
+        <div class="err" id="ierr" role="alert"></div><button class="btn">Importer</button></form></div>
+      <section class="card"><div class="toolbar"><h2>Comptes</h2><input id="q" type="search" placeholder="Rechercher…" aria-label="Rechercher" class="search"></div>
+      <div class="tbl-wrap"><table class="tbl" id="ut"><thead><tr><th>Nom</th><th>Rôle</th><th>Identifiant</th><th>Classe</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>
+      ${users.map(u => `<tr data-s="${esc((u.name + ' ' + u.email).toLowerCase())}"><td>${esc(u.name)}</td><td>${ROLE[u.role] || ''}</td><td><code>${esc(u.email)}</code></td>
+        <td>${u.role === 'student' ? `<select class="mini" data-mv="${u.id}" aria-label="Classe de ${esc(u.name)}">${cOpts(u.class_id)}</select>` : '–'}</td>
+        <td class="right nowrap">${u.role !== 'admin' ? `<button class="btn secondary sm" data-rs="${u.id}" data-name="${esc(u.name)}">Nouveau mot de passe</button> <button class="btn secondary sm" data-rm="${u.id}" data-name="${esc(u.name)}" aria-label="Supprimer ${esc(u.name)}">${icon('trash-2', 15)}</button>` : ''}</td></tr>`).join('')}</tbody></table></div>
+      ${users.length ? '' : '<div class="empty">Aucun compte pour le moment.</div>'}</section>`;
+
+    $('#uf').onsubmit = async e => {
+      e.preventDefault(); $('#uerr').textContent = '';
+      try {
+        const r = await api('/api/users', 'POST', Object.fromEntries(new FormData(e.target)));
+        await credBox('Compte créé', [[e.target.name.value, r.login, r.password || '']]); adminView('accounts');
+      } catch (x) { if (!x.handled) $('#uerr').textContent = x.message; }
+    };
+    $('#imp').onsubmit = async e => {
+      e.preventDefault(); $('#ierr').textContent = '';
+      const rows = parseRows($('#itx').value);
+      if (!$('#ic').value) return $('#ierr').textContent = 'Choisissez une classe.';
+      if (!rows.length) return $('#ierr').textContent = 'Collez au moins un nom.';
+      try {
+        const r = await api('/api/users/import', 'POST', { class_id: Number($('#ic').value), rows });
+        showImport(r);
+      } catch (x) { if (!x.handled) { $('#ierr').textContent = x.message; if (x.data?.skipped?.length) $('#ierr').textContent += ' ' + x.data.skipped.map(s => `Ligne ${s.line} : ${s.reason}.`).join(' '); } }
+    };
+    $('#q').oninput = e => { const v = e.target.value.trim().toLowerCase(); pane.querySelectorAll('#ut tbody tr').forEach(tr => tr.hidden = v && !tr.dataset.s.includes(v)); };
+    pane.querySelectorAll('[data-mv]').forEach(s => s.onchange = async () => {
+      try { await api('/api/users/' + s.dataset.mv, 'PATCH', { class_id: s.value }); toast('Classe mise à jour.'); } catch (x) { if (!x.handled) toast(x.message); }
+    });
+    pane.querySelectorAll('[data-rs]').forEach(b => b.onclick = async () => {
+      if (!await confirmBox('Nouveau mot de passe', `Un nouveau mot de passe provisoire sera créé pour <b>${esc(b.dataset.name)}</b>. L'ancien ne fonctionnera plus.`, 'Générer')) return;
+      try { const r = await api(`/api/users/${b.dataset.rs}/reset-password`, 'POST'); await credBox('Nouveau mot de passe', [[b.dataset.name, r.login, r.password]]); } catch (x) { if (!x.handled) toast(x.message); }
+    });
+    pane.querySelectorAll('[data-rm]').forEach(b => b.onclick = async () => {
+      if (!await confirmBox('Supprimer le compte', `Le compte de <b>${esc(b.dataset.name)}</b> et tous ses résultats seront effacés définitivement.`, 'Supprimer')) return;
+      try { await api('/api/users/' + b.dataset.rm, 'DELETE'); adminView('accounts'); } catch (x) { if (!x.handled) toast(x.message); }
+    });
+  }
+
+  async function showImport(r) {
+    const rows = [['Nom', 'Identifiant', 'Mot de passe', 'Classe'], ...r.created.map(c => [c.name, c.login, c.password, c.class])];
+    const skipped = r.skipped.length ? `<p class="notice warn">${r.skipped.length} ligne(s) ignorée(s) : ${r.skipped.map(s => `ligne ${s.line} (${esc(s.reason)})`).join(', ')}.</p>` : '';
+    const p = modal(`${r.created.length} compte${r.created.length > 1 ? 's' : ''} créé${r.created.length > 1 ? 's' : ''}`, `${skipped}<p class="mute">Téléchargez la liste maintenant : les mots de passe ne seront plus affichés.</p>
+      <div class="tbl-wrap short"><table class="tbl"><tbody>${r.created.map(c => `<tr><td>${esc(c.name)}</td><td><code>${esc(c.login)}</code></td><td><code>${esc(c.password)}</code></td></tr>`).join('')}</tbody></table></div>`,
+      [{ label: 'Télécharger (CSV)', value: 'dl', cls: '' }, { label: 'Fermer', value: 'ok' }]);
+    const v = await p; if (v === 'dl') download('identifiants-eleves.csv', rows);
+    adminView('accounts');
+  }
+
+  /* ── Facturation ── */
+  const STATE = {
+    trial: 'Essai gratuit', active: 'Abonnement actif', past_due: 'Paiement en échec', trial_expired: 'Essai terminé', expired: 'Abonnement expiré', canceled: 'Abonnement résilié'
+  };
+  async function billingPane(pane, bill) {
+    const P = await api('/api/plans');
+    const live = bill.state === 'active' || bill.state === 'past_due';
+    const status = `<section class="card"><div class="toolbar"><h2>${STATE[bill.state] || 'Abonnement'}</h2>${bill.can_manage ? `<button class="btn secondary sm" id="portal">Gérer l'abonnement et les factures</button>` : ''}</div>
+      <p class="mute">${bill.state === 'trial' ? `Votre essai se termine le <b>${fmtDate(bill.ends_at)}</b> (${daysLeft(bill.ends_at)} jours). Pendant l'essai : ${bill.limit} élèves maximum.`
+        : live ? `Formule <b>${esc(bill.plan_name || '')}</b>, valable jusqu'au <b>${fmtDate(bill.ends_at)}</b>${bill.cancel_at_period_end ? ' (non renouvelée).' : ', renouvelée automatiquement.'}`
+        : 'L\'accès est suspendu. Choisissez une formule pour retrouver immédiatement vos classes et vos résultats.'}</p>
+      ${bill.limit ? `<div class="seats"><div class="meter"><i style="width:${Math.min(100, 100 * bill.students / bill.limit)}%"></i></div><span>${bill.students} / ${bill.limit} élèves</span></div>` : `<p class="note">${bill.students} élève${bill.students > 1 ? 's' : ''} enregistré${bill.students > 1 ? 's' : ''}.</p>`}</section>`;
+    const showPlans = !live || bill.cancel_at_period_end;
+    const cards = showPlans ? `<div class="bgrid">${P.plans.map(p => `<article class="bplan ${p.popular ? 'pop' : ''}"><h3>${esc(p.name)}</h3><p class="mute">${esc(p.description)}</p>
+      <div class="bprice">${p.price_cents ? `<b>${money(p.price_cents, P.currency)}</b> <span>/ an HT</span>` : '<b>Sur devis</b>'}</div>
+      <ul>${p.features.map(f => `<li>${icon('check', 15, 2.2)}<span>${esc(f)}</span></li>`).join('')}</ul>
+      ${p.contact ? `<button type="button" class="btn secondary block" data-quote>Demander un devis</button>`
+        : `${bill.can_pay ? `<button class="btn block" data-plan="${p.id}">Payer par carte</button>` : ''}
+          <button type="button" class="btn ${bill.can_pay ? 'secondary' : ''} block" data-order="${p.id}">Virement ou mandat administratif</button>`}</article>`).join('')}</div>
+      <p class="note">${esc(P.note)} Établissements publics : le virement sur devis (bon de commande, mandat administratif) est accepté, l'accès est activé à réception du paiement.</p>` : '';
+    const O = await api('/api/billing/orders').catch(() => ({ orders: [] }));
+    const OST = { pending: ['En attente de paiement', 'mid'], paid: ['Payée', 'good'], canceled: ['Annulée', ''] };
+    const ordersCard = O.orders.length ? `<section class="card"><h2>Devis et factures</h2><div class="tbl-wrap"><table class="tbl"><thead><tr><th scope="col">N°</th><th scope="col">Formule</th><th scope="col">Montant HT</th><th scope="col">Date</th><th scope="col">État</th><th scope="col"><span class="sr-only">Documents</span></th></tr></thead><tbody>
+      ${O.orders.map(o => `<tr><td><code>${esc(o.number)}</code></td><td>${esc(o.plan_name)}</td><td>${esc(o.amount)}</td><td>${fmtDate(o.created_at)}</td>
+        <td><span class="pill ${OST[o.status][1]}">${OST[o.status][0]}</span></td>
+        <td class="row-act"><a class="btn secondary sm" href="/api/billing/orders/${o.id}/quote.pdf" download>Devis PDF</a>
+        ${o.has_invoice ? `<a class="btn secondary sm" href="/api/billing/orders/${o.id}/invoice.pdf" download>Facture ${esc(o.invoice_number)}</a>` : ''}
+        ${o.status === 'pending' ? `<button class="btn ghost sm" data-ocancel="${o.id}">Annuler</button>` : ''}</td></tr>`).join('')}</tbody></table></div>
+      ${O.orders.some(o => o.status === 'pending') ? `<p class="note">Virement à ${O.terms_days} jours, en indiquant le numéro du devis. L'abonnement démarre dès que le paiement est reçu, et la facture acquittée apparaît ici.</p>` : ''}</section>` : '';
+    const exportCard = `<section class="card"><div class="toolbar"><div><h2>Vos données</h2><p class="mute">Téléchargez à tout moment l'ensemble des données de l'établissement : classes, comptes, résultats, devoirs, appréciations et cours créés (format JSON, sans les mots de passe).</p></div>
+      <a class="btn secondary sm" href="/api/export" download>${icon('download', 16)} Exporter toutes les données</a></div></section>`;
+    pane.innerHTML = status + cards + '<div id="bmsg"></div>' + ordersCard + exportCard;
+    const go = async (path, body) => { try { const r = await api(path, 'POST', body); location.href = r.url; } catch (x) { if (!x.handled) $('#bmsg').innerHTML = `<p class="notice warn" role="alert">${esc(x.message)}</p>`; } };
+    if ($('#portal')) $('#portal').onclick = () => go('/api/billing/portal');
+    pane.querySelectorAll('[data-quote]').forEach(b => b.onclick = () => openQuote({ org: me.school || '', name: me.name }));
+    pane.querySelectorAll('[data-plan]').forEach(b => b.onclick = () => { b.disabled = true; go('/api/billing/checkout', { plan: b.dataset.plan }); });
+    pane.querySelectorAll('[data-order]').forEach(b => b.onclick = () => orderDialog(P.plans.find(p => p.id === b.dataset.order), P.currency));
+    pane.querySelectorAll('[data-ocancel]').forEach(b => b.onclick = async () => {
+      if (!await confirmBox('Annuler ce devis ?', 'Le devis ne pourra plus être réglé. Vous pourrez en créer un nouveau.', 'Annuler le devis')) return;
+      try { await api(`/api/billing/orders/${b.dataset.ocancel}/cancel`, 'POST'); adminView('billing'); } catch (x) { if (!x.handled) toast(x.message); }
+    });
+  }
+
+  // Commande par virement : coordonnées de facturation, puis devis PDF à transmettre au service financier.
+  function orderDialog(plan, cur) {
+    const d = document.createElement('dialog'); d.className = 'dlg';
+    d.innerHTML = `<form id="odf"><h2>Commander la formule ${esc(plan.name)}</h2>
+      <p class="mute">${money(plan.price_cents, cur)} HT pour un an. Vous recevez un devis (facture pro forma) avec nos coordonnées bancaires ; l'accès est activé dès réception du virement.</p>
+      ${field('ob1', 'Établissement ou service à facturer', `required maxlength="150" autocomplete="organization" value="${esc(me.school || '')}"`)}
+      <div class="field"><label for="ob2">Adresse de facturation</label><textarea id="ob2" rows="3" required maxlength="400" autocomplete="street-address"></textarea></div>
+      ${field('ob3', 'SIRET (facultatif, 14 chiffres)', 'inputmode="numeric" pattern="[0-9 ]{14,17}" maxlength="17"')}
+      ${field('ob4', 'N° de bon de commande ou d\'engagement (facultatif)', 'maxlength="80"')}
+      ${field('ob5', 'Code service Chorus Pro (facultatif, établissements publics)', 'maxlength="40"')}
+      <div class="err" id="oberr" role="alert"></div>
+      <div class="dlg-act"><button type="button" class="btn secondary sm" id="obx">Annuler</button><button class="btn sm">Obtenir le devis</button></div></form>`;
+    document.body.appendChild(d); d.showModal();
+    const close = () => { d.close(); d.remove(); };
+    d.querySelector('#obx').onclick = close;
+    d.querySelector('#odf').onsubmit = async e => {
+      e.preventDefault();
+      const v = id => d.querySelector(id).value;
+      try {
+        const o = await api('/api/billing/order', 'POST', { plan: plan.id, billing_name: v('#ob1'), billing_address: v('#ob2'), siret: v('#ob3'), purchase_order: v('#ob4'), service_code: v('#ob5') });
+        close(); await adminView('billing'); toast(`Devis ${o.number} créé : téléchargez-le ci-dessous.`);
+      } catch (x) { if (!x.handled) d.querySelector('#oberr').textContent = x.message; }
+    };
+  }
+
+  // Retour de Stripe : le webhook peut arriver quelques secondes après la redirection.
+  async function stripeReturn() {
+    const r = new URLSearchParams(location.search).get('billing'); if (!r) return false;
+    history.replaceState(null, '', location.pathname);
+    if (r === 'cancel') { await adminView('billing', 'Paiement annulé : aucun montant n\'a été débité.'); return true; }
+    app.innerHTML = `<div class="container"><div class="card gate"><h1>Confirmation du paiement…</h1><p class="mute">Merci ! Nous finalisons votre abonnement.</p></div></div>`;
+    for (let i = 0; i < 12; i++) {
+      const b = await api('/api/billing'); if (b.state === 'active') break;
+      await new Promise(ok => setTimeout(ok, 1500));
+    }
+    await adminView('billing'); toast('Merci ! Votre abonnement est pris en compte.');
+    return true;
+  }
+
+  /* ── Espace enseignant ── */
+  let ttab = 'follow';
+  async function teacherView(want) {
+    if (want) ttab = want;
+    const T = [['follow', 'Suivi'], ['courses', 'Mes cours'], ['homework', 'Devoirs'], ['reports', 'Bulletins']];
+    app.innerHTML = `<div class="container stack"><div class="page-title"><h1>Espace enseignant</h1><p class="mute">Suivez vos classes, donnez des devoirs, rédigez les appréciations.</p></div>
+      <div class="atabs" role="tablist">${T.map(([k, v]) => `<button role="tab" data-tt="${k}" aria-selected="${k === ttab}">${v}</button>`).join('')}</div><div id="pane" class="stack"></div></div>`;
+    app.querySelectorAll('[data-tt]').forEach(b => b.onclick = () => teacherView(b.dataset.tt));
+    const pane = $('#pane');
+    if (ttab === 'homework') return Staff.homeworkPane(pane);
+    if (ttab === 'courses') return Staff.coursesPane(pane);
+    if (ttab === 'reports') return Staff.reportsPane(pane, false);
+    const d = await api('/api/dashboard');
+    pane.innerHTML = `${metrics(d)}<div class="toolbar"><h2>Résultats par classe</h2><button class="btn secondary sm" id="exp" ${d.length ? '' : 'disabled'}>${icon('download', 16)} Exporter (CSV)</button></div>${dashHTML(d)}`;
+    $('#exp').onclick = () => exportResults(d);
+  }
+
+  window.adminGo = t => adminView(t);
+  window.Admin = { adminView, teacherView, gateScreen, passwordDialog, stripeReturn, ui: { modal, confirmBox, toast, field, sel, download } };
+})();

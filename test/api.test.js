@@ -1,0 +1,721 @@
+'use strict';
+// Tests de bout en bout de l'API (node --test). Aucune dépendance, aucune connexion à Stripe : le client Stripe est simulé,
+// mais les webhooks sont vraiment signés et vérifiés par la bibliothèque officielle.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const Stripe = require('stripe');
+const { createApp } = require('../server');
+const { open, syncContent, backupNow } = require('../db');
+const plans = require('../plans');
+
+const WHSEC = 'whsec_test_secret';
+const realStripe = new Stripe('sk_test_dummy');
+
+function boot(extra = {}) {
+  const calls = { checkout: [], portal: [], retrieve: [] };
+  const subs = {};
+  const stripe = {
+    webhooks: realStripe.webhooks,
+    checkout: { sessions: { create: async p => { calls.checkout.push(p); return { url: 'https://checkout.stripe.test/s/1' }; } } },
+    billingPortal: { sessions: { create: async p => { calls.portal.push(p); return { url: 'https://portal.stripe.test/p/1' }; } } },
+    subscriptions: { retrieve: async id => { calls.retrieve.push(id); return subs[id]; } }
+  };
+  const env = { JWT_SECRET: 'test-secret-test-secret', STRIPE_WEBHOOK_SECRET: WHSEC, REGISTER_LIMIT: '1000', CONTACT_EMAIL: 'contact@test.fr', ...extra };
+  const app = createApp({ env, db: open(':memory:'), stripe });
+  const server = app.listen(0);
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const db = app.locals.db;
+  function client() {
+    let cookie = '';
+    const call = async (method, url, body, headers = {}) => {
+      const r = await fetch(base + url, { method, headers: { 'Content-Type': 'application/json', ...(cookie ? { Cookie: cookie } : {}), ...headers }, body: body === undefined ? undefined : JSON.stringify(body) });
+      const sc = r.headers.get('set-cookie'); if (sc) cookie = sc.split(';')[0];
+      let data = null; try { data = await r.json(); } catch {}
+      return { status: r.status, data, headers: r.headers };
+    };
+    return { get: u => call('GET', u), post: (u, b = {}) => call('POST', u, b), patch: (u, b = {}) => call('PATCH', u, b), del: u => call('DELETE', u), put: (u, b = {}) => call('PUT', u, b), cookie: () => cookie, clear: () => { cookie = ''; } };
+  }
+  async function webhook(event, { secret = WHSEC, sign = true } = {}) {
+    const payload = JSON.stringify(event);
+    const sig = sign ? Stripe.webhooks.generateTestHeaderString({ payload, secret }) : 'bad';
+    const r = await fetch(base + '/api/stripe/webhook', { method: 'POST', headers: { 'Content-Type': 'application/json', 'stripe-signature': sig }, body: payload });
+    return r.status;
+  }
+  const close = () => { clearInterval(app.locals.sweep); server.close(); };
+  return { app, db, base, client, webhook, calls, subs, close };
+}
+
+async function school(ctx, tag = 'a', type = 'lycee') {
+  const admin = ctx.client();
+  const r = await admin.post('/api/register-school', { school: `Établissement ${tag}`, type, name: 'Direction', email: `dir-${tag}@test.fr`, password: 'motdepasse1' });
+  assert.equal(r.status, 200);
+  return { admin, schoolId: r.data.school_id };
+}
+const subEvent = (type, sub, created) => ({ id: 'evt_' + created + type, object: 'event', type, created, data: { object: sub } });
+const makeSub = (id, schoolId, o = {}) => ({ id, object: 'subscription', status: 'active', customer: 'cus_1', cancel_at_period_end: false, metadata: { school_id: String(schoolId), plan: 'ecole' },
+  items: { data: [{ current_period_end: Math.floor(Date.now() / 1000) + 365 * 86400 }] }, ...o });
+
+test('inscription, essai, connexion et déconnexion', async () => {
+  const ctx = boot();
+  try {
+    const { admin } = await school(ctx);
+    const me = await admin.get('/api/me'); assert.equal(me.data.role, 'admin'); assert.equal(me.data.school, 'Établissement a'); assert.equal(me.data.school_type, 'lycee');
+    const b = await admin.get('/api/billing'); assert.equal(b.data.state, 'trial'); assert.equal(b.data.allowed, true); assert.equal(b.data.limit, plans.TRIAL_MAX_STUDENTS);
+    assert.equal((await ctx.client().post('/api/register-school', { school: 'X', type: 'lycee', name: 'Y', email: 'dir-a@test.fr', password: 'motdepasse1' })).status, 409);
+    assert.equal((await ctx.client().post('/api/register-school', { school: 'X', type: 'lycee', name: 'Y', email: 'pas-un-email', password: 'motdepasse1' })).status, 400);
+    assert.equal((await ctx.client().post('/api/register-school', { school: 'X', type: 'lycee', name: 'Y', email: 'z@test.fr', password: 'court' })).status, 400);
+    const other = ctx.client();
+    assert.equal((await other.post('/api/login', { email: 'DIR-A@test.fr ', password: 'motdepasse1' })).status, 200, 'identifiant insensible à la casse');
+    assert.equal((await ctx.client().post('/api/login', { email: 'dir-a@test.fr', password: 'faux' })).status, 401);
+    assert.equal((await ctx.client().get('/api/me')).status, 401);
+    await admin.post('/api/logout');
+  } finally { ctx.close(); }
+});
+
+test('limitation des tentatives de connexion', async () => {
+  const ctx = boot();
+  try {
+    await school(ctx);
+    const c = ctx.client(); let last;
+    for (let i = 0; i < 11; i++) last = await c.post('/api/login', { email: 'dir-a@test.fr', password: 'faux' + i });
+    assert.equal(last.status, 429);
+    assert.equal((await ctx.client().post('/api/login', { email: 'dir-a@test.fr', password: 'motdepasse1' })).status, 429, 'même le bon mot de passe est refusé pendant le blocage');
+  } finally { ctx.close(); }
+});
+
+test('parcours complet : classe, comptes, élève, quiz, tableau de bord', async () => {
+  const ctx = boot();
+  try {
+    const { admin } = await school(ctx);
+    const teacher = (await admin.post('/api/users', { role: 'teacher', name: 'M. Durand', email: 'prof@test.fr', password: 'motdepasse1' })).data;
+    const cls = (await admin.post('/api/classes', { name: '2nde B', level: 'lycee', teacher_id: teacher.id })).data;
+    assert.equal((await admin.post('/api/classes', { name: 'X', level: 'inconnu' })).status, 400);
+    const st = (await admin.post('/api/users', { role: 'student', name: 'Léa Martin', email: 'lea', class_id: cls.id })).data;
+    assert.equal(st.login, 'lea'); assert.match(st.password, /^[A-Za-z2-9]{8}$/, 'mot de passe provisoire généré');
+    assert.equal((await admin.post('/api/users', { role: 'student', name: 'Doublon', email: 'LEA' })).status, 409);
+
+    const s = ctx.client();
+    assert.equal((await s.post('/api/login', { email: 'lea', password: st.password })).status, 200);
+    const mods = (await s.get('/api/modules')).data; const NL = ctx.db.prepare("SELECT COUNT(*) n FROM modules WHERE level='lycee'").get().n; assert.ok(NL >= 10); assert.equal(mods.length, NL); assert.ok(mods.every(m => m.level === 'lycee' && m.category));
+    const m = (await s.get('/api/modules/' + mods[0].id)).data; assert.ok(m.steps.length >= 4); assert.equal(m.questions.length, 6); assert.ok(m.steps.some(x => x.kind), 'le module contient un défi interactif');
+    assert.ok(!JSON.stringify(m.questions).includes('"answer"'), 'les bonnes réponses du quiz ne sont pas envoyées avec la leçon');
+    const other = db => db.prepare("SELECT id FROM modules WHERE level='superieur' LIMIT 1").get().id;
+    assert.equal((await s.get('/api/modules/' + other(ctx.db))).status, 403, 'module d\'un autre niveau refusé');
+    assert.equal((await s.post(`/api/modules/${other(ctx.db)}/submit`, { answers: {} })).status, 403);
+    const q = m.questions[0]; const chk = (await s.post(`/api/modules/${m.id}/check`, { question_id: q.id, choice: 0 })).data;
+    assert.equal(typeof chk.correct, 'boolean'); assert.ok(chk.explanation);
+    const right = {}; for (const x of m.questions) right[x.id] = (await s.post(`/api/modules/${m.id}/check`, { question_id: x.id, choice: 0 })).data.answer;
+    const sub = (await s.post(`/api/modules/${m.id}/submit`, { answers: right })).data; assert.equal(sub.score, 6);
+    assert.equal((await s.get('/api/users')).status, 403, 'un élève n\'accède pas à l\'espace établissement');
+    assert.equal((await s.get('/api/dashboard')).status, 403);
+
+    const t = ctx.client(); await t.post('/api/login', { email: 'prof@test.fr', password: 'motdepasse1' });
+    const dash = (await t.get('/api/dashboard')).data; assert.equal(dash.length, 1);
+    assert.deepEqual(dash[0].students.map(x => [x.name, x.modulesDone, x.modulesTotal, x.avgScore]), [['Léa Martin', 1, NL, 100]]);
+    assert.equal(dash[0].completion, Math.round(100 / NL));
+    await admin.post('/api/classes', { name: 'Classe sans prof', level: 'lycee' });
+    assert.equal((await t.get('/api/dashboard')).data.length, 1, 'un enseignant ne voit que ses classes');
+    assert.equal((await admin.get('/api/dashboard')).data.length, 2);
+  } finally { ctx.close(); }
+});
+
+test('niveaux : seuls lycée et supérieur existent', async () => {
+  const ctx = boot();
+  try {
+    const { admin } = await school(ctx);
+    assert.equal((await ctx.client().post('/api/register-school', { school: 'X', name: 'Y', email: 'x@test.fr', password: 'motdepasse1' })).status, 400, 'type d\'établissement obligatoire');
+    assert.equal((await ctx.client().post('/api/register-school', { school: 'X', type: 'college', name: 'Y', email: 'x@test.fr', password: 'motdepasse1' })).status, 400);
+    for (const bad of ['primaire', 'college', 'superieur']) assert.equal((await admin.post('/api/classes', { name: 'X', level: bad })).status, 400, 'niveau refusé dans un lycée : ' + bad);
+    assert.equal((await admin.post('/api/classes', { name: 'Seconde 1' })).status, 200, 'niveau du lycée par défaut');
+    assert.equal((await admin.get('/api/me')).data.school_type, 'lycee');
+    const sup = await school(ctx, 'u', 'superieur');
+    assert.equal((await sup.admin.post('/api/classes', { name: 'L1', level: 'lycee' })).status, 400);
+    const l1 = (await sup.admin.post('/api/classes', { name: 'Licence 1' })).data;
+    assert.equal(ctx.db.prepare('SELECT level FROM classes WHERE id=?').get(l1.id).level, 'superieur');
+    const supMods = (await sup.admin.get('/api/modules')).data; assert.ok(supMods.length > 5 && supMods.every(m => m.level === 'superieur'), 'le personnel du supérieur ne voit que les cours du supérieur');
+    const levels = ctx.db.prepare('SELECT DISTINCT level FROM modules ORDER BY level').all().map(r => r.level);
+    assert.deepEqual(levels, ['lycee', 'superieur']);
+    // une base existante avec d'anciennes classes est ramenée au lycée au démarrage
+    const f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'cs-')), 'old.db');
+    const d = open(f); d.prepare("INSERT INTO schools (name) VALUES ('Old')").run();
+    d.prepare("INSERT INTO classes (school_id,name,level) VALUES (1,'CE2','primaire'),(1,'6e','college'),(1,'L3','superieur')").run(); d.close();
+    const d2 = open(f);
+    assert.deepEqual(d2.prepare('SELECT level FROM classes ORDER BY id').all().map(r => r.level), ['lycee', 'lycee', 'superieur']);
+    d2.close();
+  } finally { ctx.close(); }
+});
+
+test('isolation entre établissements', async () => {
+  const ctx = boot();
+  try {
+    const a = await school(ctx, 'a'), b = await school(ctx, 'b');
+    const clsA = (await a.admin.post('/api/classes', { name: 'A1', level: 'lycee' })).data;
+    const stA = (await a.admin.post('/api/users', { role: 'student', name: 'Élève A', email: 'eleve.a', class_id: clsA.id })).data;
+    assert.equal((await b.admin.post('/api/users', { role: 'student', name: 'Intrus', email: 'intrus', class_id: clsA.id })).status, 400, 'classe d\'un autre établissement');
+    assert.equal((await b.admin.del('/api/users/' + stA.id)).status, 404);
+    assert.equal((await b.admin.post(`/api/users/${stA.id}/reset-password`)).status, 404);
+    assert.equal((await b.admin.del('/api/classes/' + clsA.id)).status, 404);
+    assert.equal((await b.admin.get('/api/classes')).data.length, 0);
+  } finally { ctx.close(); }
+});
+
+test('import en masse, mots de passe, suppression', async () => {
+  const ctx = boot();
+  try {
+    const { admin } = await school(ctx);
+    const cls = (await admin.post('/api/classes', { name: 'L1 A', level: 'lycee' })).data;
+    const rows = [{ name: 'Léa Martin' }, { name: 'Léa Martin' }, { name: 'Noah Bernard', login: 'noah.b' }, { name: '' }, { name: 'Inès Petit', login: 'noah.b' }, { name: 'Zoé Éclair', login: 'ab' }];
+    const r = (await admin.post('/api/users/import', { class_id: cls.id, rows })).data;
+    assert.deepEqual(r.created.map(x => x.login), ['lea.martin', 'lea.martin2', 'noah.b']);
+    assert.deepEqual(r.skipped.map(x => x.reason), ['Nom manquant', 'Identifiant déjà utilisé', 'Identifiant invalide']);
+    assert.equal(new Set(r.created.map(x => x.password)).size, 3);
+    const s = ctx.client(); assert.equal((await s.post('/api/login', { email: 'lea.martin2', password: r.created[1].password })).status, 200, 'les identifiants importés fonctionnent');
+    assert.equal((await admin.post('/api/users/import', { class_id: cls.id, rows: [] })).status, 400);
+    assert.equal((await admin.post('/api/users/import', { class_id: 999, rows: [{ name: 'X' }] })).status, 400);
+
+    const users = (await admin.get('/api/users')).data; const lea = users.find(u => u.email === 'lea.martin');
+    const reset = (await admin.post(`/api/users/${lea.id}/reset-password`)).data; assert.equal(reset.login, 'lea.martin');
+    assert.equal((await ctx.client().post('/api/login', { email: 'lea.martin', password: r.created[0].password })).status, 401, 'ancien mot de passe invalide');
+    const s2 = ctx.client(); assert.equal((await s2.post('/api/login', { email: 'lea.martin', password: reset.password })).status, 200);
+    assert.equal((await s2.post('/api/password', { current: 'faux', next: 'nouveaumdp1' })).status, 400);
+    assert.equal((await s2.post('/api/password', { current: reset.password, next: 'nouveaumdp1' })).status, 200);
+    assert.equal((await ctx.client().post('/api/login', { email: 'lea.martin', password: 'nouveaumdp1' })).status, 200);
+
+    const mod = ctx.db.prepare("SELECT id FROM modules WHERE level='lycee' LIMIT 1").get().id;
+    await s2.post(`/api/modules/${mod}/submit`, { answers: {} });
+    assert.equal(ctx.db.prepare('SELECT COUNT(*) n FROM progress WHERE user_id=?').get(lea.id).n, 1);
+    assert.equal((await admin.patch('/api/users/' + lea.id, { class_id: null })).status, 200);
+    assert.equal((await admin.del('/api/users/' + lea.id)).status, 200);
+    assert.equal(ctx.db.prepare('SELECT COUNT(*) n FROM progress WHERE user_id=?').get(lea.id).n, 0, 'résultats supprimés avec le compte');
+    assert.equal(ctx.db.prepare('SELECT COUNT(*) n FROM users WHERE id=?').get(lea.id).n, 0);
+    assert.equal((await admin.del('/api/classes/' + cls.id)).status, 200);
+    const adminId = users.find(u => u.role === 'admin').id;
+    assert.equal((await admin.del('/api/users/' + adminId)).status, 404, 'le compte établissement ne se supprime pas');
+  } finally { ctx.close(); }
+});
+
+test('limite d\'élèves pendant l\'essai', async () => {
+  const old = plans.TRIAL_MAX_STUDENTS; plans.TRIAL_MAX_STUDENTS = 3;
+  const ctx = boot();
+  try {
+    const { admin } = await school(ctx);
+    const cls = (await admin.post('/api/classes', { name: 'C', level: 'lycee' })).data;
+    assert.equal((await admin.post('/api/users', { role: 'student', name: 'A', email: 'aaa', class_id: cls.id })).status, 200);
+    const r = await admin.post('/api/users/import', { class_id: cls.id, rows: [{ name: 'B' }, { name: 'C' }, { name: 'D' }] });
+    assert.equal(r.status, 402); assert.equal(r.data.code, 'seat_limit');
+    assert.equal(ctx.db.prepare("SELECT COUNT(*) n FROM users WHERE role='student'").get().n, 1, 'import refusé en entier');
+    assert.equal((await admin.post('/api/users/import', { class_id: cls.id, rows: [{ name: 'B' }, { name: 'C' }] })).status, 200);
+    assert.equal((await admin.post('/api/users', { role: 'student', name: 'Z', email: 'zzz', class_id: cls.id })).status, 402);
+    assert.equal((await admin.post('/api/users', { role: 'teacher', name: 'Prof', email: 'prof1' })).status, 200, 'les enseignants ne comptent pas dans la limite');
+  } finally { plans.TRIAL_MAX_STUDENTS = old; ctx.close(); }
+});
+
+test('fin d\'essai : accès bloqué, facturation toujours accessible', async () => {
+  const ctx = boot();
+  try {
+    const { admin, schoolId } = await school(ctx);
+    const cls = (await admin.post('/api/classes', { name: 'C', level: 'lycee' })).data;
+    const st = (await admin.post('/api/users', { role: 'student', name: 'Léa', email: 'lea', class_id: cls.id })).data;
+    const s = ctx.client(); await s.post('/api/login', { email: 'lea', password: st.password });
+    assert.equal((await s.get('/api/modules')).status, 200);
+    ctx.db.prepare('UPDATE schools SET trial_ends_at=? WHERE id=?').run(new Date(Date.now() - 1000).toISOString(), schoolId);
+    for (const r of [await s.get('/api/modules'), await admin.get('/api/dashboard'), await admin.get('/api/users'), await admin.post('/api/classes', { name: 'N', level: 'lycee' })]) {
+      assert.equal(r.status, 402); assert.equal(r.data.code, 'subscription_required');
+    }
+    assert.equal((await admin.get('/api/me')).status, 200);
+    const b = (await admin.get('/api/billing')).data; assert.equal(b.state, 'trial_expired'); assert.equal(b.allowed, false);
+  } finally { ctx.close(); }
+});
+
+test('paiement Stripe : session, webhooks signés, renouvellement, annulation', async () => {
+  const ctx = boot({ APP_URL: 'https://ecoles.example.com/' });
+  try {
+    const { admin, schoolId } = await school(ctx);
+    const cls = (await admin.post('/api/classes', { name: 'C', level: 'lycee' })).data;
+    const st = (await admin.post('/api/users', { role: 'student', name: 'Léa', email: 'lea', class_id: cls.id })).data;
+    const s = ctx.client(); await s.post('/api/login', { email: 'lea', password: st.password });
+
+    assert.equal((await ctx.client().post('/api/billing/checkout', { plan: 'ecole' })).status, 401);
+    assert.equal((await s.post('/api/billing/checkout', { plan: 'ecole' })).status, 403, 'réservé à l\'établissement');
+    assert.equal((await admin.post('/api/billing/checkout', { plan: 'inconnue' })).status, 400);
+    assert.equal((await admin.post('/api/billing/checkout', { plan: 'academie' })).status, 400, 'formule sur devis : pas de paiement en ligne');
+    assert.equal((await admin.post('/api/billing/portal')).status, 409, 'rien à gérer avant le premier abonnement');
+    const co = await admin.post('/api/billing/checkout', { plan: 'ecole' }); assert.equal(co.status, 200); assert.equal(co.data.url, 'https://checkout.stripe.test/s/1');
+    const p = ctx.calls.checkout[0];
+    assert.equal(p.mode, 'subscription'); assert.equal(p.client_reference_id, String(schoolId)); assert.equal(p.customer_email, 'dir-a@test.fr');
+    assert.equal(p.line_items[0].price_data.unit_amount, 39000); assert.equal(p.line_items[0].price_data.recurring.interval, 'year'); assert.equal(p.line_items[0].price_data.currency, 'eur');
+    assert.equal(p.subscription_data.metadata.school_id, String(schoolId)); assert.equal(p.success_url, 'https://ecoles.example.com/?billing=success');
+
+    // Webhooks : signature obligatoire
+    const sub = makeSub('sub_1', schoolId); ctx.subs.sub_1 = sub;
+    const completed = { id: 'evt_c', object: 'event', type: 'checkout.session.completed', created: 1000, data: { object: { mode: 'subscription', subscription: 'sub_1', customer: 'cus_1', client_reference_id: String(schoolId), metadata: { school_id: String(schoolId), plan: 'ecole' } } } };
+    assert.equal(await ctx.webhook(completed, { sign: false }), 400, 'signature invalide refusée');
+    assert.equal(await ctx.webhook(completed, { secret: 'whsec_autre' }), 400, 'mauvais secret refusé');
+    assert.equal(ctx.db.prepare('SELECT status FROM schools WHERE id=?').get(schoolId).status, 'trial');
+    assert.equal(await ctx.webhook(completed), 200);
+    let b = (await admin.get('/api/billing')).data;
+    assert.equal(b.state, 'active'); assert.equal(b.plan, 'ecole'); assert.equal(b.plan_name, 'École'); assert.equal(b.limit, 300); assert.equal(b.can_manage, true);
+    assert.equal((await s.get('/api/modules')).status, 200);
+    assert.equal((await admin.post('/api/billing/checkout', { plan: 'ecole' })).status, 409, 'déjà abonné');
+    const po = await admin.post('/api/billing/portal'); assert.equal(po.status, 200); assert.equal(ctx.calls.portal[0].customer, 'cus_1');
+
+    // Un événement plus ancien que le dernier appliqué est ignoré
+    assert.equal(await ctx.webhook(subEvent('customer.subscription.updated', makeSub('sub_1', schoolId, { status: 'past_due' }), 500)), 200);
+    assert.equal((await admin.get('/api/billing')).data.state, 'active');
+    // Paiement en retard puis rétabli
+    assert.equal(await ctx.webhook(subEvent('customer.subscription.updated', makeSub('sub_1', schoolId, { status: 'past_due' }), 2000)), 200);
+    b = (await admin.get('/api/billing')).data; assert.equal(b.state, 'past_due'); assert.equal(b.allowed, true, 'accès conservé pendant la relance');
+    assert.equal(await ctx.webhook(subEvent('customer.subscription.updated', makeSub('sub_1', schoolId, { cancel_at_period_end: true }), 3000)), 200);
+    b = (await admin.get('/api/billing')).data; assert.equal(b.state, 'active'); assert.equal(b.cancel_at_period_end, true);
+    assert.equal((await admin.post('/api/billing/checkout', { plan: 'etablissement' })).status, 200, 'on peut se réabonner quand l\'arrêt est programmé');
+
+    // La fin d'un ANCIEN abonnement ne coupe pas l'actuel
+    assert.equal(await ctx.webhook(subEvent('customer.subscription.deleted', makeSub('sub_ancien', schoolId, { status: 'canceled' }), 4000)), 200);
+    assert.equal((await admin.get('/api/billing')).data.allowed, true);
+    // Fin de l'abonnement actuel
+    assert.equal(await ctx.webhook(subEvent('customer.subscription.deleted', makeSub('sub_1', schoolId, { status: 'canceled' }), 5000)), 200);
+    b = (await admin.get('/api/billing')).data; assert.equal(b.state, 'canceled'); assert.equal(b.allowed, false);
+    assert.equal((await s.get('/api/modules')).status, 402);
+    // Nouvel abonnement identifié par le client Stripe, même sans métadonnées
+    assert.equal(await ctx.webhook(subEvent('customer.subscription.created', makeSub('sub_2', schoolId, { metadata: {} }), 6000)), 200);
+    assert.equal((await s.get('/api/modules')).status, 200);
+    // Événement d'un autre type, ou pour un établissement inconnu : accepté sans effet
+    assert.equal(await ctx.webhook(subEvent('invoice.paid', {}, 7000)), 200);
+    assert.equal(await ctx.webhook(subEvent('customer.subscription.updated', makeSub('sub_x', 9999, { metadata: { school_id: '9999' }, customer: 'cus_inconnu' }), 8000)), 200);
+  } finally { ctx.close(); }
+});
+
+test('accès après l\'échéance : délai de grâce puis blocage', async () => {
+  const ctx = boot();
+  try {
+    const { admin, schoolId } = await school(ctx);
+    const set = end => ctx.db.prepare("UPDATE schools SET status='active', plan='ecole', period_end=? WHERE id=?").run(new Date(end).toISOString(), schoolId);
+    set(Date.now() - 2 * 86400000); assert.equal((await admin.get('/api/dashboard')).status, 200, 'dans le délai de grâce');
+    set(Date.now() - (plans.GRACE_DAYS + 1) * 86400000); assert.equal((await admin.get('/api/dashboard')).status, 402);
+    assert.equal((await admin.get('/api/billing')).data.state, 'expired');
+  } finally { ctx.close(); }
+});
+
+test('formule : un établissement trop grand ne peut pas la choisir', async () => {
+  const old = plans.PLANS[0].students; plans.PLANS[0].students = 1;
+  const ctx = boot();
+  try {
+    const { admin } = await school(ctx);
+    const cls = (await admin.post('/api/classes', { name: 'C', level: 'lycee' })).data;
+    await admin.post('/api/users/import', { class_id: cls.id, rows: [{ name: 'A' }, { name: 'B' }] });
+    const r = await admin.post('/api/billing/checkout', { plan: 'ecole' }); assert.equal(r.status, 409); assert.match(r.data.error, /2 élèves/);
+    assert.equal(ctx.calls.checkout.length, 0);
+  } finally { plans.PLANS[0].students = old; ctx.close(); }
+});
+
+test('paiement non configuré : message clair, pas d\'accès gratuit', async () => {
+  const ctx = (() => { const app = createApp({ env: { JWT_SECRET: 'test-secret-test-secret', REGISTER_LIMIT: '100' }, db: open(':memory:'), stripe: null }); const server = app.listen(0); return { app, server, base: `http://127.0.0.1:${server.address().port}` }; })();
+  try {
+    const c = (() => { let cookie = ''; return async (m, u, b) => { const r = await fetch(ctx.base + u, { method: m, headers: { 'Content-Type': 'application/json', Cookie: cookie }, body: b ? JSON.stringify(b) : undefined }); const sc = r.headers.get('set-cookie'); if (sc) cookie = sc.split(';')[0]; return { status: r.status, data: await r.json().catch(() => null) }; }; })();
+    await c('POST', '/api/register-school', { school: 'S', type: 'superieur', name: 'N', email: 'a@b.fr', password: 'motdepasse1' });
+    const r = await c('POST', '/api/billing/checkout', { plan: 'ecole' }); assert.equal(r.status, 503);
+    assert.equal((await c('GET', '/api/billing')).data.can_pay, false);
+    const w = await fetch(ctx.base + '/api/stripe/webhook', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }); assert.equal(w.status, 503);
+  } finally { clearInterval(ctx.app.locals.sweep); ctx.server.close(); }
+});
+
+test('page publique des tarifs', async () => {
+  const ctx = boot();
+  try {
+    const d = (await ctx.client().get('/api/plans')).data;
+    assert.deepEqual(d.plans.map(p => p.id), ['ecole', 'etablissement', 'academie']);
+    assert.equal(d.plans[2].price_cents, null); assert.equal(d.plans[2].contact, true); assert.equal(d.trial_days, 30); assert.equal(d.contact_email, 'contact@test.fr');
+    assert.ok(!JSON.stringify(d).includes('stripe'));
+  } finally { ctx.close(); }
+});
+
+test('en-têtes de sécurité, santé, 404 et JSON invalide', async () => {
+  const ctx = boot();
+  try {
+    const r = await fetch(ctx.base + '/api/plans');
+    assert.equal(r.headers.get('x-content-type-options'), 'nosniff'); assert.equal(r.headers.get('x-frame-options'), 'DENY'); assert.equal(r.headers.get('cache-control'), 'no-store');
+    assert.equal(r.headers.get('x-powered-by'), null);
+    assert.equal((await fetch(ctx.base + '/healthz')).status, 200);
+    assert.equal((await (await fetch(ctx.base + '/api/health')).json()).status, 'ok');
+    assert.equal((await ctx.client().get('/api/nimporte')).status, 404);
+    const bad = await fetch(ctx.base + '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{pas du json' }); assert.equal(bad.status, 400);
+    const home = await fetch(ctx.base + '/'); assert.equal(home.status, 200); assert.match(await home.text(), /CyberSafe/);
+  } finally { ctx.close(); }
+});
+
+test('production : secret obligatoire', () => {
+  assert.throws(() => createApp({ env: { NODE_ENV: 'production' }, db: open(':memory:') }), /JWT_SECRET/);
+  assert.throws(() => createApp({ env: { NODE_ENV: 'production', JWT_SECRET: 'court' }, db: open(':memory:') }), /JWT_SECRET/);
+  const app = createApp({ env: { NODE_ENV: 'production', JWT_SECRET: 'un-secret-assez-long-1234' }, db: open(':memory:') }); clearInterval(app.locals.sweep);
+});
+
+test('mise à jour des cours sans perdre les résultats, sauvegarde', () => {
+  const db = open(':memory:');
+  const mk = title => [{ level: 'lycee', title, summary: 's', icon: 'i', steps: [{ title: 'a', text: 'b' }], questions: [['Q ?', ['a', 'b'], 1, 'e']] },
+    { level: 'lycee', title: 'Deux', summary: 's', icon: 'i', steps: [], questions: [['Q2 ?', ['a', 'b'], 0, 'e']] }];
+  assert.equal(syncContent(db, mk('Un')), true); assert.equal(syncContent(db, mk('Un')), false, 'contenu inchangé : rien à faire');
+  db.exec("INSERT INTO schools (name) VALUES ('S'); INSERT INTO users (school_id,role,name,email,password_hash) VALUES (1,'student','E','e','x')");
+  const m1 = db.prepare("SELECT id FROM modules WHERE position=1").get().id, m2 = db.prepare("SELECT id FROM modules WHERE position=2").get().id;
+  db.prepare('INSERT INTO progress (user_id,module_id,score,total) VALUES (1,?,1,1),(1,?,1,1)').run(m1, m2);
+  assert.equal(syncContent(db, mk('Un (corrigé)')), true);
+  assert.equal(db.prepare('SELECT title FROM modules WHERE id=?').get(m1).title, 'Un (corrigé)');
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM progress').get().n, 2, 'résultats conservés');
+  syncContent(db, mk('Un').slice(0, 1));
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM modules').get().n, 1); assert.equal(db.prepare('SELECT COUNT(*) n FROM progress').get().n, 1, 'résultats du module retiré supprimés');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bk-'));
+  const r1 = backupNow(db, dir); assert.equal(r1.created, true); assert.equal(backupNow(db, dir).created, false);
+  const copy = open(r1.target); assert.equal(copy.prepare('SELECT COUNT(*) n FROM modules').get().n, 1); copy.close();
+  for (let i = 1; i <= 9; i++) fs.writeFileSync(path.join(dir, `data-2020-01-0${i}.db`), 'x');
+  backupNow(db, dir, 7); assert.equal(fs.readdirSync(dir).length, 7, 'les 7 plus récentes sont conservées');
+  fs.rmSync(dir, { recursive: true });
+});
+
+test('quiz final du niveau : tirage, correction, meilleur score, anti-triche', async () => {
+  const ctx = boot();
+  try {
+    const { admin } = await school(ctx, 'a', 'superieur');
+    const cls = (await admin.post('/api/classes', { name: 'L1', level: 'superieur' })).data; assert.ok(cls.id, 'classe du supérieur créée');
+    const st = (await admin.post('/api/users', { role: 'student', name: 'Zoé', email: 'zoe', class_id: cls.id })).data;
+    const s = ctx.client(); await s.post('/api/login', { email: 'zoe', password: st.password });
+    const ex = (await s.get('/api/exam')).data;
+    assert.equal(ex.questions.length, 10); assert.equal(ex.best, null);
+    assert.ok(!JSON.stringify(ex.questions).includes('"answer"'));
+    const lv = ctx.db.prepare('SELECT DISTINCT m.level FROM questions q JOIN modules m ON m.id=q.module_id WHERE q.id IN (' + ex.questions.map(q => q.id).join(',') + ')').all();
+    assert.deepEqual(lv.map(r => r.level), ['superieur'], 'questions du niveau de la classe uniquement');
+    const right = {}; for (const q of ex.questions) right[q.id] = ctx.db.prepare('SELECT answer FROM questions WHERE id=?').get(q.id).answer;
+    const r1 = (await s.post('/api/exam', { token: ex.token, answers: right })).data; assert.equal(r1.score, 10); assert.equal(r1.results.length, 10);
+    const ex2 = (await s.get('/api/exam')).data;
+    const r2 = (await s.post('/api/exam', { token: ex2.token, answers: {} })).data; assert.equal(r2.score, 0);
+    assert.deepEqual([r2.best.best, r2.best.attempts], [10, 2], 'le meilleur score est conservé');
+    assert.equal((await s.post('/api/exam', { token: 'faux', answers: right })).status, 400);
+    const other = (await admin.post('/api/users', { role: 'student', name: 'Tom', email: 'tom', class_id: cls.id })).data;
+    const t = ctx.client(); await t.post('/api/login', { email: 'tom', password: other.password });
+    assert.equal((await t.post('/api/exam', { token: ex.token, answers: right })).status, 400, 'jeton d\'un autre élève refusé');
+    assert.equal((await admin.get('/api/exam')).status, 403);
+    const dash = (await admin.get('/api/dashboard')).data[0].students.find(x => x.name === 'Zoé');
+    assert.equal(dash.exam, 100);
+  } finally { ctx.close(); }
+});
+
+test('défis CTF : niveau, indices, drapeau, points, rang, jamais de solution envoyée', async () => {
+  const ctx = boot();
+  try {
+    const { admin } = await school(ctx);
+    const cls = (await admin.post('/api/classes', { name: '2nde', level: 'lycee' })).data;
+    const mk = async n => { const u = (await admin.post('/api/users', { role: 'student', name: n, email: n.toLowerCase(), class_id: cls.id })).data; const c = ctx.client(); await c.post('/api/login', { email: n.toLowerCase(), password: u.password }); return c; };
+    const a = await mk('Alice'), b = await mk('Bruno');
+    const list = (await a.get('/api/ctf')).data;
+    assert.equal(list.level, 'lycee'); assert.equal(list.challenges.length, 6); assert.ok(list.challenges.every(c => c.level === 'lycee'));
+    const raw = JSON.stringify(list); assert.ok(!raw.includes('veni_vidi') && !raw.includes('check'), 'aucun drapeau dans la réponse');
+    assert.equal((await a.post('/api/ctf/s-hash/flag', { flag: 'CS{soleil2024}' })).status, 404, 'défi d\'un autre niveau');
+    assert.deepEqual((await a.post('/api/ctf/l-cesar/flag', { flag: 'CS{mauvais}' })).data, { correct: false });
+    const h = (await a.post('/api/ctf/l-b64/hint')).data; assert.equal(h.hints.length, 1); assert.equal(h.worth, 40);
+    const ok1 = (await a.post('/api/ctf/l-cesar/flag', { flag: ' cs{VENI_VIDI_DECODE} ' })).data; assert.deepEqual([ok1.correct, ok1.points], [true, 50]); assert.ok(ok1.lesson);
+    const ok2 = (await a.post('/api/ctf/l-b64/flag', { flag: 'base64_nest_pas_secret' })).data; assert.equal(ok2.points, 40, 'un indice coûte 20 %');
+    assert.equal((await a.post('/api/ctf/l-cesar/flag', { flag: 'x' })).data.already, true);
+    const after = (await a.get('/api/ctf')).data; assert.equal(after.points, 90); assert.equal(after.rank, 1); assert.equal(after.size, 2);
+    assert.equal((await b.get('/api/ctf')).data.rank, 2);
+    assert.equal((await a.get('/api/dashboard')).status, 403);
+    const dash = (await admin.get('/api/dashboard')).data[0].students.find(x => x.name === 'Alice'); assert.equal(dash.ctf, 90);
+    const preview = (await admin.get('/api/ctf?level=superieur')).data; assert.equal(preview.level, 'lycee', 'le personnel ne voit que le parcours de son établissement'); assert.equal(preview.challenges.length, 6);
+    assert.equal((await admin.post('/api/ctf/l-cesar/flag', { flag: 'x' })).status, 403, 'seuls les élèves soumettent');
+    for (let i = 0; i < 30; i++) await b.post('/api/ctf/l-logs/flag', { flag: 'x' + i });
+    assert.equal((await b.post('/api/ctf/l-logs/flag', { flag: 'y' })).status, 429, 'limitation des tentatives');
+    const all = require('../ctf').CHALLENGES; assert.equal(all.filter(c => c.level === 'superieur').length, 6);
+  } finally { ctx.close(); }
+});
+
+test('devoirs : création, statuts automatiques, réponse écrite, droits enseignant', async () => {
+  const ctx = boot();
+  try {
+    const { admin } = await school(ctx);
+    const prof = (await admin.post('/api/users', { role: 'teacher', name: 'Prof', email: 'prof-d@test.fr', password: 'motdepasse1' })).data;
+    const cA = (await admin.post('/api/classes', { name: 'A', level: 'lycee', teacher_id: prof.id })).data;
+    const cB = (await admin.post('/api/classes', { name: 'B' })).data;
+    const st = (await admin.post('/api/users', { role: 'student', name: 'Inès', email: 'ines', class_id: cA.id })).data;
+    const t = ctx.client(); await t.post('/api/login', { email: 'prof-d@test.fr', password: 'motdepasse1' });
+    const s = ctx.client(); await s.post('/api/login', { email: 'ines', password: st.password });
+    const mod = ctx.db.prepare("SELECT id FROM modules WHERE level='lycee' ORDER BY position LIMIT 1").get().id;
+    const supMod = ctx.db.prepare("SELECT id FROM modules WHERE level='superieur' LIMIT 1").get().id;
+    const future = new Date(Date.now() + 7 * 864e5).toISOString(), past = new Date(Date.now() - 864e5).toISOString();
+    assert.equal((await t.post('/api/assignments', { class_id: cB.id, title: 'X', kind: 'exam', due_at: future })).status, 400, 'pas la classe de ce prof');
+    assert.equal((await t.post('/api/assignments', { class_id: cA.id, title: 'X', kind: 'module', ref: supMod, due_at: future })).status, 400, 'cours d\'un autre niveau');
+    const a1 = (await t.post('/api/assignments', { class_id: cA.id, title: 'Cours 1', kind: 'module', ref: mod, due_at: future })).data;
+    await t.post('/api/assignments', { class_id: cA.id, title: 'Rédaction', kind: 'text', instructions: 'Explique le phishing', due_at: future });
+    await t.post('/api/assignments', { class_id: cA.id, title: 'CTF César', kind: 'ctf', ref: 'l-cesar', due_at: past });
+    let mine = (await s.get('/api/assignments')).data;
+    assert.deepEqual(mine.map(a => a.status).sort(), ['late', 'todo', 'todo']);
+    // faire le cours
+    const m = (await s.get('/api/modules/' + mod)).data; await s.post(`/api/modules/${mod}/submit`, { answers: {} });
+    const txt = mine.find(a => a.kind === 'text');
+    assert.equal((await s.post(`/api/assignments/${txt.id}/submit`, { text: '' })).status, 400);
+    assert.equal((await s.post(`/api/assignments/${txt.id}/submit`, { text: 'Le phishing est…' })).data.status, 'done');
+    assert.equal((await s.post(`/api/assignments/${a1.id}/submit`, { text: 'x' })).status, 400, 'pas de texte pour un cours');
+    await s.post('/api/ctf/l-cesar/flag', { flag: 'CS{veni_vidi_decode}' });
+    mine = (await s.get('/api/assignments')).data;
+    assert.deepEqual(mine.map(a => [a.kind, a.status]).sort(), [['ctf', 'late_done'], ['module', 'done'], ['text', 'done']]);
+    const list = (await t.get('/api/assignments')).data; assert.equal(list.length, 3); assert.ok(list.every(a => a.done === 1 && a.students === 1));
+    const det = (await t.get('/api/assignments/' + txt.id)).data; assert.equal(det.students[0].answer, 'Le phishing est…');
+    assert.equal((await s.get('/api/assignments/' + txt.id)).status, 403);
+    assert.equal((await t.del('/api/assignments/' + a1.id)).status, 200);
+    assert.equal((await s.get('/api/assignments')).data.length, 2);
+    assert.ok(m.category);
+  } finally { ctx.close(); }
+});
+
+test('notes, appréciation, signature et relevés PDF', async () => {
+  const ctx = boot();
+  try {
+    const { admin } = await school(ctx);
+    const c = (await admin.post('/api/classes', { name: 'Terminale', level: 'lycee' })).data;
+    const st = (await admin.post('/api/users', { role: 'student', name: 'Hugo Blanc', email: 'hugo', class_id: c.id })).data;
+    const other = (await admin.post('/api/users', { role: 'student', name: 'Autre', email: 'autre', class_id: c.id })).data;
+    const s = ctx.client(); await s.post('/api/login', { email: 'hugo', password: st.password });
+    const mod = ctx.db.prepare("SELECT id FROM modules WHERE level='lycee' ORDER BY position LIMIT 1").get().id;
+    const qs = ctx.db.prepare('SELECT id,answer FROM questions WHERE module_id=?').all(mod);
+    const answers = {}; qs.forEach((q, i) => answers[q.id] = i < qs.length / 2 ? q.answer : 99);
+    await s.post(`/api/modules/${mod}/submit`, { answers });
+    let g = (await s.get('/api/grades')).data;
+    assert.equal(g.courses.find(x => x.id === mod).note, 10); assert.equal(g.averages.courses, 10); assert.equal(g.averages.general, 10);
+    assert.equal(g.averages.ctf, null, 'CTF non tenté : non noté');
+    // réglages établissement + signature
+    const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+    assert.equal((await admin.put('/api/school', { name: 'Lycée Test', signature: 'data:text/html;base64,AAAA' })).status, 400);
+    assert.equal((await admin.put('/api/school', { name: 'Lycée Test', city: 'Lyon', director_name: 'Mme Proviseure', director_title: 'La proviseure', signature: png })).status, 200);
+    const sch = (await admin.get('/api/school')).data; assert.equal(sch.city, 'Lyon'); assert.ok(sch.signature.startsWith('data:image/png')); assert.match(sch.school_year, /^\d{4}-\d{4}$/);
+    assert.equal((await s.get('/api/school')).status, 403);
+    // appréciation
+    assert.equal((await admin.put('/api/appreciations/' + st.id, { text: 'Bon début, à poursuivre.' })).status, 200);
+    g = (await s.get('/api/grades')).data; assert.equal(g.appreciation, 'Bon début, à poursuivre.'); assert.equal(g.school.director_name, 'Mme Proviseure');
+    // PDF élève, élève par le personnel, classe entière
+    const pdf = async (cl, url) => { const r = await fetch(ctx.base + url, { headers: { Cookie: cl.cookie() } }); return { status: r.status, type: r.headers.get('content-type'), head: Buffer.from(await r.arrayBuffer()).subarray(0, 5).toString() }; };
+    const p1 = await pdf(s, '/api/report/me.pdf'); assert.deepEqual([p1.status, p1.type, p1.head], [200, 'application/pdf', '%PDF-']);
+    assert.equal((await pdf(admin, `/api/report/student/${st.id}.pdf`)).head, '%PDF-');
+    assert.equal((await pdf(admin, `/api/report/class/${c.id}.pdf`)).head, '%PDF-');
+    assert.equal((await pdf(s, `/api/report/student/${other.id}.pdf`)).status, 403, 'un élève ne télécharge pas le relevé d\'un autre');
+    const prof = (await admin.post('/api/users', { role: 'teacher', name: 'P', email: 'p-x@test.fr', password: 'motdepasse1' })).data;
+    const t = ctx.client(); await t.post('/api/login', { email: 'p-x@test.fr', password: 'motdepasse1' });
+    assert.equal((await pdf(t, `/api/report/class/${c.id}.pdf`)).status, 404, 'enseignant non référent');
+    assert.equal((await t.put('/api/appreciations/' + st.id, { text: 'x' })).status, 404);
+    assert.ok(prof.id);
+  } finally { ctx.close(); }
+});
+
+test('demandes de devis et espace propriétaire', async () => {
+  const ctx = boot({ OWNER_TOKEN: 'jeton-proprietaire-1234567890' });
+  try {
+    const c = ctx.client();
+    assert.equal((await c.post('/api/quote', { org: '', name: 'X', email: 'x@y.fr' })).status, 400);
+    assert.equal((await c.post('/api/quote', { org: 'Région Test', name: 'Mme A', email: 'pas-un-mail' })).status, 400);
+    const r = await c.post('/api/quote', { org: 'Rectorat de Test', name: 'Mme Achat', email: 'achat@rectorat.fr', phone: '01 02 03 04 05', type: 'mixte', students: '12000', message: '40 lycées et 2 universités' });
+    assert.equal(r.status, 200); assert.ok(r.data.id);
+    assert.equal((await c.get('/api/owner/quotes')).status, 401);
+    const get = (tok) => fetch(ctx.base + '/api/owner/quotes', { headers: { Authorization: 'Bearer ' + tok } });
+    assert.equal((await get('mauvais-jeton-mauvais-jeton')).status, 401);
+    const list = await (await get('jeton-proprietaire-1234567890')).json();
+    assert.equal(list.length, 1); assert.deepEqual([list[0].org, list[0].students, list[0].type, list[0].status], ['Rectorat de Test', 12000, 'mixte', 'nouveau']);
+    const p = await fetch(ctx.base + '/api/owner/quotes/' + list[0].id, { method: 'PATCH', headers: { Authorization: 'Bearer jeton-proprietaire-1234567890', 'Content-Type': 'application/json' }, body: JSON.stringify({ status: 'contacté' }) });
+    assert.equal(p.status, 200);
+    const sinToken = boot(); try { assert.equal((await fetch(sinToken.base + '/api/owner/quotes')).status, 503); } finally { sinToken.close(); }
+  } finally { ctx.close(); }
+});
+
+test('cours créés par l\'établissement : édition, publication, visibilité, droits', async () => {
+  const ctx = boot();
+  try {
+    const { admin } = await school(ctx);
+    const other = await school(ctx, 'b');
+    const t1 = (await admin.post('/api/users', { role: 'teacher', name: 'Prof 1', email: 'p1@test.fr', password: 'motdepasse1' })).data;
+    await admin.post('/api/users', { role: 'teacher', name: 'Prof 2', email: 'p2@test.fr', password: 'motdepasse1' });
+    const cls = (await admin.post('/api/classes', { name: '2nde', teacher_id: t1.id })).data;
+    const st = (await admin.post('/api/users', { role: 'student', name: 'Eva', email: 'eva', class_id: cls.id })).data;
+    const login = async (e, p) => { const c = ctx.client(); await c.post('/api/login', { email: e, password: p }); return c; };
+    const p1 = await login('p1@test.fr', 'motdepasse1'), p2 = await login('p2@test.fr', 'motdepasse1'), s = await login('eva', st.password);
+    const base = (await s.get('/api/modules')).data.length;
+    const course = { title: 'Le tableur au service de la classe', summary: 'Formules et graphiques', category: 'Bureautique', duration: 30,
+      pages: [{ title: 'Les cellules', text: 'Une **cellule** se repère par sa colonne et sa ligne : `B3`.' }, { title: 'Les formules', text: '`=SOMME(B2:B10)`', tip: 'Une formule commence par =' }],
+      questions: [{ text: 'Comment commence une formule ?', options: ['=', '#', '@'], answer: 0, explanation: 'Toujours par =.' }], published: false };
+    assert.equal((await p1.post('/api/courses', { ...course, pages: [] })).status, 400);
+    assert.equal((await p1.post('/api/courses', { ...course, questions: [{ text: 'Q', options: ['a'], answer: 0 }] })).status, 400);
+    const id = (await p1.post('/api/courses', course)).data.id;
+    assert.equal((await s.get('/api/modules')).data.length, base, 'brouillon invisible pour les élèves');
+    assert.equal((await s.get('/api/modules/' + id)).status, 404);
+    assert.equal((await p2.put('/api/courses/' + id, { ...course, published: true })).status, 403, 'un autre enseignant ne modifie pas');
+    assert.equal((await p1.put('/api/courses/' + id, { ...course, published: true })).status, 200);
+    const mods = (await s.get('/api/modules')).data; assert.equal(mods.length, base + 1);
+    const mine = mods.find(m => m.id === id); assert.ok(mine.custom); assert.equal(mine.category, 'Bureautique');
+    const m = (await s.get('/api/modules/' + id)).data; assert.equal(m.steps.length, 2); assert.ok(!JSON.stringify(m.questions).includes('"answer"'));
+    const qid = m.questions[0].id; const sub = (await s.post(`/api/modules/${id}/submit`, { answers: { [qid]: 0 } })).data; assert.equal(sub.score, 1);
+    const g = (await s.get('/api/grades')).data; assert.equal(g.courses.find(c => c.id === id).note, 20);
+    // autre établissement : rien de visible
+    assert.equal((await other.admin.get('/api/courses/' + id)).status, 404);
+    const oMods = (await other.admin.get('/api/modules')).data; assert.ok(!oMods.some(x => x.id === id));
+    // la direction peut tout gérer ; devoir sur ce cours puis suppression
+    const list = (await admin.get('/api/courses')).data; assert.equal(list.length, 1); assert.equal(list[0].done, 1); assert.ok(list[0].editable);
+    assert.equal((await admin.post('/api/assignments', { class_id: cls.id, title: 'Tableur', kind: 'module', ref: id, due_at: new Date(Date.now() + 864e5).toISOString() })).status, 200);
+    assert.equal((await p2.del('/api/courses/' + id)).status, 403);
+    assert.equal((await admin.del('/api/courses/' + id)).status, 200);
+    assert.equal((await s.get('/api/modules')).data.length, base); assert.equal((await s.get('/api/assignments')).data.length, 0);
+    // une resynchronisation du contenu commun ne touche pas aux cours d'établissement
+    const id2 = (await p1.post('/api/courses', { ...course, published: true })).data.id;
+    ctx.db.prepare("DELETE FROM meta WHERE key='content_sig'").run(); syncContent(ctx.db);
+    assert.ok(ctx.db.prepare('SELECT 1 FROM modules WHERE id=?').get(id2));
+  } finally { ctx.close(); }
+});
+
+test('e-mails : bienvenue, mot de passe oublié, devis ; export des données', async () => {
+  const { createMailer } = require('../mailer');
+  const outbox = [];
+  const transport = { sendMail: async m => { outbox.push(m); return { messageId: 'x' }; } };
+  const env = { JWT_SECRET: 'test-secret-test-secret', REGISTER_LIMIT: '1000', APP_URL: 'https://ecoles.test', OWNER_EMAIL: 'moi@cybersafe.test' };
+  const app = createApp({ env, db: open(':memory:'), stripe: null, mailer: createMailer(env, { transport }) });
+  const server = app.listen(0), base = `http://127.0.0.1:${server.address().port}`;
+  const wait = () => new Promise(r => setTimeout(r, 30));
+  const post = (u, b, ck) => fetch(base + u, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(ck ? { Cookie: ck } : {}) }, body: JSON.stringify(b) });
+  try {
+    const r = await post('/api/register-school', { school: 'Lycée Mail', type: 'lycee', name: 'Mme Dir', email: 'dir@mail.test', password: 'motdepasse1' });
+    const ck = r.headers.get('set-cookie').split(';')[0]; await wait();
+    assert.equal(outbox.length, 1); assert.equal(outbox[0].to, 'dir@mail.test'); assert.match(outbox[0].subject, /Bienvenue/); assert.match(outbox[0].html, /https:\/\/ecoles\.test\//);
+    // mot de passe oublié : même réponse pour un compte inconnu, aucun e-mail
+    assert.equal((await (await post('/api/password/forgot', { email: 'inconnu@mail.test' })).json()).ok, true); await wait();
+    assert.equal(outbox.length, 1);
+    await post('/api/password/forgot', { email: 'DIR@mail.test' }); await wait();
+    const mail = outbox[1]; assert.match(mail.subject, /Réinitialisation/);
+    const token = mail.text.match(/\?reset=([\w-]+)/)[1];
+    assert.equal(app.locals.db.prepare('SELECT token_hash FROM password_resets').get().token_hash.length, 64, 'seule l\'empreinte du jeton est stockée');
+    assert.equal((await post('/api/password/reset', { token: 'faux', password: 'nouveau-mdp-1' })).status, 400);
+    assert.equal((await post('/api/password/reset', { token, password: 'court' })).status, 400);
+    assert.equal((await post('/api/password/reset', { token, password: 'nouveau-mdp-1' })).status, 200);
+    assert.equal((await post('/api/password/reset', { token, password: 'encore-un-mdp' })).status, 400, 'lien à usage unique');
+    assert.equal((await post('/api/login', { email: 'dir@mail.test', password: 'motdepasse1' })).status, 401);
+    assert.equal((await post('/api/login', { email: 'dir@mail.test', password: 'nouveau-mdp-1' })).status, 200);
+    // jeton expiré
+    await post('/api/password/forgot', { email: 'dir@mail.test' }); await wait();
+    const t2 = outbox[outbox.length - 1].text.match(/\?reset=([\w-]+)/)[1];
+    app.locals.db.prepare("UPDATE password_resets SET expires_at='2000-01-01T00:00:00.000Z'").run();
+    assert.equal((await post('/api/password/reset', { token: t2, password: 'nouveau-mdp-2' })).status, 400, 'lien expiré');
+    // devis : alerte au propriétaire + confirmation au demandeur
+    const n = outbox.length;
+    await post('/api/quote', { org: 'Rectorat', name: 'M. X', email: 'x@rectorat.test', message: '30 lycées' }); await wait();
+    assert.deepEqual(outbox.slice(n).map(m => m.to).sort(), ['moi@cybersafe.test', 'x@rectorat.test']);
+    assert.equal(outbox.slice(n).find(m => m.to === 'moi@cybersafe.test').replyTo, 'x@rectorat.test');
+    // export
+    const ck2 = (await post('/api/login', { email: 'dir@mail.test', password: 'nouveau-mdp-1' })).headers.get('set-cookie').split(';')[0];
+    await post('/api/classes', { name: '2nde A' }, ck2);
+    await post('/api/users', { role: 'student', name: 'Léo', email: 'leo', class_id: 1 }, ck2);
+    const ex = await fetch(base + '/api/export', { headers: { Cookie: ck2 } });
+    assert.match(ex.headers.get('content-disposition'), /attachment; filename="export-Lycee-Mail-/);
+    const data = await ex.json();
+    assert.equal(data.format, 'cybersafe-ecoles-export'); assert.equal(data.classes.length, 1); assert.equal(data.users.length, 2);
+    assert.ok(!JSON.stringify(data).includes('scrypt$'), 'aucune empreinte de mot de passe exportée');
+    assert.equal((await fetch(base + '/api/export')).status, 401);
+    assert.ok(ck);
+  } finally { clearInterval(app.locals.sweep); server.close(); app.locals.db.close(); }
+});
+
+test('e-mails : sans SMTP, rien ne casse', async () => {
+  const { createMailer } = require('../mailer');
+  const m = createMailer({});
+  const log = console.log; console.log = () => {};
+  try { assert.equal(m.configured, false); assert.deepEqual(await m.welcome('a@b.c', { name: 'A', school: 'S', type: 'lycee', url: 'http://x' }), { skipped: true }); }
+  finally { console.log = log; }
+  assert.equal(m.sent.length, 1);
+});
+
+test('paiement par virement : devis, PDF, encaissement, facture numérotée, accès d\'un an', async () => {
+  const TOK = 'jeton-proprietaire-1234567890';
+  const ctx = boot({ OWNER_TOKEN: TOK, COMPANY_NAME: 'CyberSafe Test SAS', COMPANY_SIREN: '123456789', COMPANY_ADDRESS: '1 rue du Test, 75000 Paris', BANK_IBAN: 'FR76 0000 0000 0000 0000 0000 000', COMPANY_VAT_EXEMPT: '1' });
+  const own = (method, u, b) => fetch(ctx.base + u, { method, headers: { Authorization: 'Bearer ' + TOK, 'Content-Type': 'application/json' }, body: b ? JSON.stringify(b) : undefined });
+  try {
+    const { admin, schoolId } = await school(ctx, 'vir');
+    const other = await school(ctx, 'autre');
+    // validations
+    assert.equal((await admin.post('/api/billing/order', { plan: 'academie', billing_name: 'X', billing_address: 'Y' })).status, 400);
+    assert.equal((await admin.post('/api/billing/order', { plan: 'ecole', billing_name: '', billing_address: 'Y' })).status, 400);
+    assert.equal((await admin.post('/api/billing/order', { plan: 'ecole', billing_name: 'Lycée', billing_address: 'Y', siret: '123' })).status, 400);
+    const r = await admin.post('/api/billing/order', { plan: 'ecole', billing_name: 'Lycée Jean Test', billing_address: '2 av. de l\'École\n69000 Lyon', siret: '123 456 789 00012', purchase_order: 'BC-2026-77', service_code: 'GESTIONNAIRE' });
+    assert.equal(r.status, 200);
+    const year = new Date().getFullYear();
+    assert.equal(r.data.number, `D-${year}-0001`); assert.equal(r.data.status, 'pending'); assert.equal(r.data.amount_cents, 39000); assert.equal(r.data.siret, '12345678900012'); assert.equal(r.data.service_code, 'GESTIONNAIRE');
+    // pas d'accès tant que le paiement n'est pas reçu ; la facture n'existe pas encore
+    assert.equal((await admin.get('/api/billing')).data.state, 'trial');
+    assert.equal((await admin.get(`/api/billing/orders/${r.data.id}/invoice.pdf`)).status, 409);
+    const pdf = await fetch(ctx.base + `/api/billing/orders/${r.data.id}/quote.pdf`, { headers: { Cookie: admin.cookie() } });
+    assert.equal(pdf.status, 200); assert.equal(pdf.headers.get('content-type'), 'application/pdf');
+    assert.match(pdf.headers.get('content-disposition'), /devis-D-\d{4}-0001\.pdf/);
+    assert.equal(Buffer.from(await pdf.arrayBuffer()).subarray(0, 5).toString(), '%PDF-');
+    // isolation : un autre établissement ne voit ni la commande ni ses documents
+    assert.equal((await other.admin.get(`/api/billing/orders/${r.data.id}/quote.pdf`)).status, 404);
+    assert.equal((await other.admin.get('/api/billing/orders')).data.orders.length, 0);
+    // enseignant : pas d'accès à la facturation
+    const t = (await admin.post('/api/users', { role: 'teacher', name: 'Prof', email: 'prof.vir' })).data;
+    const tc = ctx.client(); await tc.post('/api/login', { email: 'prof.vir', password: t.password });
+    assert.equal((await tc.get('/api/billing/orders')).status, 403);
+    // deuxième devis puis annulation
+    const r2 = await admin.post('/api/billing/order', { plan: 'etablissement', billing_name: 'Lycée Jean Test', billing_address: 'Lyon' });
+    assert.equal(r2.data.number, `D-${year}-0002`);
+    assert.equal((await admin.post(`/api/billing/orders/${r2.data.id}/cancel`)).status, 200);
+    assert.equal((await admin.post(`/api/billing/orders/${r2.data.id}/cancel`)).status, 409);
+    // propriétaire : liste, encaissement
+    assert.equal((await fetch(ctx.base + '/api/owner/orders')).status, 401);
+    const list = await (await own('GET', '/api/owner/orders')).json();
+    assert.equal(list.length, 2); assert.equal(list[1].school_name, 'Établissement vir');
+    const paid = await own('POST', `/api/owner/orders/${r.data.id}/paid`, {});
+    assert.equal(paid.status, 200); const pd = await paid.json();
+    assert.equal(pd.invoice_number, `F-${year}-0001`); assert.equal(pd.status, 'paid');
+    assert.equal((await own('POST', `/api/owner/orders/${r.data.id}/paid`, {})).status, 409, 'pas de double encaissement');
+    assert.equal((await own('POST', `/api/owner/orders/${r2.data.id}/paid`, {})).status, 409, 'commande annulée');
+    const b = (await admin.get('/api/billing')).data;
+    assert.equal(b.state, 'active'); assert.equal(b.plan, 'ecole'); assert.equal(b.limit, 300);
+    const days = (Date.parse(b.ends_at) - Date.now()) / 864e5; assert.ok(days > 364 && days < 367, 'accès pour un an');
+    const inv = await fetch(ctx.base + `/api/billing/orders/${r.data.id}/invoice.pdf`, { headers: { Cookie: admin.cookie() } });
+    assert.equal(inv.status, 200); assert.match(inv.headers.get('content-disposition'), /facture-F-\d{4}-0001\.pdf/);
+    assert.equal((await own('GET', `/api/owner/orders/${r.data.id}/invoice.pdf`)).status, 200);
+    // renouvellement anticipé : la nouvelle année s'ajoute à l'échéance en cours
+    const r3 = await admin.post('/api/billing/order', { plan: 'ecole', billing_name: 'Lycée Jean Test', billing_address: 'Lyon' });
+    await own('POST', `/api/owner/orders/${r3.data.id}/paid`, {});
+    const b2 = (await admin.get('/api/billing')).data;
+    assert.ok((Date.parse(b2.ends_at) - Date.parse(b.ends_at)) / 864e5 > 364, 'année ajoutée à la suite');
+    const ords = (await admin.get('/api/billing/orders')).data.orders;
+    assert.equal(ords.find(o => o.id === r3.data.id).invoice_number, `F-${year}-0002`, 'numérotation continue');
+    // export : les commandes y figurent
+    assert.equal((await admin.get('/api/export')).data.orders.length, 3);
+    const st = await (await own('GET', '/api/owner/stats')).json();
+    assert.equal(st.orders.find(x => x.status === 'paid').cents, 78000);
+  } finally { ctx.close(); }
+});
+
+test('pages légales : informations publiques configurables, jamais le RIB', async () => {
+  const vide = boot();
+  try {
+    const L = (await vide.client().get('/api/legal')).data;
+    assert.equal(L.complete, false); assert.equal(L.name, undefined); assert.equal(L.retentionDays, 30);
+  } finally { vide.close(); }
+  const env = { COMPANY_NAME: 'CyberSafe SAS', COMPANY_LEGAL_FORM: 'SAS', COMPANY_SIREN: '123456789', COMPANY_ADDRESS: 'Paris', COMPANY_DIRECTOR: 'M. X',
+    CONTACT_EMAIL: 'c@x.fr', HOSTING_PROVIDER: 'Hébergeur', HOSTING_ADDRESS: 'Roubaix', DATA_LOCATION: 'France', COMPANY_COURT: 'Tribunal de commerce de Paris',
+    BANK_IBAN: 'FR76SECRET', COMPANY_VAT_EXEMPT: 'oui', DATA_RETENTION_DAYS: '60' };
+  const ctx = boot(env);
+  try {
+    const L = (await ctx.client().get('/api/legal')).data;
+    assert.equal(L.complete, true); assert.equal(L.name, 'CyberSafe SAS'); assert.equal(L.vatExempt, true); assert.equal(L.retentionDays, 60);
+    assert.ok(!JSON.stringify(L).includes('SECRET'), 'le RIB n\'est jamais public');
+  } finally { ctx.close(); }
+});
+
+test('vérification de la configuration de production', () => {
+  const { checkConfig } = require('../scripts/check-config');
+  const os2 = require('os');
+  const vide = checkConfig({});
+  assert.ok(vide.errors.some(e => /JWT_SECRET/.test(e)) && vide.errors.some(e => /APP_URL/.test(e)));
+  const full = checkConfig({ NODE_ENV: 'production', JWT_SECRET: 'x'.repeat(64), APP_URL: 'https://ecoles.exemple.fr', DB_FILE: path.join(os2.tmpdir(), 'cs-check', 'data.db'),
+    STRIPE_SECRET_KEY: 'sk_live_abc', STRIPE_WEBHOOK_SECRET: 'whsec_abc', SMTP_HOST: 'smtp.exemple.fr', MAIL_FROM: 'a <a@b.fr>', CONTACT_EMAIL: 'c@b.fr', OWNER_TOKEN: 'o'.repeat(40),
+    COMPANY_NAME: 'X', COMPANY_LEGAL_FORM: 'SAS', COMPANY_SIREN: '123 456 789', COMPANY_ADDRESS: 'Paris', COMPANY_DIRECTOR: 'M. X', HOSTING_PROVIDER: 'H', HOSTING_ADDRESS: 'A',
+    DATA_LOCATION: 'France', COMPANY_COURT: 'Paris', COMPANY_VAT_EXEMPT: 'oui', BANK_IBAN: 'FR76 3000 6000 0112 3456 7890 189' });
+  assert.deepEqual(full.errors, []); assert.deepEqual(full.warnings, []);
+  assert.ok(checkConfig({ STRIPE_SECRET_KEY: 'sk_live_x' }).errors.some(e => /vont ensemble/.test(e)));
+  assert.ok(checkConfig({ APP_URL: 'http://x.fr' }).errors.some(e => /https/.test(e)));
+  assert.ok(checkConfig({ BANK_IBAN: 'pas un iban' }).errors.some(e => /IBAN/.test(e)));
+});

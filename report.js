@@ -1,0 +1,145 @@
+'use strict';
+// Notes, devoirs et relevé de notes en PDF (signé par la direction).
+const path = require('path');
+const PDFDocument = require('pdfkit');
+const ctf = require('./ctf');
+
+const LEVEL_NAME = { lycee: 'Lycée', superieur: 'Université / Supérieur' };
+const on20 = (s, t) => t ? Math.round(200 * s / t) / 10 : null;
+const mean = xs => { const v = xs.filter(x => x != null); return v.length ? Math.round(10 * v.reduce((a, b) => a + b, 0) / v.length) / 10 : null; };
+const schoolYear = (d = new Date()) => { const y = d.getFullYear(); return d.getMonth() >= 7 ? `${y}-${y + 1}` : `${y - 1}-${y}`; };
+
+// Statut d'un devoir pour un élève : fait (et quand), à faire, en retard.
+function assignmentStatus(db, a, uid) {
+  let doneAt = null;
+  if (a.kind === 'module') doneAt = db.prepare('SELECT updated_at d FROM progress WHERE user_id=? AND module_id=?').get(uid, Number(a.ref))?.d;
+  else if (a.kind === 'exam') doneAt = db.prepare('SELECT updated_at d FROM exams WHERE user_id=?').get(uid)?.d;
+  else if (a.kind === 'ctf') doneAt = db.prepare('SELECT solved_at d FROM ctf_state WHERE user_id=? AND challenge_id=? AND solved_at IS NOT NULL').get(uid, a.ref)?.d;
+  else if (a.kind === 'text') doneAt = db.prepare('SELECT submitted_at d FROM submissions WHERE assignment_id=? AND user_id=?').get(a.id, uid)?.d;
+  // SQLite écrit « AAAA-MM-JJ HH:MM:SS » en UTC : on normalise en ISO.
+  if (doneAt && !doneAt.includes('T')) doneAt = doneAt.replace(' ', 'T') + 'Z';
+  const due = Date.parse(a.due_at), now = Date.now();
+  const status = doneAt ? (Date.parse(doneAt) > due ? 'late_done' : 'done') : (now > due ? 'late' : 'todo');
+  return { done: !!doneAt, done_at: doneAt || null, status };
+}
+
+// Toutes les données du relevé d'un élève.
+function grades(db, uid) {
+  const u = db.prepare(`SELECT u.id,u.name,u.email,u.school_id,u.class_id,c.name class_name,c.level FROM users u LEFT JOIN classes c ON c.id=u.class_id WHERE u.id=? AND u.role='student'`).get(uid);
+  if (!u) return null;
+  const school = db.prepare('SELECT name,city,director_name,director_title,signature,school_year FROM schools WHERE id=?').get(u.school_id);
+  const mods = u.level ? db.prepare(`SELECT m.id,m.title,m.category,p.score,p.total,p.updated_at FROM modules m LEFT JOIN progress p ON p.module_id=m.id AND p.user_id=?
+    WHERE m.level=? AND (m.school_id IS NULL OR (m.school_id=? AND m.published=1)) ORDER BY m.position`).all(uid, u.level, u.school_id) : [];
+  const courses = mods.map(m => ({ id: m.id, title: m.title, category: m.category, score: m.score ?? null, total: m.total ?? null, note: m.total ? on20(m.score, m.total) : null }));
+  const ex = db.prepare('SELECT best,total,attempts FROM exams WHERE user_id=?').get(uid);
+  const list = ctf.CHALLENGES.filter(c => c.level === u.level), max = list.reduce((a, c) => a + c.points, 0);
+  const st = db.prepare('SELECT COUNT(*) n, COALESCE(SUM(points),0) p FROM ctf_state WHERE user_id=? AND solved_at IS NOT NULL').get(uid);
+  const tried = db.prepare('SELECT COUNT(*) n FROM ctf_state WHERE user_id=?').get(uid).n;
+  const coursesAvg = mean(courses.map(c => c.note));
+  const exam = ex ? { best: ex.best, total: ex.total, attempts: ex.attempts, note: on20(ex.best, ex.total) } : null;
+  const ctfRes = { points: st.p, max, solved: st.n, count: list.length, note: (st.n || tried) && max ? on20(st.p, max) : null };
+  const assigns = u.class_id ? db.prepare('SELECT * FROM assignments WHERE class_id=? ORDER BY due_at').all(u.class_id) : [];
+  const stats = assigns.map(a => assignmentStatus(db, a, uid));
+  const appr = db.prepare('SELECT text, updated_at FROM appreciations WHERE user_id=?').get(uid);
+  return {
+    student: { id: u.id, name: u.name, login: u.email, class_name: u.class_name, level: u.level, level_name: LEVEL_NAME[u.level] || '' },
+    school: { name: school.name, city: school.city || '', director_name: school.director_name || '', director_title: school.director_title || 'Le chef d\'établissement',
+      school_year: school.school_year || schoolYear(), signature: school.signature || null },
+    courses, exam, ctf: ctfRes,
+    averages: { courses: coursesAvg, exam: exam ? exam.note : null, ctf: ctfRes.note, general: mean([coursesAvg, exam ? exam.note : null, ctfRes.note]) },
+    progress: { done: courses.filter(c => c.total).length, total: courses.length },
+    assignments: { done: stats.filter(s => s.done).length, total: stats.length, late: stats.filter(s => s.status === 'late' || s.status === 'late_done').length },
+    appreciation: appr ? appr.text : ''
+  };
+}
+
+/* ───── PDF ───── */
+const FONT = path.join(__dirname, 'assets', 'fonts');
+const ACCENT = '#d9480f', INK = '#120f0d', MUTE = '#655d56', LINE = '#e8e3dd';
+const fmt = n => n == null ? '–' : String(n).replace('.', ',');
+
+function page(doc, g) {
+  const L = 50, W = doc.page.width - 100;
+  // En-tête
+  doc.rect(0, 0, doc.page.width, 6).fill(ACCENT);
+  doc.fillColor(INK).font('B').fontSize(15).text(g.school.name, L, 34, { width: W * 0.65 });
+  doc.font('R').fontSize(9).fillColor(MUTE).text([g.school.city, `Année scolaire ${g.school.school_year}`].filter(Boolean).join(' · '), L, doc.y + 2, { width: W * 0.65 });
+  doc.font('B').fontSize(9).fillColor(ACCENT).text('CyberSafe Écoles', L, 36, { width: W, align: 'right' });
+  doc.font('R').fontSize(8).fillColor(MUTE).text('Cybersécurité et numérique', L, 48, { width: W, align: 'right' });
+  let y = 92;
+  doc.font('B').fontSize(19).fillColor(INK).text('Relevé de notes', L, y); y = doc.y + 6;
+  // Bloc élève
+  doc.roundedRect(L, y, W, 54, 8).fill('#f7f5f2');
+  const col = (lab, val, x) => { doc.font('R').fontSize(8).fillColor(MUTE).text(lab, x, y + 11); doc.font('B').fontSize(11).fillColor(INK).text(val || '–', x, y + 24, { width: W / 3 - 14 }); };
+  col('Élève', g.student.name, L + 14); col('Classe', g.student.class_name, L + 14 + W / 3); col('Niveau', g.student.level_name, L + 14 + 2 * W / 3);
+  y += 72;
+  // Tableau des cours
+  const cx = [L, L + W * 0.55, L + W * 0.78, L + W * 0.9];
+  const head = () => {
+    doc.font('B').fontSize(8).fillColor(MUTE);
+    doc.text('COURS', cx[0] + 6, y, { width: W * 0.5 }); doc.text('DOMAINE', cx[1], y); doc.text('RÉSULTAT', cx[2], y); doc.text('NOTE /20', cx[3], y, { width: W * 0.1, align: 'right' });
+    y += 14; doc.moveTo(L, y).lineTo(L + W, y).strokeColor(LINE).lineWidth(1).stroke(); y += 5;
+  };
+  head();
+  const row = (title, cat, res, note, bold) => {
+    if (y > doc.page.height - 260) { doc.addPage(); y = 50; head(); }
+    doc.font(bold ? 'B' : 'R').fontSize(9).fillColor(INK).text(title, cx[0] + 6, y, { width: W * 0.53, lineBreak: false, ellipsis: true });
+    doc.font('R').fillColor(MUTE).text(cat, cx[1], y, { width: W * 0.22, lineBreak: false, ellipsis: true }).text(res, cx[2], y, { width: W * 0.12 });
+    doc.font('B').fillColor(note == null ? MUTE : INK).text(fmt(note), cx[3], y, { width: W * 0.1, align: 'right' });
+    y += 16; doc.moveTo(L, y - 4).lineTo(L + W, y - 4).strokeColor('#f1ede8').lineWidth(.6).stroke();
+  };
+  g.courses.forEach(c => row(c.title, c.category, c.total ? `${c.score}/${c.total}` : 'Non fait', c.note));
+  y += 4;
+  row('Quiz final du niveau', 'Évaluation', g.exam ? `${g.exam.best}/${g.exam.total}` : 'Non passé', g.averages.exam, true);
+  row('Défis CTF', 'Pratique', `${g.ctf.points}/${g.ctf.max} pts`, g.averages.ctf, true);
+  // Synthèse
+  y += 10;
+  const box = (lab, val, x, w, strong) => {
+    doc.roundedRect(x, y, w, 50, 8).fill(strong ? ACCENT : '#f7f5f2');
+    doc.font('R').fontSize(8).fillColor(strong ? '#ffe3cf' : MUTE).text(lab, x + 10, y + 9, { width: w - 20 });
+    doc.font('B').fontSize(17).fillColor(strong ? '#ffffff' : INK).text(val, x + 10, y + 22, { width: w - 20 });
+  };
+  const bw = (W - 30) / 4;
+  box('Moyenne des cours', fmt(g.averages.courses), L, bw); box('Quiz final', fmt(g.averages.exam), L + bw + 10, bw);
+  box('Défis CTF', fmt(g.averages.ctf), L + 2 * (bw + 10), bw); box('Moyenne générale', fmt(g.averages.general) + (g.averages.general == null ? '' : ' / 20'), L + 3 * (bw + 10), bw, true);
+  y += 62;
+  doc.font('R').fontSize(8.5).fillColor(MUTE).text(`Cours terminés : ${g.progress.done}/${g.progress.total}   ·   Devoirs rendus : ${g.assignments.done}/${g.assignments.total}${g.assignments.late ? ` (dont ${g.assignments.late} en retard)` : ''}`, L, y);
+  y += 18;
+  // Appréciation
+  doc.font('B').fontSize(9).fillColor(INK).text('Appréciation', L, y); y += 14;
+  const ah = Math.max(46, doc.font('R').fontSize(9.5).heightOfString(g.appreciation || '–', { width: W - 20 }) + 20);
+  doc.roundedRect(L, y, W, ah, 8).strokeColor(LINE).lineWidth(1).stroke();
+  doc.fillColor(g.appreciation ? INK : MUTE).text(g.appreciation || 'Aucune appréciation saisie.', L + 10, y + 10, { width: W - 20 });
+  y += ah + 18;
+  // Signature
+  const sx = L + W * 0.55, sw = W * 0.45;
+  const date = new Date().toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
+  doc.font('R').fontSize(9).fillColor(MUTE).text(`Fait${g.school.city ? ' à ' + g.school.city : ''}, le ${date}`, sx, y, { width: sw });
+  doc.font('B').fontSize(9.5).fillColor(INK).text(g.school.director_title, sx, doc.y + 4, { width: sw });
+  const sy = doc.y + 4;
+  if (g.school.signature) {
+    try { doc.image(Buffer.from(g.school.signature.split(',')[1], 'base64'), sx, sy, { fit: [sw * 0.8, 60] }); } catch {}
+  }
+  doc.font('R').fontSize(9.5).fillColor(INK).text(g.school.director_name || '', sx, sy + 64, { width: sw });
+  // Pied de page (écrit dans la marge basse : on la libère pour éviter une page blanche)
+  const mb = doc.page.margins.bottom; doc.page.margins.bottom = 0;
+  doc.font('R').fontSize(7).fillColor(MUTE).text('Document édité par CyberSafe Écoles à partir des résultats enregistrés sur la plateforme. Notes ramenées sur 20 ; moyenne générale = moyenne des cours, du quiz final et des défis CTF disponibles.',
+    L, doc.page.height - 44, { width: W, align: 'center', lineBreak: true });
+  doc.page.margins.bottom = mb;
+}
+
+// Génère un PDF (un élève par page) et l'envoie dans la réponse HTTP.
+function sendPdf(res, list, filename) {
+  const doc = new PDFDocument({ size: 'A4', margin: 50, info: { Title: 'Relevé de notes', Author: 'CyberSafe Écoles' } });
+  doc.registerFont('R', path.join(FONT, 'lexend-latin-400-normal.woff'));
+  doc.registerFont('B', path.join(FONT, 'lexend-latin-600-normal.woff'));
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}"; filename*=UTF-8''${encodeURIComponent(filename)}`);
+  doc.pipe(res);
+  list.forEach((g, i) => { if (i) doc.addPage(); page(doc, g); });
+  if (!list.length) doc.font('R').fontSize(12).text('Aucun élève.');
+  doc.end();
+}
+const fileSlug = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'eleve';
+
+module.exports = { grades, assignmentStatus, sendPdf, fileSlug, schoolYear };

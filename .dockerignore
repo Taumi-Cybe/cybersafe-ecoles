@@ -1,0 +1,15 @@
+node_modules
+data
+.env
+.git
+test
+*.md
+*.log
+Dockerfile
+docker-compose.yml
+.github
+render.yaml
+fly.toml
+railway.json
+docker-compose.prod.yml
+deploy

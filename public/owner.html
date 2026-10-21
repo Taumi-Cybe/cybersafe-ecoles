@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>CyberSafe Écoles · Espace propriétaire</title>
+<link rel="stylesheet" href="/app.css">
+<link rel="stylesheet" href="/campus.css">
+<style>
+  body{background:var(--bg)}
+  .own{max-width:1100px;margin:0 auto;padding:32px 20px 60px;display:grid;gap:20px}
+  .own h1{font-size:1.6rem}
+  .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}
+  .msg{white-space:pre-wrap;font-size:.88rem;color:var(--mute);max-width:46ch}
+  select.mini{height:34px;font-size:.85rem}
+  #out{display:grid;gap:20px}
+</style>
+</head>
+<body>
+<main class="own">
+  <div><h1>Espace propriétaire</h1><p class="mute">Demandes de devis, commandes par virement et chiffres clés de la plateforme. Accès réservé : jeton <code>OWNER_TOKEN</code> défini sur le serveur.</p></div>
+  <form class="card" id="tf" style="display:flex;gap:10px;align-items:end;flex-wrap:wrap"><div class="field" style="flex:1;min-width:240px;margin:0"><label for="tok">Jeton d'accès</label><input id="tok" type="password" autocomplete="off" required></div><button class="btn">Ouvrir</button></form>
+  <div class="err" id="err" role="alert"></div>
+  <div id="out"></div>
+</main>
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+let token = '';
+try { token = sessionStorage.getItem('cs_owner') || ''; } catch {}
+const call = async (url, opts = {}) => {
+  const r = await fetch(url, { ...opts, headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' } });
+  const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || 'Erreur'); return d;
+};
+const eur = c => (c / 100).toLocaleString('fr-FR', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
+const TYPE = { lycee: 'Lycées', superieur: 'Supérieur', mixte: 'Les deux' };
+async function load() {
+  $('#err').textContent = '';
+  try {
+    const [q, st, ord] = await Promise.all([call('/api/owner/quotes'), call('/api/owner/stats'), call('/api/owner/orders')]);
+    try { sessionStorage.setItem('cs_owner', token); } catch {}
+    const n = (arr, f) => arr.filter(f).reduce((a, x) => a + x.n, 0);
+    $('#out').innerHTML = `<div class="kpis">
+      <div class="tile"><span>Établissements (lycées)</span><b>${n(st.schools, s => s.type === 'lycee')}</b></div>
+      <div class="tile"><span>Établissements (supérieur)</span><b>${n(st.schools, s => s.type === 'superieur')}</b></div>
+      <div class="tile"><span>Abonnements actifs</span><b>${n(st.schools, s => s.status === 'active')}</b></div>
+      <div class="tile"><span>Élèves inscrits</span><b>${n(st.users, u => u.role === 'student')}</b></div>
+      <div class="tile"><span>Devis à traiter</span><b>${n(st.quotes, x => x.status === 'nouveau')}</b></div>
+      <div class="tile"><span>Virements attendus</span><b>${n(st.orders || [], x => x.status === 'pending')}</b></div>
+      <div class="tile"><span>Encaissé (HT)</span><b>${eur((st.orders || []).filter(x => x.status === 'paid').reduce((a, x) => a + x.cents, 0))}</b></div></div>
+      <section class="card"><h2>Commandes par virement</h2><p class="mute">Quand le virement apparaît sur votre compte, cliquez sur « Paiement reçu » : l'abonnement est activé pour un an, la facture est numérotée et l'établissement est prévenu par e-mail.</p>
+      ${ord.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Devis</th><th>Établissement</th><th>Formule</th><th>Montant HT</th><th>Bon de commande</th><th>État</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>
+      ${ord.map(o => `<tr><td class="nowrap"><code>${esc(o.number)}</code><br><small class="mute">${new Date(o.created_at).toLocaleDateString('fr-FR')}</small></td>
+        <td><b>${esc(o.billing_name)}</b><br><small class="mute">${esc(o.school_name)}</small></td><td>${esc(o.plan_name)}</td><td class="nowrap">${esc(o.amount)}</td><td>${esc(o.purchase_order || '–')}</td>
+        <td>${o.status === 'paid' ? `<span class="pill good">Payée</span><br><small class="mute">${esc(o.invoice_number)}</small>` : o.status === 'pending' ? '<span class="pill mid">En attente</span>' : '<span class="pill">Annulée</span>'}</td>
+        <td><div class="row-act"><button class="btn secondary sm" data-pdf="${o.id}/quote" data-name="devis-${esc(o.number)}.pdf">Devis</button>
+          ${o.invoice_number ? `<button class="btn secondary sm" data-pdf="${o.id}/invoice" data-name="facture-${esc(o.invoice_number)}.pdf">Facture</button>` : ''}
+          ${o.status === 'pending' ? `<button class="btn sm" data-paid="${o.id}">Paiement reçu</button><button class="btn ghost sm" data-ocancel="${o.id}">Annuler</button>` : ''}</div></td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">Aucune commande par virement.</div>'}</section>
+      <section class="card"><h2>Demandes de devis</h2>${q.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Date</th><th>Organisation</th><th>Contact</th><th>Public</th><th>Besoin</th><th>Statut</th></tr></thead><tbody>
+      ${q.map(x => `<tr><td class="nowrap">${new Date(x.created_at.replace(' ', 'T') + 'Z').toLocaleDateString('fr-FR')}</td><td><b>${esc(x.org)}</b></td>
+        <td>${esc(x.name)}<br><a href="mailto:${esc(x.email)}">${esc(x.email)}</a>${x.phone ? '<br>' + esc(x.phone) : ''}</td>
+        <td>${esc(TYPE[x.type] || '–')}${x.students ? `<br><small class="mute">${x.students.toLocaleString('fr-FR')} élèves</small>` : ''}</td>
+        <td><div class="msg">${esc(x.message || '')}</div></td>
+        <td><select class="mini" data-id="${x.id}">${['nouveau', 'contacté', 'gagné', 'perdu'].map(s => `<option ${s === x.status ? 'selected' : ''}>${s}</option>`).join('')}</select></td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">Aucune demande pour le moment.</div>'}</section>`;
+    document.querySelectorAll('[data-id]').forEach(s => s.onchange = () => call('/api/owner/quotes/' + s.dataset.id, { method: 'PATCH', body: JSON.stringify({ status: s.value }) }).catch(e => $('#err').textContent = e.message));
+    document.querySelectorAll('[data-paid]').forEach(b => b.onclick = async () => {
+      if (!confirm('Confirmer la réception du paiement ? L\'abonnement sera activé et la facture émise.')) return;
+      b.disabled = true; try { await call(`/api/owner/orders/${b.dataset.paid}/paid`, { method: 'POST', body: '{}' }); load(); } catch (e) { $('#err').textContent = e.message; b.disabled = false; }
+    });
+    document.querySelectorAll('[data-ocancel]').forEach(b => b.onclick = async () => {
+      if (!confirm('Annuler cette commande ?')) return;
+      try { await call(`/api/owner/orders/${b.dataset.ocancel}/cancel`, { method: 'POST', body: '{}' }); load(); } catch (e) { $('#err').textContent = e.message; }
+    });
+    document.querySelectorAll('[data-pdf]').forEach(b => b.onclick = async () => {
+      const r = await fetch(`/api/owner/orders/${b.dataset.pdf}.pdf`, { headers: { Authorization: 'Bearer ' + token } });
+      if (!r.ok) { $('#err').textContent = 'Document indisponible.'; return; }
+      const a = document.createElement('a'); a.href = URL.createObjectURL(await r.blob()); a.download = b.dataset.name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+    });
+    $('#tf').style.display = 'none';
+  } catch (e) { $('#err').textContent = e.message; $('#tf').style.display = 'flex'; }
+}
+$('#tf').onsubmit = e => { e.preventDefault(); token = $('#tok').value; load(); };
+if (token) load();
+</script>
+</body>
+</html>

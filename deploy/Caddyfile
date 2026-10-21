@@ -1,0 +1,13 @@
+# Caddy obtient et renouvelle automatiquement le certificat HTTPS (Let's Encrypt) pour votre domaine.
+{$DOMAIN} {
+	encode zstd gzip
+	reverse_proxy app:3000
+	# Taille maximale des requêtes (signature de la direction, import CSV)
+	request_body {
+		max_size 2MB
+	}
+	log {
+		output stdout
+		format console
+	}
+}

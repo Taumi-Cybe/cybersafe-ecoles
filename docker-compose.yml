@@ -1,0 +1,11 @@
+# Lancer : docker compose up -d --build   (puis http://localhost:3000)
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    ports: ["3000:3000"]
+    env_file: .env          # copiez .env.example en .env et remplissez-le
+    volumes:
+      - cybersafe-data:/data  # base SQLite + sauvegardes : à conserver !
+volumes:
+  cybersafe-data:
