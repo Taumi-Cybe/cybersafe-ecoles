@@ -76,3 +76,4 @@ Lancement commercial (statut, Stripe en test, pilote, prospection) : **[LANCEMEN
 | `report.js` | notes, statut des devoirs, relevés PDF |
 | `public/` | site ; `campus.js` (espace élève), `play.js` (défis, quiz final, CTF), `admin.js` + `staff.js` (établissement, enseignants) |
 | `test/` | tests automatisés |
+# cybersafe-ecoles.
