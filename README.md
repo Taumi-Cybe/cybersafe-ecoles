@@ -58,7 +58,7 @@ Un seul fichier : `plans.js`.
 
 Voir **[DEPLOY.md](DEPLOY.md)** : variables d'environnement, Docker / VPS / plateformes, Stripe, sauvegardes, liste de contrôle avant ouverture.
 
-Résumé : `cp .env.example .env`, le remplir, `npm run check`, puis `docker compose -f docker-compose.prod.yml up -d --build` (application + HTTPS automatique avec Caddy). Configurations prêtes pour Render (`render.yaml`), Fly.io (`fly.toml`) et Railway (`railway.json`). Santé du service : `GET /api/health`.
+Résumé : `cp .env.example .env`, le remplir, `npm run check`, puis `docker compose -f docker-compose.prod.yml up -d --build` (application + HTTPS automatique avec Caddy). Mises à jour : `./scripts/deploy.sh` sur le serveur, ou automatiquement à chaque fusion sur GitHub (DEPLOY.md §2 bis). Configurations prêtes pour Render (`render.yaml`), Fly.io (`fly.toml`) et Railway (`railway.json`). Santé du service : `GET /api/health`.
 
 Lancement commercial (statut, Stripe en test, pilote, prospection) : **[LANCEMENT.md](LANCEMENT.md)**.
 
@@ -72,6 +72,7 @@ Lancement commercial (statut, Stripe en test, pilote, prospection) : **[LANCEMEN
 | `company.js`, `invoice.js` | identité de l'éditeur, devis et factures PDF |
 | `mailer.js` | e-mails transactionnels |
 | `scripts/check-config.js` | contrôle de la configuration (`npm run check`) |
+| `scripts/deploy.sh` | mise à jour du serveur avec sauvegarde et retour arrière automatique |
 | `Dockerfile`, `docker-compose*.yml`, `deploy/`, `render.yaml`, `fly.toml`, `railway.json`, `.github/` | hébergement et intégration continue |
 | `db.js` | SQLite, migrations, sauvegardes |
 | `content.js`, `courses-lycee.js`, `courses-superieur.js` | cours, défis interactifs et quiz |
