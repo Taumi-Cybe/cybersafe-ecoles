@@ -118,21 +118,32 @@ Sans SMTP, rien n'est envoyé : le serveur écrit seulement une ligne dans ses j
 
 `/legal.html` contient les mentions légales, les CGV, la politique de confidentialité, le **contrat de sous-traitance RGPD (article 28)** et la note sur les cookies. Les passages surlignés se remplissent tout seuls à partir des variables `COMPANY_*`, `HOSTING_*`, `DATA_LOCATION`, `MAIL_*`, `DPO_CONTACT`, `DATA_RETENTION_DAYS`. Quand tout est renseigné, le bandeau « modèle à compléter » disparaît. Ces textes sont un modèle : faites-les relire par un professionnel du droit.
 
-## 9. Export des données
+## 9. Conservation et suppression des données
+
+Comme promis dans les CGV et le contrat de sous-traitance, une tâche tourne chaque jour (1 minute après le démarrage, puis toutes les 24 h) :
+- un établissement dont l'accès a pris fin (essai terminé, ou abonnement échu + 7 jours de grâce) est **supprimé `DATA_RETENTION_DAYS` jours plus tard** (30 par défaut) ; la direction reçoit un **e-mail 7 jours avant** et voit la date dans l'onglet Facturation ;
+- un établissement qui a encore un abonnement Stripe actif n'est **jamais** supprimé (vérification auprès de Stripe) ;
+- les demandes de devis sans suite de plus de 3 ans et les liens de réinitialisation expirés sont effacés.
+
+Les commandes et factures sont toujours conservées (obligation comptable), sans l'e-mail de contact. La direction peut aussi supprimer son établissement à tout moment (onglet Facturation, mot de passe + nom à recopier). Pour suspendre la suppression automatique (migration, litige…) : `AUTO_PURGE=off`.
+
+Pour garder un établissement pilote au-delà de son essai, prolongez-le depuis `/owner.html` → **Établissements** → **Gérer** : la suppression est repoussée d'autant.
+
+## 10. Export des données
 
 La direction peut télécharger toutes les données de son établissement (onglet Abonnement → « Exporter toutes les données », JSON, sans mots de passe), commandes et factures comprises. C'est la réversibilité promise dans les CGV.
 
-## 10. Sauvegardes
+## 11. Sauvegardes
 
 L'application copie la base une fois par jour dans `backups/` (à côté de `DB_FILE`, donc `/data/backups`) et garde les 7 dernières. Ce dossier est sur le **même disque** : copiez-le régulièrement ailleurs (snapshot automatique du volume chez l'hébergeur, ou `scp` vers une autre machine).
 
 Restaurer : arrêtez l'application, remplacez `data.db` par une sauvegarde (supprimez `data.db-wal` et `data.db-shm`), redémarrez.
 
-## 11. Intégration continue
+## 12. Intégration continue
 
-`.github/workflows/ci.yml` : à chaque envoi sur GitHub, les 27 tests tournent, les dépendances sont auditées, l'image Docker est construite puis démarrée et sa santé vérifiée. Gardez la branche `main` verte avant chaque mise à jour du serveur.
+`.github/workflows/ci.yml` : à chaque envoi sur GitHub, tous les tests tournent, les dépendances sont auditées, l'image Docker est construite puis démarrée et sa santé vérifiée. Gardez la branche `main` verte avant chaque mise à jour du serveur.
 
-## 12. Avant d'ouvrir au public
+## 13. Avant d'ouvrir au public
 
 - [ ] `npm run check` : aucun ✘, et les ⚠ restants sont des choix assumés.
 - [ ] HTTPS actif, `https://VOTRE-DOMAINE/api/health` répond `{"status":"ok"}`.

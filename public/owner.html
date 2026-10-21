@@ -19,7 +19,7 @@
 </head>
 <body>
 <main class="own">
-  <div><h1>Espace propriétaire</h1><p class="mute">Demandes de devis, commandes par virement et chiffres clés de la plateforme. Accès réservé : jeton <code>OWNER_TOKEN</code> défini sur le serveur.</p></div>
+  <div><h1>Espace propriétaire</h1><p class="mute">Établissements, pilotes, commandes par virement, demandes de devis et chiffres clés de la plateforme. Accès réservé : jeton <code>OWNER_TOKEN</code> défini sur le serveur.</p></div>
   <form class="card" id="tf" style="display:flex;gap:10px;align-items:end;flex-wrap:wrap"><div class="field" style="flex:1;min-width:240px;margin:0"><label for="tok">Jeton d'accès</label><input id="tok" type="password" autocomplete="off" required></div><button class="btn">Ouvrir</button></form>
   <div class="err" id="err" role="alert"></div>
   <div id="out"></div>
@@ -38,7 +38,8 @@ const TYPE = { lycee: 'Lycées', superieur: 'Supérieur', mixte: 'Les deux' };
 async function load() {
   $('#err').textContent = '';
   try {
-    const [q, st, ord] = await Promise.all([call('/api/owner/quotes'), call('/api/owner/stats'), call('/api/owner/orders')]);
+    const [q, st, ord, sch] = await Promise.all([call('/api/owner/quotes'), call('/api/owner/stats'), call('/api/owner/orders'), call('/api/owner/schools')]);
+    schools = sch;
     try { sessionStorage.setItem('cs_owner', token); } catch {}
     const n = (arr, f) => arr.filter(f).reduce((a, x) => a + x.n, 0);
     $('#out').innerHTML = `<div class="kpis">
@@ -49,6 +50,12 @@ async function load() {
       <div class="tile"><span>Devis à traiter</span><b>${n(st.quotes, x => x.status === 'nouveau')}</b></div>
       <div class="tile"><span>Virements attendus</span><b>${n(st.orders || [], x => x.status === 'pending')}</b></div>
       <div class="tile"><span>Encaissé (HT)</span><b>${eur((st.orders || []).filter(x => x.status === 'paid').reduce((a, x) => a + x.cents, 0))}</b></div></div>
+      <section class="card"><h2>Établissements</h2><p class="mute">Pilotes et gestes commerciaux : prolongez un essai, augmentez le nombre d'élèves pendant l'essai ou offrez une formule pour quelques mois. La note n'est visible que par vous.</p>
+      ${sch.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Établissement</th><th>Accès</th><th>Élèves</th><th>Note</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>
+      ${sch.map(x => `<tr><td><b>${esc(x.name)}</b><br><small class="mute">${esc(TYPE[x.type] || '')} · ${esc(x.admin_email || '')}</small></td>
+        <td>${accessLabel(x)}</td><td class="nowrap">${x.students}${x.limit ? ' / ' + x.limit : ''}<br><small class="mute">${x.teachers} enseignant(s)</small></td>
+        <td><div class="msg">${esc(x.note)}</div></td>
+        <td><button class="btn secondary sm" data-school="${x.id}">Gérer</button></td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">Aucun établissement inscrit.</div>'}</section>
       <section class="card"><h2>Commandes par virement</h2><p class="mute">Quand le virement apparaît sur votre compte, cliquez sur « Paiement reçu » : l'abonnement est activé pour un an, la facture est numérotée et l'établissement est prévenu par e-mail.</p>
       ${ord.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Devis</th><th>Établissement</th><th>Formule</th><th>Montant HT</th><th>Bon de commande</th><th>État</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>
       ${ord.map(o => `<tr><td class="nowrap"><code>${esc(o.number)}</code><br><small class="mute">${new Date(o.created_at).toLocaleDateString('fr-FR')}</small></td>
@@ -64,6 +71,7 @@ async function load() {
         <td><div class="msg">${esc(x.message || '')}</div></td>
         <td><select class="mini" data-id="${x.id}">${['nouveau', 'contacté', 'gagné', 'perdu'].map(s => `<option ${s === x.status ? 'selected' : ''}>${s}</option>`).join('')}</select></td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">Aucune demande pour le moment.</div>'}</section>`;
     document.querySelectorAll('[data-id]').forEach(s => s.onchange = () => call('/api/owner/quotes/' + s.dataset.id, { method: 'PATCH', body: JSON.stringify({ status: s.value }) }).catch(e => $('#err').textContent = e.message));
+    document.querySelectorAll('[data-school]').forEach(b => b.onclick = () => manage(schools.find(x => x.id === +b.dataset.school)));
     document.querySelectorAll('[data-paid]').forEach(b => b.onclick = async () => {
       if (!confirm('Confirmer la réception du paiement ? L\'abonnement sera activé et la facture émise.')) return;
       b.disabled = true; try { await call(`/api/owner/orders/${b.dataset.paid}/paid`, { method: 'POST', body: '{}' }); load(); } catch (e) { $('#err').textContent = e.message; b.disabled = false; }
@@ -79,6 +87,41 @@ async function load() {
     });
     $('#tf').style.display = 'none';
   } catch (e) { $('#err').textContent = e.message; $('#tf').style.display = 'flex'; }
+}
+let schools = [];
+const fdate = d => d ? new Date(d).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+const STATE = { trial: 'Essai', active: 'Actif', past_due: 'Paiement en échec', trial_expired: 'Essai terminé', expired: 'Expiré', canceled: 'Résilié' };
+function accessLabel(x) {
+  const cls = x.allowed ? (x.state === 'trial' ? 'mid' : 'good') : 'low';
+  const plan = x.plan_name && x.state !== 'trial' ? ' · ' + esc(x.plan_name) : '';
+  const how = x.state === 'active' ? (x.auto_renew ? ' (carte)' : ' (sans renouvellement auto)') : '';
+  return `<span class="pill ${cls}">${STATE[x.state] || esc(x.state)}</span>${plan}<br><small class="mute">${x.allowed ? "jusqu'au " : 'depuis le '}${fdate(x.ends_at)}${how}</small>`
+    + (x.purge_at ? `<br><small style="color:var(--bad)">Suppression le ${fdate(x.purge_at)}</small>` : '');
+}
+function manage(x) {
+  const d = document.createElement('dialog'); d.className = 'dlg';
+  d.innerHTML = `<form method="dialog"><h2>${esc(x.name)}</h2><p class="mute">${accessLabel(x)}</p>
+    <h3 style="margin:14px 0 8px">Essai / pilote</h3>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:end"><div class="field" style="margin:0;flex:1;min-width:140px"><label for="md">Jours d'essai à ajouter</label><input id="md" type="number" min="0" max="365" value="30"></div>
+    <div class="field" style="margin:0;flex:1;min-width:140px"><label for="ml">Élèves pendant l'essai</label><input id="ml" type="number" min="1" max="100000" value="${x.trial_limit || ''}" placeholder="50 par défaut"></div>
+    <button type="button" class="btn sm" id="mt">Appliquer</button></div>
+    <h3 style="margin:18px 0 8px">Accès offert</h3>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:end"><div class="field" style="margin:0;flex:1;min-width:140px"><label for="mp">Formule</label><select id="mp"><option value="ecole">École (300 élèves)</option><option value="etablissement">Établissement (1 000 élèves)</option></select></div>
+    <div class="field" style="margin:0;flex:1;min-width:140px"><label for="mm">Durée (mois)</label><input id="mm" type="number" min="1" max="36" value="3"></div>
+    <button type="button" class="btn sm" id="mg">Offrir</button></div>
+    <h3 style="margin:18px 0 8px">Note interne</h3>
+    <div class="field" style="margin:0"><label for="mn" class="sr-only">Note</label><textarea id="mn" rows="3" maxlength="2000" placeholder="Contact, conditions du pilote, prochaines étapes…">${esc(x.note)}</textarea></div>
+    <div class="err" id="merr" role="alert"></div>
+    <div class="dlg-act"><button class="btn secondary sm" value="close">Fermer</button><button type="button" class="btn sm" id="mns">Enregistrer la note</button></div></form>`;
+  document.body.appendChild(d); d.showModal();
+  d.addEventListener('close', () => { d.remove(); load(); });
+  const go = async (url, method, body, msg) => {
+    try { await call(url, { method, body: JSON.stringify(body) }); d.querySelector('#merr').style.color = '#0b6b4c'; d.querySelector('#merr').textContent = msg; }
+    catch (e) { d.querySelector('#merr').style.color = ''; d.querySelector('#merr').textContent = e.message; }
+  };
+  d.querySelector('#mt').onclick = () => go(`/api/owner/schools/${x.id}/trial`, 'POST', { days: d.querySelector('#md').value, limit: d.querySelector('#ml').value }, 'Essai mis à jour.');
+  d.querySelector('#mg').onclick = () => go(`/api/owner/schools/${x.id}/grant`, 'POST', { plan: d.querySelector('#mp').value, months: d.querySelector('#mm').value }, 'Accès offert.');
+  d.querySelector('#mns').onclick = () => go(`/api/owner/schools/${x.id}/note`, 'PUT', { note: d.querySelector('#mn').value }, 'Note enregistrée.');
 }
 $('#tf').onsubmit = e => { e.preventDefault(); token = $('#tok').value; load(); };
 if (token) load();

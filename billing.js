@@ -16,7 +16,7 @@ function access(school, now = Date.now()) {
     return { allowed: false, state: 'expired', ends_at: school.period_end, limit: null };
   }
   if (school.status === 'trial') {
-    if (now < trialEnd) return { allowed: true, state: 'trial', ends_at: school.trial_ends_at, limit: plans.TRIAL_MAX_STUDENTS };
+    if (now < trialEnd) return { allowed: true, state: 'trial', ends_at: school.trial_ends_at, limit: school.trial_limit || plans.TRIAL_MAX_STUDENTS };
     return { allowed: false, state: 'trial_expired', ends_at: school.trial_ends_at, limit: null };
   }
   return { allowed: false, state: school.status === 'canceled' ? 'canceled' : 'expired', ends_at: school.period_end, limit: null };
@@ -33,7 +33,8 @@ function createBilling({ db, stripe, appUrl }) {
     return {
       state: a.state, allowed: a.allowed, ends_at: a.ends_at, plan: plan ? plan.id : null, plan_name: plan ? plan.name : null,
       students: studentCount(s.id), limit: a.limit, cancel_at_period_end: !!s.cancel_at_period_end,
-      can_pay: !!stripe, can_manage: !!(stripe && s.stripe_customer_id)
+      can_pay: !!stripe, can_manage: !!(stripe && s.stripe_customer_id),
+      auto_renew: !!(s.stripe_subscription_id && (s.status === 'active' || s.status === 'past_due') && !s.cancel_at_period_end)
     };
   }
 

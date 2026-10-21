@@ -18,6 +18,8 @@ Plateforme de sensibilisation à la cybersécurité pour les **lycées** et l'**
 - **E-mails** (SMTP) : bienvenue, mot de passe oublié (lien à usage unique, 1 h), alertes et confirmation de devis, commande par virement, paiement reçu.
 - **Export des données** : la direction télécharge toutes les données de l'établissement en JSON.
 - **Pages légales** : mentions légales, CGV, confidentialité, contrat de sous-traitance RGPD (art. 28) et cookies, remplis automatiquement à partir des variables `COMPANY_*` (`public/legal.html`).
+- **Conservation des données** : suppression automatique d'un établissement 30 jours après la fin de son accès (e-mail d'avertissement 7 jours avant, jamais tant qu'un abonnement Stripe est actif), suppression à la demande par la direction, purge des devis sans suite après 3 ans. Les factures sont conservées.
+- **Pilotes** : depuis `/owner.html`, prolonger un essai, augmenter le nombre d'élèves pendant l'essai, offrir une formule pour quelques mois, noter le suivi.
 - **Accessibilité** : 26 vues auditées avec axe-core (WCAG 2.1 AA), 0 erreur.
 - **Espace établissement** : suivi, classes, comptes (import CSV), devoirs, bulletins, facturation. **Espace enseignant** : suivi, devoirs, bulletins.
 - Tout est auto-hébergé : aucune police, image ou script externe.
@@ -66,6 +68,7 @@ Lancement commercial (statut, Stripe en test, pilote, prospection) : **[LANCEMEN
 |---|---|
 | `server.js` | API Express, sécurité, sessions |
 | `billing.js`, `plans.js` | abonnement, Stripe, tarifs |
+| `purge.js` | conservation et suppression des données, tâche quotidienne |
 | `company.js`, `invoice.js` | identité de l'éditeur, devis et factures PDF |
 | `mailer.js` | e-mails transactionnels |
 | `scripts/check-config.js` | contrôle de la configuration (`npm run check`) |
@@ -76,6 +79,3 @@ Lancement commercial (statut, Stripe en test, pilote, prospection) : **[LANCEMEN
 | `report.js` | notes, statut des devoirs, relevés PDF |
 | `public/` | site ; `campus.js` (espace élève), `play.js` (défis, quiz final, CTF), `admin.js` + `staff.js` (établissement, enseignants) |
 | `test/` | tests automatisés |
-# cybersafe-ecoles.
-# cybersafe-ecoles.
-# cybersafe-ecoles
