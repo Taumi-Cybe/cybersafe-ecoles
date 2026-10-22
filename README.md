@@ -10,8 +10,8 @@ Plateforme de sensibilisation à la cybersécurité pour les **lycées** et l'**
 - **Quiz final** par niveau (10 questions tirées au sort, jeton signé anti-triche, meilleur score conservé).
 - **Mini-CTF** : 6 énigmes par niveau (crypto, encodage, web, OSINT, logs, injection SQL, hachage), indices payants, points et rang dans la classe, boîte à outils intégrée (Base64, hexadécimal, César, SHA-256).
 - **Espace élève** : accueil, cours (filtres par domaine), devoirs, notes, défis, documentation (fiches mémo + glossaire).
-- **Devoirs** : l'enseignant donne un cours à terminer, le quiz final, un défi CTF ou une réponse écrite, avec date limite ; statut (à faire / rendu / en retard) automatique.
-- **Relevé de notes PDF** : notes sur 20, moyennes, appréciation, signature de la direction (dessinée ou importée) ; par élève ou par classe entière.
+- **Devoirs** : l'enseignant donne un cours à terminer, le quiz final, un défi CTF ou une réponse écrite, avec date limite et barème ; statut automatique, note et commentaire de l'enseignant.
+- **Bulletins PDF** : notes sur 20, moyennes (cours, devoirs, quiz final, CTF), appréciation de la période, signature de la direction ; par élève ou par classe entière.
 - **Cours de l'établissement** : enseignants et direction créent leurs propres cours (pages, quiz noté), en brouillon puis publiés ; ils s'intègrent au suivi, aux devoirs et aux relevés.
 - **Demandes de devis** : formulaire depuis les tarifs, consultation et suivi sur `/owner.html` (jeton `OWNER_TOKEN`).
 - **Virement / mandat administratif** : la direction obtient un devis PDF (pro forma avec RIB, SIRET, bon de commande) ; le propriétaire marque le paiement reçu, l'accès est activé pour un an et une facture numérotée sans trou (`F-AAAA-NNNN`) est émise.
@@ -25,6 +25,32 @@ Plateforme de sensibilisation à la cybersécurité pour les **lycées** et l'**
 - Tout est auto-hébergé : aucune police, image ou script externe.
 
 Stack : Node 22 (SQLite intégré `node:sqlite`), Express 5, PDFKit (relevés), Nodemailer (e-mails), front HTML/CSS/JS sans framework (globe 3D Globe.gl et défilement Lenis embarqués localement). Aucune compilation.
+
+## Nouveautés (version « comme Moodle »)
+
+| Fonction | Où | Détail |
+|---|---|---|
+| **Visibilité des cours par classe** | Enseignant / direction → onglet Cours | Bouton *Visible / Masqué* par cours et par classe. Un cours masqué disparaît pour les élèves de la classe : liste, page du cours, quiz, exercices, quiz final, documentation, devoirs. Route `PATCH /api/modules/:id/visibility` `{ visible, class_id? }`. |
+| **Devoirs notés** | Onglet Devoirs | Barème (*Noté sur*, 1 à 100), bouton *Corriger* : note + commentaire par élève. Une réponse notée est verrouillée ; *Rouvrir* retire la note. Routes `POST /api/assignments/:id/grade`, `DELETE /api/assignments/:id/grade/:studentId`, `GET /api/assignments/:id` (aussi pour l'élève). |
+| **Appréciations par période** | Onglet Bulletins | Trimestres (lycée) ou semestres (supérieur) + *Année*, réglable par la direction. Bulletin PDF par période (`?period=`). Routes `POST /api/reports`, `GET /api/reports/student/:id`, `GET /api/reports/me`, `GET /api/reports/periods`. Les anciennes appréciations sont reprises dans la période *Année*. |
+| **Exercices sous chaque cours** | Élève → cours → page *Exercices* | Types : nombre, réponse courte, QCM, **question ouverte**, **étude de cas**. Corrigés côté serveur (les réponses ne sont plus envoyées à l'avance), réponses enregistrées. Route `POST /api/modules/:id/exercises/:idx`. |
+| **Moyennes et évolution** | Élève → onglet *Bulletin* ; tableaux de bord | Moyennes cours / devoirs / quiz final / CTF / générale, courbe d'évolution (un point par jour), colonnes *Devoirs* et *Moyenne* côté enseignant, export CSV. |
+| **Mot de passe à la première connexion** | Tous les comptes créés par la direction | Mot de passe provisoire → changement obligatoire avant tout accès (`must_change_password`). Changement à tout moment via *Mot de passe* (`POST /api/change-password` avec confirmation). |
+| **Contenu** | Parcours supérieur | **15 pages de cours minimum** dans chacun des 15 modules (147 pages ajoutées, contenu défensif), exercices dans **tous** les modules (dont les 12 de sensibilisation). Lycée et supérieur n'ont aucun cours en commun. |
+
+Nouvelles tables : `class_modules`, `assignment_grades`, `report_comments`, `exercise_responses`, `grades_history` ; nouvelles colonnes `users.must_change_password`, `assignments.max_score`, `schools.period_scheme`. Les migrations sont automatiques au démarrage, les résultats existants sont conservés.
+
+### Tester ces nouveautés en 10 minutes
+
+1. `npm start`, inscrivez un **lycée**, créez un enseignant, une classe (avec cet enseignant) et un élève dans l'onglet Comptes. Notez les mots de passe provisoires.
+2. Connectez-vous comme **enseignant** (fenêtre privée) : l'écran *Bienvenue* impose un nouveau mot de passe.
+3. Onglet **Cours** : masquez un cours pour la classe. Onglet **Devoirs** : donnez une *Réponse écrite* notée sur 10.
+4. Connectez-vous comme **élève** : changez le mot de passe, vérifiez que le cours masqué a disparu, ouvrez un autre cours jusqu'à la page *Exercices* et répondez, puis rendez le devoir.
+5. Enseignant : **Devoirs → Corriger**, mettez une note et un commentaire. **Bulletins → Appréciation**, choisissez *Trimestre 1*.
+6. Élève : onglet **Devoirs** (note, commentaire, réponse verrouillée) et onglet **Bulletin** (moyennes, appréciation, PDF).
+7. Inscrivez un établissement du **supérieur** pour parcourir les cours de 15 pages et les études de cas.
+
+Tests automatiques correspondants : `npm test` (fichiers `test/api.test.js` et `test/content.test.js`).
 
 ## Installation et lancement local
 
@@ -77,6 +103,7 @@ Lancement commercial (statut, Stripe en test, pilote, prospection) : **[LANCEMEN
 | `db.js` | SQLite, migrations, sauvegardes |
 | `content.js`, `courses-lycee.js`, `courses-superieur.js` | cours, défis interactifs et quiz |
 | `ctf.js` | énigmes CTF (drapeaux côté serveur uniquement) |
-| `report.js` | notes, statut des devoirs, relevés PDF |
+| `report.js` | notes, moyennes, évolution, statut des devoirs, bulletins PDF |
+| `content-extra/` | compléments de cours (pages et exercices), fusionnés par titre de module |
 | `public/` | site ; `campus.js` (espace élève), `play.js` (défis, quiz final, CTF), `admin.js` + `staff.js` (établissement, enseignants) |
 | `test/` | tests automatisés |

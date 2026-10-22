@@ -82,13 +82,16 @@ function createApp(opts = {}) {
   /* ───── Authentification ───── */
   const sign = u => jwt.sign({ id: u.id, role: u.role, school_id: u.school_id, name: u.name }, secret, { expiresIn: '8h' });
   const setCookie = (res, u) => res.cookie('token', sign(u), { httpOnly: true, sameSite: 'lax', secure: prod, maxAge: 8 * 3600 * 1000 });
+  const PW_FREE = new Set(['/api/me', '/api/logout', '/api/password', '/api/change-password']);
   const auth = roles => (req, res, next) => {
     let u;
     try { u = jwt.verify(req.cookies.token, secret); } catch { return res.status(401).json({ error: 'Non connecté' }); }
     // Un compte supprimé (ou son établissement) perd l'accès immédiatement, sans attendre l'expiration de la session.
-    const cur = db.prepare('SELECT role, school_id FROM users WHERE id=?').get(u.id);
+    const cur = db.prepare('SELECT role, school_id, must_change_password FROM users WHERE id=?').get(u.id);
     if (!cur || cur.school_id !== u.school_id) return res.clearCookie('token').status(401).json({ error: 'Non connecté' });
     u.role = cur.role;
+    // Premier accès avec un mot de passe fourni par l'établissement : il faut d'abord le changer.
+    if (cur.must_change_password && !PW_FREE.has(req.path)) return res.status(403).json({ error: 'Choisissez d\'abord votre propre mot de passe.', code: 'password_change_required' });
     if (roles && !roles.includes(u.role)) return res.status(403).json({ error: 'Accès refusé' });
     req.user = u; next();
   };
@@ -151,7 +154,7 @@ function createApp(opts = {}) {
     if (password.length < 8 || password.length > 200) return res.status(400).json({ error: 'Mot de passe : 8 caractères minimum.' });
     const hash = await hashPassword(password);
     db.transaction(() => {
-      db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(hash, r.user_id);
+      db.prepare('UPDATE users SET password_hash=?, must_change_password=0 WHERE id=?').run(hash, r.user_id);
       db.prepare('DELETE FROM password_resets WHERE user_id=?').run(r.user_id);
     })();
     res.json({ ok: true });
@@ -165,19 +168,33 @@ function createApp(opts = {}) {
     const ok = await verifyPassword(String(b.password ?? ''), u ? u.password_hash : await DUMMY);
     if (!u || !ok) { rate(ipKey, 60, 900000); rate(userKey, 10, 900000); return res.status(401).json({ error: 'Identifiant ou mot de passe incorrect.' }); }
     buckets.delete(userKey);
-    setCookie(res, u).json({ id: u.id, role: u.role, name: u.name });
+    setCookie(res, u).json({ id: u.id, role: u.role, name: u.name, must_change_password: !!u.must_change_password });
   }));
   app.post('/api/logout', (req, res) => res.clearCookie('token').json({ ok: true }));
   app.get('/api/me', auth(), (req, res) => {
     const s = billing.getSchool(req.user.school_id);
-    res.json({ ...req.user, school: s ? s.name : '', school_type: s ? s.type : null });
+    const mc = db.prepare('SELECT must_change_password FROM users WHERE id=?').get(req.user.id)?.must_change_password;
+    res.json({ ...req.user, school: s ? s.name : '', school_type: s ? s.type : null, must_change_password: !!mc });
   });
   app.post('/api/password', auth(), wrap(async (req, res) => {
     const { current, next } = req.body || {};
     const u = db.prepare('SELECT * FROM users WHERE id=?').get(req.user.id);
     if (!u || !(await verifyPassword(String(current ?? ''), u.password_hash))) return res.status(400).json({ error: 'Mot de passe actuel incorrect.' });
     if (String(next ?? '').length < 8 || String(next).length > 200) return res.status(400).json({ error: 'Nouveau mot de passe : 8 caractères minimum.' });
-    db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(await hashPassword(next), u.id);
+    if (await verifyPassword(String(next), u.password_hash)) return res.status(400).json({ error: 'Le nouveau mot de passe doit être différent de l\'actuel.' });
+    db.prepare('UPDATE users SET password_hash=?, must_change_password=0 WHERE id=?').run(await hashPassword(next), u.id);
+    res.json({ ok: true });
+  }));
+  // Même opération, avec confirmation (format demandé : currentPassword, newPassword, confirmPassword).
+  app.post('/api/change-password', auth(), wrap(async (req, res) => {
+    const b = req.body || {}, cur = String(b.currentPassword ?? ''), next = String(b.newPassword ?? ''), conf = String(b.confirmPassword ?? '');
+    if (rate('pw:' + req.user.id, 10, 900000)) return res.status(429).json({ error: 'Trop de tentatives. Réessayez dans 15 minutes.' });
+    const u = db.prepare('SELECT * FROM users WHERE id=?').get(req.user.id);
+    if (!u || !(await verifyPassword(cur, u.password_hash))) return res.status(400).json({ error: 'Mot de passe actuel incorrect.' });
+    if (next.length < 8 || next.length > 200) return res.status(400).json({ error: 'Nouveau mot de passe : 8 caractères minimum.' });
+    if (next !== conf) return res.status(400).json({ error: 'La confirmation ne correspond pas au nouveau mot de passe.' });
+    if (next === cur) return res.status(400).json({ error: 'Le nouveau mot de passe doit être différent de l\'actuel.' });
+    db.prepare('UPDATE users SET password_hash=?, must_change_password=0 WHERE id=?').run(await hashPassword(next), u.id);
     res.json({ ok: true });
   }));
 
@@ -291,6 +308,8 @@ function createApp(opts = {}) {
     const c = ownClass(req, Number(req.params.id)); if (!c) return res.status(404).json({ error: 'Classe introuvable.' });
     db.transaction(() => {
       db.prepare('DELETE FROM submissions WHERE assignment_id IN (SELECT id FROM assignments WHERE class_id=?)').run(c.id);
+      db.prepare('DELETE FROM assignment_grades WHERE assignment_id IN (SELECT id FROM assignments WHERE class_id=?)').run(c.id);
+      db.prepare('DELETE FROM class_modules WHERE class_id=?').run(c.id);
       db.prepare('DELETE FROM assignments WHERE class_id=?').run(c.id);
       db.prepare('UPDATE users SET class_id=NULL WHERE class_id=?').run(c.id); db.prepare('DELETE FROM classes WHERE id=?').run(c.id);
     })();
@@ -309,7 +328,7 @@ function createApp(opts = {}) {
     if (db.prepare('SELECT 1 FROM users WHERE email=?').get(login)) return res.status(409).json({ error: 'Cet identifiant est déjà utilisé.' });
     if (role === 'student') { const f = seatCheck(req, 1); if (f) return res.status(f.status).json(f.body); }
     const password = given || genPassword();
-    const id = Number(db.prepare('INSERT INTO users (school_id,role,name,email,password_hash,class_id) VALUES (?,?,?,?,?,?)').run(req.user.school_id, role, name, login, await hashPassword(password), cid).lastInsertRowid);
+    const id = Number(db.prepare('INSERT INTO users (school_id,role,name,email,password_hash,class_id,must_change_password) VALUES (?,?,?,?,?,?,1)').run(req.user.school_id, role, name, login, await hashPassword(password), cid).lastInsertRowid);
     res.json({ id, login, password: given ? undefined : password });
   }));
   // Import en masse : une ligne par élève, identifiant et mot de passe générés au besoin.
@@ -331,7 +350,7 @@ function createApp(opts = {}) {
     const f = seatCheck(req, todo.length); if (f) return res.status(f.status).json(f.body);
     const hashes = await Promise.all(todo.map(t => hashPassword(t.password)));
     db.transaction(() => {
-      const ins = db.prepare("INSERT INTO users (school_id,role,name,email,password_hash,class_id) VALUES (?,'student',?,?,?,?)");
+      const ins = db.prepare("INSERT INTO users (school_id,role,name,email,password_hash,class_id,must_change_password) VALUES (?,'student',?,?,?,?,1)");
       todo.forEach((t, i) => ins.run(req.user.school_id, t.name, t.login, hashes[i], cls.id));
     })();
     res.json({ created: todo.map(t => ({ ...t, class: cls.name })), skipped });
@@ -346,7 +365,7 @@ function createApp(opts = {}) {
   app.post('/api/users/:id/reset-password', auth(['admin']), gate, wrap(async (req, res) => {
     const u = ownUser(req, Number(req.params.id)); if (!u) return res.status(404).json({ error: 'Compte introuvable.' });
     const password = genPassword();
-    db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(await hashPassword(password), u.id);
+    db.prepare('UPDATE users SET password_hash=?, must_change_password=1 WHERE id=?').run(await hashPassword(password), u.id);
     res.json({ login: u.email, password });
   }));
   // Suppression définitive du compte et de ses résultats (droit à l'effacement).
@@ -359,6 +378,7 @@ function createApp(opts = {}) {
       db.prepare('DELETE FROM submissions WHERE user_id=?').run(u.id);
       db.prepare('DELETE FROM password_resets WHERE user_id=?').run(u.id);
       db.prepare('DELETE FROM appreciations WHERE user_id=?').run(u.id);
+      for (const t of ['assignment_grades', 'report_comments', 'exercise_responses', 'grades_history']) db.prepare(`DELETE FROM ${t} WHERE user_id=?`).run(u.id);
       db.prepare('UPDATE classes SET teacher_id=NULL WHERE teacher_id=?').run(u.id);
       db.prepare('DELETE FROM users WHERE id=?').run(u.id);
     })();
@@ -367,37 +387,105 @@ function createApp(opts = {}) {
 
   /* ───── Cours et quiz (élèves) ───── */
   const levelOf = uid => db.prepare('SELECT c.level FROM users u JOIN classes c ON c.id=u.class_id WHERE u.id=?').get(uid)?.level;
+  const classOf = uid => db.prepare('SELECT class_id FROM users WHERE id=?').get(uid)?.class_id || null;
+  // Cours que l'établissement peut voir (communs + ses propres cours publiés) pour un niveau donné.
+  const VISIBLE_SQL = '(m.school_id IS NULL OR (m.school_id=? AND m.published=1))';
+  // Un élève n'accède qu'aux cours de SON niveau, publiés, et non masqués pour sa classe. Renvoie le module ou null.
+  const studentModule = (req, id) => {
+    const m = db.prepare('SELECT * FROM modules WHERE id=?').get(Number(id));
+    if (!m || m.level !== levelOf(req.user.id)) return null;
+    if (m.school_id && (m.school_id !== req.user.school_id || !m.published)) return null;
+    if (report.hiddenFor(db, classOf(req.user.id)).has(m.id)) return null;
+    return m;
+  };
+  const NOT_AVAILABLE = { error: 'Ce cours n\'est pas disponible pour ta classe.' };
+
   app.get('/api/modules', auth(), gate, (req, res) => {
-    const level = req.user.role === 'student' ? levelOf(req.user.id) : req.school.type;
-    if (req.user.role === 'student' && !level) return res.json([]);
-    // Cours communs + cours publiés par l'établissement (le personnel voit aussi ses brouillons dans l'éditeur, pas ici).
+    const student = req.user.role === 'student';
+    const level = student ? levelOf(req.user.id) : req.school.type;
+    if (student && !level) return res.json([]);
+    // Personnel : ?class_id= renvoie en plus l'état « visible / masqué » de chaque cours pour cette classe.
+    const cls = !student && req.query.class_id ? staffClass(req, req.query.class_id) : null;
+    if (!student && req.query.class_id && !cls) return res.status(404).json({ error: 'Classe introuvable.' });
+    const hidden = report.hiddenFor(db, student ? classOf(req.user.id) : cls?.id);
     const rows = db.prepare(`SELECT m.id,m.level,m.title,m.summary,m.icon,m.category,m.duration,m.school_id FROM modules m
-      WHERE m.level=? AND (m.school_id IS NULL OR (m.school_id=? AND m.published=1)) ORDER BY m.position`).all(level, req.user.school_id).map(({ school_id, ...m }) => ({ ...m, custom: !!school_id }));
+      WHERE m.level=? AND ${VISIBLE_SQL} ORDER BY m.position`).all(cls ? cls.level : level, req.user.school_id)
+      .filter(m => !student || !hidden.has(m.id))
+      .map(({ school_id, ...m }) => ({ ...m, custom: !!school_id, ...(cls ? { visible: !hidden.has(m.id) } : {}) }));
     const prog = new Map(db.prepare('SELECT module_id,score,total FROM progress WHERE user_id=?').all(req.user.id).map(p => [p.module_id, p]));
     res.json(rows.map(m => ({ ...m, progress: prog.get(m.id) || null })));
   });
+
+  // Masquer / afficher un cours pour une classe (ou, sans class_id, pour toutes les classes concernées de l'utilisateur).
+  app.patch('/api/modules/:id/visibility', auth(['admin', 'teacher']), gate, (req, res) => {
+    const m = db.prepare(`SELECT m.* FROM modules m WHERE m.id=? AND ${VISIBLE_SQL}`).get(Number(req.params.id), req.user.school_id);
+    if (!m) return res.status(404).json({ error: 'Cours introuvable.' });
+    if (typeof req.body?.visible !== 'boolean') return res.status(400).json({ error: 'Indiquez visible : true ou false.' });
+    let classes;
+    if (req.body.class_id != null) {
+      const c = staffClass(req, req.body.class_id); if (!c) return res.status(404).json({ error: 'Classe introuvable.' });
+      if (c.level !== m.level) return res.status(400).json({ error: 'Ce cours n\'est pas du niveau de cette classe.' });
+      classes = [c];
+    } else classes = db.prepare(`SELECT * FROM classes WHERE school_id=? AND level=? AND (?='admin' OR teacher_id=?)`).all(req.user.school_id, m.level, req.user.role, req.user.id);
+    const up = db.prepare(`INSERT INTO class_modules (class_id,module_id,visible,updated_by,updated_at) VALUES (?,?,?,?,?)
+      ON CONFLICT(class_id,module_id) DO UPDATE SET visible=excluded.visible, updated_by=excluded.updated_by, updated_at=excluded.updated_at`);
+    const now = new Date().toISOString();
+    db.transaction(() => classes.forEach(c => up.run(c.id, m.id, req.body.visible ? 1 : 0, req.user.id, now)))();
+    res.json({ ok: true, visible: req.body.visible, classes: classes.map(c => c.id) });
+  });
+
+  // Les exercices sont corrigés côté serveur : l'élève ne reçoit ni les réponses ni les corrections à l'avance.
+  const exercisesOf = m => JSON.parse(m.content).find(x => x.kind === 'exercises')?.items || [];
+  const publicExercise = x => { const { answer, accept, tolerance, solution, ...rest } = x; return { ...rest, kind: x.kind || 'text' }; };
   app.get('/api/modules/:id', auth(), gate, (req, res) => {
-    const m = db.prepare('SELECT * FROM modules WHERE id=?').get(Number(req.params.id));
-    if (!m || (m.school_id && (m.school_id !== req.user.school_id || (!m.published && req.user.role === 'student')))) return res.status(404).json({ error: 'Module introuvable.' });
-    if (req.user.role === 'student' && levelOf(req.user.id) !== m.level) return res.status(403).json({ error: 'Module non disponible pour ta classe.' });
+    let m;
+    if (req.user.role === 'student') { m = studentModule(req, req.params.id); if (!m) return res.status(403).json(NOT_AVAILABLE); }
+    else {
+      m = db.prepare('SELECT * FROM modules WHERE id=?').get(Number(req.params.id));
+      if (!m || (m.school_id && m.school_id !== req.user.school_id) || m.level !== req.school.type) return res.status(404).json({ error: 'Module introuvable.' });
+    }
     const questions = db.prepare('SELECT id,text,options FROM questions WHERE module_id=? ORDER BY id').all(m.id).map(x => ({ id: x.id, text: x.text, options: JSON.parse(x.options) }));
-    res.json({ id: m.id, level: m.level, title: m.title, summary: m.summary, icon: m.icon, category: m.category, duration: m.duration, steps: JSON.parse(m.content), questions });
+    let steps = JSON.parse(m.content);
+    if (req.user.role === 'student') {
+      const done = new Map(db.prepare('SELECT idx, answer, correct FROM exercise_responses WHERE user_id=? AND module_id=?').all(req.user.id, m.id).map(r => [r.idx, r]));
+      steps = steps.map(st => st.kind !== 'exercises' ? st : { ...st, items: st.items.map((x, i) => {
+        const r = done.get(i);
+        return { ...publicExercise(x), saved: r ? { answer: r.answer, correct: r.correct == null ? null : !!r.correct, solution: r.correct !== 0 ? x.solution || '' : undefined } : null };
+      }) });
+    }
+    res.json({ id: m.id, level: m.level, title: m.title, summary: m.summary, icon: m.icon, category: m.category, duration: m.duration, steps, questions });
+  });
+  const normTxt = v => String(v ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').replace(/[.;]+$/, '').trim();
+  app.post('/api/modules/:id/exercises/:idx', auth(['student']), gate, (req, res) => {
+    const m = studentModule(req, req.params.id); if (!m) return res.status(403).json(NOT_AVAILABLE);
+    const i = Number(req.params.idx), x = exercisesOf(m)[i];
+    if (!x) return res.status(404).json({ error: 'Exercice introuvable.' });
+    const kind = x.kind || 'text', raw = req.body?.answer;
+    if (req.body?.reveal) return res.json({ solution: x.solution || '' });   // « Voir la correction »
+    const answer = text(raw, 4000); if (!answer && answer !== '0') return res.status(400).json({ error: 'Ta réponse est vide.' });
+    let correct = null;   // questions ouvertes et études de cas : pas de correction automatique
+    if (kind === 'num') { const n = parseFloat(answer.replace(',', '.').replace(/\s/g, '')); correct = !isNaN(n) && Math.abs(n - Number(x.answer)) <= (x.tolerance || 0); }
+    else if (kind === 'choice') correct = Number(answer) === x.answer;
+    else if (kind === 'text') correct = [x.answer, ...(x.accept || [])].map(normTxt).includes(normTxt(answer));
+    db.prepare(`INSERT INTO exercise_responses (user_id,module_id,idx,answer,correct,updated_at) VALUES (?,?,?,?,?,?)
+      ON CONFLICT(user_id,module_id,idx) DO UPDATE SET answer=excluded.answer, correct=excluded.correct, updated_at=excluded.updated_at`)
+      .run(req.user.id, m.id, i, answer, correct == null ? null : correct ? 1 : 0, new Date().toISOString());
+    res.json({ correct, solution: correct === false ? undefined : x.solution || '' });
   });
   app.post('/api/modules/:id/check', auth(['student']), gate, (req, res) => {
-    const m = db.prepare('SELECT level,school_id,published FROM modules WHERE id=?').get(Number(req.params.id));
-    if (!m || levelOf(req.user.id) !== m.level || (m.school_id && (m.school_id !== req.user.school_id || !m.published))) return res.status(403).json({ error: 'Module non disponible.' });
-    const x = db.prepare('SELECT answer,explanation FROM questions WHERE id=? AND module_id=?').get(Number(req.body?.question_id) || 0, Number(req.params.id));
+    const m = studentModule(req, req.params.id); if (!m) return res.status(403).json(NOT_AVAILABLE);
+    const x = db.prepare('SELECT answer,explanation FROM questions WHERE id=? AND module_id=?').get(Number(req.body?.question_id) || 0, m.id);
     if (!x) return res.status(404).json({ error: 'Question introuvable.' });
     res.json({ correct: Number(req.body?.choice) === x.answer, answer: x.answer, explanation: x.explanation });
   });
   app.post('/api/modules/:id/submit', auth(['student']), gate, (req, res) => {
-    const m = db.prepare('SELECT id,level,school_id,published FROM modules WHERE id=?').get(Number(req.params.id));
-    if (!m || levelOf(req.user.id) !== m.level || (m.school_id && (m.school_id !== req.user.school_id || !m.published))) return res.status(403).json({ error: 'Module non disponible.' });
+    const m = studentModule(req, req.params.id); if (!m) return res.status(403).json(NOT_AVAILABLE);
     const qs = db.prepare('SELECT id,answer,explanation FROM questions WHERE module_id=? ORDER BY id').all(m.id);
     const answers = req.body?.answers || {}; let score = 0;
     const results = qs.map(x => { const ok = Number(answers[x.id]) === x.answer; if (ok) score++; return { id: x.id, correct: ok, answer: x.answer, explanation: x.explanation }; });
     db.prepare(`INSERT INTO progress (user_id,module_id,score,total) VALUES (?,?,?,?)
       ON CONFLICT(user_id,module_id) DO UPDATE SET score=excluded.score,total=excluded.total,updated_at=CURRENT_TIMESTAMP`).run(req.user.id, m.id, score, qs.length);
+    report.recordHistory(db, req.user.id);
     res.json({ score, total: qs.length, results });
   });
 
@@ -405,7 +493,8 @@ function createApp(opts = {}) {
   app.get('/api/docs', auth(), gate, (req, res) => {
     const level = req.user.role === 'student' ? levelOf(req.user.id) : req.school.type;
     if (!level) return res.json([]);
-    res.json(db.prepare(`SELECT m.id,m.title,m.category,m.summary,m.content FROM modules m WHERE m.level=? AND (m.school_id IS NULL OR (m.school_id=? AND m.published=1)) ORDER BY m.position`).all(level, req.user.school_id).map(m => {
+    const hidden = req.user.role === 'student' ? report.hiddenFor(db, classOf(req.user.id)) : new Set();
+    res.json(db.prepare(`SELECT m.id,m.title,m.category,m.summary,m.content FROM modules m WHERE m.level=? AND (m.school_id IS NULL OR (m.school_id=? AND m.published=1)) ORDER BY m.position`).all(level, req.user.school_id).filter(m => !hidden.has(m.id)).map(m => {
       const steps = JSON.parse(m.content).filter(x => !x.kind);
       return { id: m.id, title: m.title, category: m.category, summary: m.summary, sections: steps.map(x => x.title), tips: steps.filter(x => x.tip).map(x => x.tip) };
     }));
@@ -424,7 +513,8 @@ function createApp(opts = {}) {
   const EXAM_SIZE = 10;
   app.get('/api/exam', auth(['student']), gate, (req, res) => {
     const level = levelOf(req.user.id); if (!level) return res.status(400).json({ error: 'Ton compte n\'est rattaché à aucune classe.' });
-    const all = db.prepare(`SELECT q.id,q.text,q.options FROM questions q JOIN modules m ON m.id=q.module_id WHERE m.level=? AND (m.school_id IS NULL OR (m.school_id=? AND m.published=1))`).all(level, req.user.school_id);
+    const hidden = report.hiddenFor(db, classOf(req.user.id));
+    const all = db.prepare(`SELECT q.id,q.text,q.options,q.module_id FROM questions q JOIN modules m ON m.id=q.module_id WHERE m.level=? AND (m.school_id IS NULL OR (m.school_id=? AND m.published=1))`).all(level, req.user.school_id).filter(q => !hidden.has(q.module_id));
     for (let i = all.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [all[i], all[j]] = [all[j], all[i]]; }
     const pick = all.slice(0, EXAM_SIZE);
     const token = jwt.sign({ uid: req.user.id, ids: pick.map(q => q.id) }, secret, { expiresIn: '2h' });
@@ -440,6 +530,7 @@ function createApp(opts = {}) {
     const total = results.length;
     db.prepare(`INSERT INTO exams (user_id,best,total,last) VALUES (?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET
       best=MAX(best,excluded.best), total=excluded.total, last=excluded.last, attempts=attempts+1, updated_at=CURRENT_TIMESTAMP`).run(req.user.id, score, total, score);
+    report.recordHistory(db, req.user.id);
     res.json({ score, total, results, best: db.prepare('SELECT best,total,attempts FROM exams WHERE user_id=?').get(req.user.id) });
   });
 
@@ -487,13 +578,14 @@ function createApp(opts = {}) {
     const pts = ctf.worth(c, r ? r.hints : 0);
     db.prepare(`INSERT INTO ctf_state (user_id,challenge_id,hints,points,solved_at) VALUES (?,?,0,?,?) ON CONFLICT(user_id,challenge_id) DO UPDATE SET points=excluded.points, solved_at=excluded.solved_at`)
       .run(req.user.id, c.id, pts, new Date().toISOString());
+    report.recordHistory(db, req.user.id);
     res.json({ correct: true, points: pts, lesson: c.lesson });
   });
 
   /* ───── Établissement : coordonnées, direction et signature (relevés de notes) ───── */
   app.get('/api/school', auth(['admin']), (req, res) => {
-    const s = db.prepare('SELECT name,city,director_name,director_title,school_year,signature FROM schools WHERE id=?').get(req.user.school_id);
-    res.json({ ...s, school_year: s.school_year || report.schoolYear() });
+    const s = db.prepare('SELECT name,city,director_name,director_title,school_year,signature,type,period_scheme FROM schools WHERE id=?').get(req.user.school_id);
+    res.json({ ...s, school_year: s.school_year || report.schoolYear(), period_scheme: s.period_scheme || (s.type === 'superieur' ? 'semestres' : 'trimestres'), periods: report.periodsFor(s) });
   });
   app.put('/api/school', auth(['admin']), (req, res) => {
     const b = req.body || {};
@@ -503,6 +595,10 @@ function createApp(opts = {}) {
       sig = String(sig);
       if (!/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(sig)) return res.status(400).json({ error: 'Signature : image PNG ou JPEG attendue.' });
       if (sig.length > 600000) return res.status(400).json({ error: 'Image de signature trop lourde (400 Ko maximum).' });
+    }
+    if (b.period_scheme !== undefined) {
+      if (b.period_scheme !== null && !['trimestres', 'semestres'].includes(b.period_scheme)) return res.status(400).json({ error: 'Découpage : trimestres ou semestres.' });
+      db.prepare('UPDATE schools SET period_scheme=? WHERE id=?').run(b.period_scheme, req.user.school_id);
     }
     db.prepare(`UPDATE schools SET name=?, city=?, director_name=?, director_title=?, school_year=?${sig !== undefined ? ', signature=?' : ''} WHERE id=?`)
       .run(...[name, text(b.city, 80), text(b.director_name, 100), text(b.director_title, 80), text(b.school_year, 20)], ...(sig !== undefined ? [sig] : []), req.user.school_id);
@@ -526,43 +622,49 @@ function createApp(opts = {}) {
   });
   app.put('/api/appreciations/:id', auth(['admin', 'teacher']), gate, (req, res) => {
     const u = staffStudent(req, req.params.id); if (!u) return res.status(404).json({ error: 'Élève introuvable.' });
-    const t = text(req.body?.text, 1200);
-    if (!t) db.prepare('DELETE FROM appreciations WHERE user_id=?').run(u.id);
-    else db.prepare(`INSERT INTO appreciations (user_id,text,author_id) VALUES (?,?,?) ON CONFLICT(user_id) DO UPDATE SET text=excluded.text, author_id=excluded.author_id, updated_at=CURRENT_TIMESTAMP`).run(u.id, t, req.user.id);
+    // Ancienne route conservée : écrit l'appréciation de la période demandée (« Année » par défaut).
+    const period = req.body?.period && schoolPeriods(req).includes(req.body.period) ? req.body.period : 'Année';
+    const t = text(req.body?.text, 1500);
+    if (!t) db.prepare('DELETE FROM report_comments WHERE user_id=? AND period=?').run(u.id, period);
+    else db.prepare(`INSERT INTO report_comments (user_id,period,text,author_id,updated_at) VALUES (?,?,?,?,?)
+      ON CONFLICT(user_id,period) DO UPDATE SET text=excluded.text, author_id=excluded.author_id, updated_at=excluded.updated_at`).run(u.id, period, t, req.user.id, new Date().toISOString());
     res.json({ ok: true });
   });
   app.get('/api/report/me.pdf', auth(['student']), gate, (req, res) => {
-    const g = report.grades(db, req.user.id);
+    const g = report.withPeriod(report.grades(db, req.user.id), req.query.period);
     report.sendPdf(res, [g], `releve-${report.fileSlug(g.student.name)}.pdf`);
   });
   app.get('/api/report/student/:id.pdf', auth(['admin', 'teacher']), gate, (req, res) => {
     const u = staffStudent(req, req.params.id); if (!u) return res.status(404).json({ error: 'Élève introuvable.' });
-    const g = report.grades(db, u.id);
+    const g = report.withPeriod(report.grades(db, u.id), req.query.period);
     report.sendPdf(res, [g], `releve-${report.fileSlug(g.student.name)}.pdf`);
   });
   app.get('/api/report/class/:id.pdf', auth(['admin', 'teacher']), gate, (req, res) => {
     const c = staffClass(req, req.params.id); if (!c) return res.status(404).json({ error: 'Classe introuvable.' });
     const ids = db.prepare("SELECT id FROM users WHERE class_id=? AND role='student' ORDER BY name").all(c.id);
-    report.sendPdf(res, ids.map(r => report.grades(db, r.id)), `releves-${report.fileSlug(c.name)}.pdf`);
+    report.sendPdf(res, ids.map(r => report.withPeriod(report.grades(db, r.id), req.query.period)), `releves-${report.fileSlug(c.name)}.pdf`);
   });
 
   /* ───── Devoirs ───── */
   const KINDS = ['module', 'exam', 'ctf', 'text'];
   const assignmentOut = a => ({ id: a.id, class_id: a.class_id, class_name: a.class_name, title: a.title, instructions: a.instructions || '', kind: a.kind, ref: a.ref, due_at: a.due_at, created_at: a.created_at,
+    max_score: a.max_score || 20,
     ref_title: a.kind === 'module' ? (db.prepare('SELECT title FROM modules WHERE id=?').get(Number(a.ref))?.title || '') : a.kind === 'ctf' ? (ctf.byId.get(a.ref)?.title || '') : '' });
+  const answerOf = (a, uid) => a.kind === 'text' ? (db.prepare('SELECT text FROM submissions WHERE assignment_id=? AND user_id=?').get(a.id, uid)?.text || '') : undefined;
+  const studentView = (a, uid) => ({ ...assignmentOut(a), ...report.assignmentStatus(db, a, uid), answer: answerOf(a, uid), grade: report.assignmentGrade(db, a, uid) });
+  const myAssignment = (req, id) => db.prepare('SELECT a.*, c.name class_name FROM assignments a JOIN classes c ON c.id=a.class_id WHERE a.id=? AND a.class_id=?').get(Number(id), classOf(req.user.id) || -1);
   app.get('/api/assignments', auth(), gate, (req, res) => {
     if (req.user.role === 'student') {
-      const me = db.prepare('SELECT class_id FROM users WHERE id=?').get(req.user.id);
-      if (!me.class_id) return res.json([]);
-      const list = db.prepare('SELECT a.*, c.name class_name FROM assignments a JOIN classes c ON c.id=a.class_id WHERE a.class_id=? ORDER BY a.due_at').all(me.class_id);
-      return res.json(list.map(a => ({ ...assignmentOut(a), ...report.assignmentStatus(db, a, req.user.id),
-        answer: a.kind === 'text' ? (db.prepare('SELECT text FROM submissions WHERE assignment_id=? AND user_id=?').get(a.id, req.user.id)?.text || '') : undefined })));
+      const cid = classOf(req.user.id); if (!cid) return res.json([]);
+      const list = db.prepare('SELECT a.*, c.name class_name FROM assignments a JOIN classes c ON c.id=a.class_id WHERE a.class_id=? ORDER BY a.due_at').all(cid);
+      return res.json(list.map(a => studentView(a, req.user.id)));
     }
     const list = db.prepare(`SELECT a.*, c.name class_name FROM assignments a JOIN classes c ON c.id=a.class_id
       WHERE a.school_id=? AND (?='admin' OR c.teacher_id=?) ORDER BY a.due_at DESC`).all(req.user.school_id, req.user.role, req.user.id);
     res.json(list.map(a => {
       const st = db.prepare("SELECT id FROM users WHERE class_id=? AND role='student'").all(a.class_id).map(u => report.assignmentStatus(db, a, u.id));
-      return { ...assignmentOut(a), students: st.length, done: st.filter(x => x.done).length, late: st.filter(x => x.status === 'late').length };
+      const graded = db.prepare('SELECT COUNT(*) n FROM assignment_grades WHERE assignment_id=?').get(a.id).n;
+      return { ...assignmentOut(a), students: st.length, done: st.filter(x => x.done).length, late: st.filter(x => x.status === 'late').length, graded };
     }));
   });
   app.post('/api/assignments', auth(['admin', 'teacher']), gate, (req, res) => {
@@ -570,38 +672,93 @@ function createApp(opts = {}) {
     if (!c) return res.status(400).json({ error: 'Choisissez une de vos classes.' });
     const title = text(b.title, 120), kind = b.kind, due = Date.parse(b.due_at);
     if (!title || !KINDS.includes(kind) || !due) return res.status(400).json({ error: 'Titre, type et date limite requis.' });
+    const max = b.max_score == null || b.max_score === '' ? 20 : Number(b.max_score);
+    if (!(max >= 1 && max <= 100)) return res.status(400).json({ error: 'Barème : de 1 à 100 points.' });
     let ref = null;
-    if (kind === 'module') { const m = db.prepare(`SELECT id FROM modules m WHERE id=? AND level=? AND (m.school_id IS NULL OR (m.school_id=? AND m.published=1))`).get(Number(b.ref), c.level, req.user.school_id); if (!m) return res.status(400).json({ error: 'Cours inconnu pour le niveau de cette classe.' }); ref = String(m.id); }
+    if (kind === 'module') {
+      const m = db.prepare(`SELECT id FROM modules m WHERE id=? AND level=? AND ${VISIBLE_SQL}`).get(Number(b.ref), c.level, req.user.school_id);
+      if (!m) return res.status(400).json({ error: 'Cours inconnu pour le niveau de cette classe.' });
+      if (report.hiddenFor(db, c.id).has(m.id)) return res.status(400).json({ error: 'Ce cours est masqué pour cette classe : affichez-le d\'abord.' });
+      ref = String(m.id);
+    }
     if (kind === 'ctf') { const x = ctf.byId.get(String(b.ref)); if (!x || x.level !== c.level) return res.status(400).json({ error: 'Défi inconnu pour le niveau de cette classe.' }); ref = x.id; }
-    const id = Number(db.prepare('INSERT INTO assignments (school_id,class_id,author_id,title,instructions,kind,ref,due_at) VALUES (?,?,?,?,?,?,?,?)')
-      .run(req.user.school_id, c.id, req.user.id, title, text(b.instructions, 4000), kind, ref, new Date(due).toISOString()).lastInsertRowid);
+    const id = Number(db.prepare('INSERT INTO assignments (school_id,class_id,author_id,title,instructions,kind,ref,due_at,max_score) VALUES (?,?,?,?,?,?,?,?,?)')
+      .run(req.user.school_id, c.id, req.user.id, title, text(b.instructions, 4000), kind, ref, new Date(due).toISOString(), max).lastInsertRowid);
     res.json({ id });
   });
   const staffAssignment = (req, id) => {
     const a = db.prepare('SELECT a.*, c.name class_name FROM assignments a JOIN classes c ON c.id=a.class_id WHERE a.id=? AND a.school_id=?').get(Number(id), req.user.school_id);
     return a && staffClass(req, a.class_id) ? a : null;
   };
-  app.get('/api/assignments/:id', auth(['admin', 'teacher']), gate, (req, res) => {
+  app.get('/api/assignments/:id', auth(), gate, (req, res) => {
+    if (req.user.role === 'student') {
+      const a = myAssignment(req, req.params.id); if (!a) return res.status(404).json({ error: 'Devoir introuvable.' });
+      return res.json(studentView(a, req.user.id));
+    }
     const a = staffAssignment(req, req.params.id); if (!a) return res.status(404).json({ error: 'Devoir introuvable.' });
-    const students = db.prepare("SELECT id,name FROM users WHERE class_id=? AND role='student' ORDER BY name").all(a.class_id).map(u => ({ id: u.id, name: u.name, ...report.assignmentStatus(db, a, u.id),
-      answer: a.kind === 'text' ? (db.prepare('SELECT text FROM submissions WHERE assignment_id=? AND user_id=?').get(a.id, u.id)?.text || null) : undefined }));
+    const students = db.prepare("SELECT id,name FROM users WHERE class_id=? AND role='student' ORDER BY name").all(a.class_id)
+      .map(u => ({ id: u.id, name: u.name, ...report.assignmentStatus(db, a, u.id), answer: a.kind === 'text' ? (answerOf(a, u.id) || null) : undefined, grade: report.assignmentGrade(db, a, u.id) }));
     res.json({ ...assignmentOut(a), students });
   });
   app.delete('/api/assignments/:id', auth(['admin', 'teacher']), gate, (req, res) => {
     const a = staffAssignment(req, req.params.id); if (!a) return res.status(404).json({ error: 'Devoir introuvable.' });
-    db.transaction(() => { db.prepare('DELETE FROM submissions WHERE assignment_id=?').run(a.id); db.prepare('DELETE FROM assignments WHERE id=?').run(a.id); })();
+    const affected = db.prepare('SELECT user_id FROM assignment_grades WHERE assignment_id=?').all(a.id).map(r => r.user_id);
+    db.transaction(() => {
+      db.prepare('DELETE FROM submissions WHERE assignment_id=?').run(a.id);
+      db.prepare('DELETE FROM assignment_grades WHERE assignment_id=?').run(a.id);
+      db.prepare('DELETE FROM assignments WHERE id=?').run(a.id);
+    })();
+    affected.forEach(uid => report.recordHistory(db, uid));
     res.json({ ok: true });
   });
   app.post('/api/assignments/:id/submit', auth(['student']), gate, (req, res) => {
-    const me = db.prepare('SELECT class_id FROM users WHERE id=?').get(req.user.id);
-    const a = db.prepare('SELECT * FROM assignments WHERE id=? AND class_id=?').get(Number(req.params.id), me.class_id || -1);
-    if (!a) return res.status(404).json({ error: 'Devoir introuvable.' });
+    const a = myAssignment(req, req.params.id); if (!a) return res.status(404).json({ error: 'Devoir introuvable.' });
     if (a.kind !== 'text') return res.status(400).json({ error: 'Ce devoir se valide en terminant l\'activité demandée.' });
-    const t = text(req.body?.text, 8000); if (!t) return res.status(400).json({ error: 'Ta réponse est vide.' });
+    if (report.assignmentGrade(db, a, req.user.id)) return res.status(409).json({ error: 'Ce devoir a déjà été noté : ta réponse ne peut plus être modifiée.' });
+    const t = text(req.body?.text ?? req.body?.content, 8000); if (!t) return res.status(400).json({ error: 'Ta réponse est vide.' });
     db.prepare(`INSERT INTO submissions (assignment_id,user_id,text,submitted_at) VALUES (?,?,?,?) ON CONFLICT(assignment_id,user_id) DO UPDATE SET text=excluded.text, submitted_at=excluded.submitted_at`)
       .run(a.id, req.user.id, t, new Date().toISOString());
     res.json({ ok: true, ...report.assignmentStatus(db, a, req.user.id) });
   });
+  // Notation par l'enseignant : note (sur le barème du devoir) et commentaire. Une fois noté, la réponse est verrouillée.
+  app.post('/api/assignments/:id/grade', auth(['admin', 'teacher']), gate, (req, res) => {
+    const a = staffAssignment(req, req.params.id); if (!a) return res.status(404).json({ error: 'Devoir introuvable.' });
+    const u = db.prepare("SELECT id FROM users WHERE id=? AND class_id=? AND role='student'").get(Number(req.body?.student_id), a.class_id);
+    if (!u) return res.status(404).json({ error: 'Élève introuvable dans cette classe.' });
+    const max = a.max_score || 20, score = Number(String(req.body?.score ?? '').replace(',', '.'));
+    if (req.body?.score === '' || req.body?.score == null || isNaN(score) || score < 0 || score > max) return res.status(400).json({ error: `Note entre 0 et ${max}.` });
+    db.prepare(`INSERT INTO assignment_grades (assignment_id,user_id,score,feedback,grader_id,graded_at) VALUES (?,?,?,?,?,?)
+      ON CONFLICT(assignment_id,user_id) DO UPDATE SET score=excluded.score, feedback=excluded.feedback, grader_id=excluded.grader_id, graded_at=excluded.graded_at`)
+      .run(a.id, u.id, Math.round(score * 100) / 100, text(req.body?.feedback, 4000) || null, req.user.id, new Date().toISOString());
+    report.recordHistory(db, u.id);
+    res.json({ ok: true, grade: report.assignmentGrade(db, a, u.id) });
+  });
+  // Rouvrir : retire la note, l'élève peut de nouveau modifier sa réponse.
+  app.delete('/api/assignments/:id/grade/:studentId', auth(['admin', 'teacher']), gate, (req, res) => {
+    const a = staffAssignment(req, req.params.id); if (!a) return res.status(404).json({ error: 'Devoir introuvable.' });
+    const r = db.prepare('DELETE FROM assignment_grades WHERE assignment_id=? AND user_id=?').run(a.id, Number(req.params.studentId));
+    if (!r.changes) return res.status(404).json({ error: 'Aucune note à retirer.' });
+    report.recordHistory(db, Number(req.params.studentId));
+    res.json({ ok: true });
+  });
+
+  /* ───── Bulletins : appréciations par période ───── */
+  const schoolPeriods = req => report.periodsFor(db.prepare('SELECT type, period_scheme FROM schools WHERE id=?').get(req.user.school_id));
+  app.get('/api/reports/periods', auth(), gate, (req, res) => res.json({ periods: schoolPeriods(req) }));
+  app.post('/api/reports', auth(['admin', 'teacher']), gate, (req, res) => {
+    const b = req.body || {}, u = staffStudent(req, b.student_id); if (!u) return res.status(404).json({ error: 'Élève introuvable.' });
+    const period = String(b.period || ''); if (!schoolPeriods(req).includes(period)) return res.status(400).json({ error: 'Période inconnue.' });
+    const t = text(b.comment ?? b.text, 1500);
+    if (!t) db.prepare('DELETE FROM report_comments WHERE user_id=? AND period=?').run(u.id, period);
+    else db.prepare(`INSERT INTO report_comments (user_id,period,text,author_id,updated_at) VALUES (?,?,?,?,?)
+      ON CONFLICT(user_id,period) DO UPDATE SET text=excluded.text, author_id=excluded.author_id, updated_at=excluded.updated_at`).run(u.id, period, t, req.user.id, new Date().toISOString());
+    res.json({ ok: true });
+  });
+  app.get('/api/reports/student/:id', auth(['admin', 'teacher']), gate, (req, res) => {
+    const u = staffStudent(req, req.params.id); if (!u) return res.status(404).json({ error: 'Élève introuvable.' });
+    res.json(report.grades(db, u.id));
+  });
+  app.get('/api/reports/me', auth(['student']), gate, (req, res) => res.json(report.grades(db, req.user.id)));
 
   /* ───── Demandes de devis (formule sur devis) ───── */
   app.post('/api/quote', (req, res) => {
@@ -792,7 +949,8 @@ function createApp(opts = {}) {
     if (m === false) return res.status(403).json({ error: 'Seul l\'auteur du cours ou la direction peut le supprimer.' });
     db.transaction(() => {
       const as = db.prepare("SELECT id FROM assignments WHERE kind='module' AND ref=?").all(String(m.id));
-      as.forEach(a => { db.prepare('DELETE FROM submissions WHERE assignment_id=?').run(a.id); db.prepare('DELETE FROM assignments WHERE id=?').run(a.id); });
+      as.forEach(a => { db.prepare('DELETE FROM submissions WHERE assignment_id=?').run(a.id); db.prepare('DELETE FROM assignment_grades WHERE assignment_id=?').run(a.id); db.prepare('DELETE FROM assignments WHERE id=?').run(a.id); });
+      db.prepare('DELETE FROM class_modules WHERE module_id=?').run(m.id); db.prepare('DELETE FROM exercise_responses WHERE module_id=?').run(m.id);
       db.prepare('DELETE FROM progress WHERE module_id=?').run(m.id); db.prepare('DELETE FROM questions WHERE module_id=?').run(m.id); db.prepare('DELETE FROM modules WHERE id=?').run(m.id);
     })();
     res.json({ ok: true });
@@ -812,6 +970,11 @@ function createApp(opts = {}) {
       assignments: q('SELECT id,class_id,author_id,title,instructions,kind,ref,due_at,created_at FROM assignments WHERE school_id=?'),
       submissions: q('SELECT s.assignment_id,s.user_id,s.text,s.submitted_at FROM submissions s JOIN assignments a ON a.id=s.assignment_id WHERE a.school_id=?'),
       appreciations: q('SELECT a.user_id,a.text,a.updated_at FROM appreciations a JOIN users u ON u.id=a.user_id WHERE u.school_id=?'),
+      report_comments: q('SELECT r.user_id,r.period,r.text,r.author_id,r.updated_at FROM report_comments r JOIN users u ON u.id=r.user_id WHERE u.school_id=?'),
+      homework_grades: q('SELECT g.assignment_id,g.user_id,g.score,a.max_score,g.feedback,g.graded_at FROM assignment_grades g JOIN assignments a ON a.id=g.assignment_id WHERE a.school_id=?'),
+      exercise_responses: q('SELECT e.user_id,e.module_id,e.idx,e.answer,e.correct,e.updated_at FROM exercise_responses e JOIN users u ON u.id=e.user_id WHERE u.school_id=?'),
+      grades_history: q('SELECT h.user_id,h.day,h.general,h.courses,h.homework FROM grades_history h JOIN users u ON u.id=h.user_id WHERE u.school_id=?'),
+      course_visibility: q('SELECT cm.class_id,cm.module_id,cm.visible,cm.updated_at FROM class_modules cm JOIN classes c ON c.id=cm.class_id WHERE c.school_id=?'),
       orders: q('SELECT number,invoice_number,plan,amount_cents,status,billing_name,billing_address,siret,purchase_order,service_code,created_at,paid_at,period_start,period_end FROM orders WHERE school_id=?'),
       courses: q('SELECT id,title,summary,category,duration,published,author_id,content,updated_at FROM modules WHERE school_id=?').map(m => ({ ...m, published: !!m.published, pages: JSON.parse(m.content), content: undefined,
         questions: db.prepare('SELECT text,options,answer,explanation FROM questions WHERE module_id=? ORDER BY id').all(m.id).map(x => ({ ...x, options: JSON.parse(x.options) })) }))
@@ -827,13 +990,19 @@ function createApp(opts = {}) {
       (SELECT ROUND(100.0*best/total) FROM exams WHERE user_id=u.id) exam, (SELECT COALESCE(SUM(points),0) FROM ctf_state WHERE user_id=u.id AND solved_at IS NOT NULL) ctf
       FROM classes c LEFT JOIN users u ON u.class_id=c.id AND u.role='student' LEFT JOIN progress p ON p.user_id=u.id
       WHERE c.school_id=? AND (?='admin' OR c.teacher_id=?) GROUP BY c.id, u.id ORDER BY c.name, u.name`).all(req.user.school_id, req.user.role, req.user.id);
-    const out = new Map();
+    const out = new Map(), hiddenN = new Map();
     for (const r of rows) {
-      if (!out.has(r.cid)) out.set(r.cid, { id: r.cid, name: r.cname, level: r.level, students: [] });
-      if (r.uid) out.get(r.cid).students.push({ id: r.uid, name: r.uname, modulesDone: r.done, modulesTotal: perLevel[r.level] || 0, avgScore: r.tot ? Math.round(100 * r.sc / r.tot) : null, exam: r.exam == null ? null : Number(r.exam), ctf: r.ctf || 0 });
+      if (!out.has(r.cid)) { out.set(r.cid, { id: r.cid, name: r.cname, level: r.level, students: [] }); hiddenN.set(r.cid, report.hiddenFor(db, r.cid).size); }
+      if (r.uid) {
+        const g = report.grades(db, r.uid);   // moyennes sur 20 (cours, devoirs, général)
+        out.get(r.cid).students.push({ id: r.uid, name: r.uname, modulesDone: r.done, modulesTotal: Math.max(0, (perLevel[r.level] || 0) - hiddenN.get(r.cid)), avgScore: r.tot ? Math.round(100 * r.sc / r.tot) : null, exam: r.exam == null ? null : Number(r.exam), ctf: r.ctf || 0,
+          average: g?.averages.general ?? null, homework: g?.averages.homework ?? null });
+      }
     }
     res.json([...out.values()].map(c => {
-      const scored = c.students.filter(s => s.avgScore !== null), n = perLevel[c.level] || 0;
+      const scored = c.students.filter(s => s.avgScore !== null), n = Math.max(0, (perLevel[c.level] || 0) - hiddenN.get(c.id));
+      const avgs = c.students.map(s => s.average).filter(x => x != null);
+      c.average = avgs.length ? Math.round(10 * avgs.reduce((a, b) => a + b, 0) / avgs.length) / 10 : null;
       return { ...c, avgScore: scored.length ? Math.round(scored.reduce((a, s) => a + s.avgScore, 0) / scored.length) : null,
         completion: c.students.length && n ? Math.round(100 * c.students.reduce((a, s) => a + s.modulesDone, 0) / (c.students.length * n)) : 0 };
     }));

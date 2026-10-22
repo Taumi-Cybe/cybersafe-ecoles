@@ -28,7 +28,7 @@
     });
   }
   const confirmBox = (title, text, label) => modal(title, `<p>${text}</p>`, [{ label: 'Annuler', value: 'no' }, { label, value: 'yes', cls: 'danger' }]).then(v => v === 'yes');
-  const credBox = (title, rows) => modal(title, `<p class="mute">Notez ou téléchargez ces identifiants : le mot de passe ne sera plus affiché ensuite.</p>
+  const credBox = (title, rows) => modal(title, `<p class="mute">Notez ou téléchargez ces identifiants : le mot de passe ne sera plus affiché ensuite. C'est un mot de passe provisoire : il faudra en choisir un nouveau à la première connexion.</p>
     <div class="tbl-wrap"><table class="tbl"><tbody>${rows.map(r => `<tr><td>${esc(r[0])}</td><td><code>${esc(r[1])}</code></td><td><code>${esc(r[2])}</code></td></tr>`).join('')}</tbody></table></div>`, [{ label: 'Fermer', value: 'ok', cls: '' }]);
 
   function passwordDialog() {
@@ -36,13 +36,14 @@
     d.innerHTML = `<form id="pwf"><h2>Changer mon mot de passe</h2>
       ${field('pw0', 'Mot de passe actuel', 'type="password" autocomplete="current-password" required')}
       ${field('pw1', 'Nouveau mot de passe (8 caractères minimum)', 'type="password" autocomplete="new-password" minlength="8" required')}
+      ${field('pw2', 'Confirmer le nouveau mot de passe', 'type="password" autocomplete="new-password" minlength="8" required')}
       <div class="err" id="pwerr" role="alert"></div>
       <div class="dlg-act"><button type="button" class="btn secondary sm" id="pwx">Annuler</button><button class="btn sm">Enregistrer</button></div></form>`;
     document.body.appendChild(d); d.showModal();
     d.querySelector('#pwx').onclick = () => { d.close(); d.remove(); };
     d.querySelector('#pwf').onsubmit = async e => {
       e.preventDefault();
-      try { await api('/api/password', 'POST', { current: d.querySelector('#pw0').value, next: d.querySelector('#pw1').value }); d.close(); d.remove(); toast('Mot de passe modifié.'); }
+      try { await api('/api/change-password', 'POST', { currentPassword: d.querySelector('#pw0').value, newPassword: d.querySelector('#pw1').value, confirmPassword: d.querySelector('#pw2').value }); d.close(); d.remove(); toast('Mot de passe modifié.'); }
       catch (x) { if (!x.handled) d.querySelector('#pwerr').textContent = x.message; }
     };
   }
@@ -62,14 +63,15 @@
     if (!d.length) return '<div class="empty">Aucune classe pour le moment.</div>';
     return d.map(c => `<section class="card"><div class="class-head"><h3>${esc(c.name)} <span class="tag">${LV[c.level] || ''}</span></h3>
         <a class="btn secondary sm" href="/api/report/class/${c.id}.pdf" download>${icon('download', 15)} Relevés de la classe (PDF)</a></div>
-      <div class="class-sum"><span>Avancement <b>${c.completion}%</b></span><span>Score moyen <b>${c.avgScore ?? '–'}${c.avgScore !== null ? '%' : ''}</b></span><span>${c.students.length} élève${c.students.length > 1 ? 's' : ''}</span></div>
-      <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Élève</th><th>Cours terminés</th><th>Score cours</th><th>Quiz final</th><th>CTF</th></tr></thead><tbody>${c.students.map(s => `<tr><td>${esc(s.name)}</td>
+      <div class="class-sum"><span>Avancement <b>${c.completion}%</b></span><span>Score moyen <b>${c.avgScore ?? '–'}${c.avgScore !== null ? '%' : ''}</b></span><span>Moyenne générale <b>${c.average == null ? '–' : String(c.average).replace('.', ',') + ' / 20'}</b></span><span>${c.students.length} élève${c.students.length > 1 ? 's' : ''}</span></div>
+      <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Élève</th><th>Cours terminés</th><th>Score cours</th><th>Quiz final</th><th>CTF</th><th>Devoirs /20</th><th>Moyenne /20</th></tr></thead><tbody>${c.students.map(s => `<tr><td>${esc(s.name)}</td>
         <td><div class="prog-cell"><div class="meter"><i style="width:${s.modulesTotal ? 100 * s.modulesDone / s.modulesTotal : 0}%"></i></div><span>${s.modulesDone}/${s.modulesTotal}</span></div></td>
         <td><span class="pill ${scoreClass(s.avgScore)}">${s.avgScore === null ? '–' : s.avgScore + '%'}</span></td>
-        <td><span class="pill ${scoreClass(s.exam ?? null)}">${s.exam == null ? '–' : s.exam + '%'}</span></td><td>${s.ctf ? `<b>${s.ctf}</b> pts` : '<span class="mute">–</span>'}</td></tr>`).join('') || '<tr><td colspan="5" class="mute">Aucun élève dans cette classe</td></tr>'}</tbody></table></div></section>`).join('');
+        <td><span class="pill ${scoreClass(s.exam ?? null)}">${s.exam == null ? '–' : s.exam + '%'}</span></td><td>${s.ctf ? `<b>${s.ctf}</b> pts` : '<span class="mute">–</span>'}</td>
+        <td>${s.homework == null ? '<span class="mute">–</span>' : String(s.homework).replace('.', ',')}</td><td><b>${s.average == null ? '–' : String(s.average).replace('.', ',')}</b></td></tr>`).join('') || '<tr><td colspan="7" class="mute">Aucun élève dans cette classe</td></tr>'}</tbody></table></div></section>`).join('');
   }
-  const exportResults = d => download('resultats-cybersafe.csv', [['Classe', 'Niveau', 'Élève', 'Cours terminés', 'Cours au total', 'Score cours (%)', 'Quiz final (%)', 'Points CTF'],
-    ...d.flatMap(c => c.students.map(s => [c.name, LV[c.level] || c.level, s.name, s.modulesDone, s.modulesTotal, s.avgScore ?? '', s.exam ?? '', s.ctf || 0]))]);
+  const exportResults = d => download('resultats-cybersafe.csv', [['Classe', 'Niveau', 'Élève', 'Cours terminés', 'Cours au total', 'Score cours (%)', 'Quiz final (%)', 'Points CTF', 'Devoirs (/20)', 'Moyenne générale (/20)'],
+    ...d.flatMap(c => c.students.map(s => [c.name, LV[c.level] || c.level, s.name, s.modulesDone, s.modulesTotal, s.avgScore ?? '', s.exam ?? '', s.ctf || 0, s.homework ?? '', s.average ?? '']))]);
 
   /* ── Accès suspendu / expiré ── */
   function gateScreen(info) {
@@ -195,7 +197,7 @@
   async function showImport(r) {
     const rows = [['Nom', 'Identifiant', 'Mot de passe', 'Classe'], ...r.created.map(c => [c.name, c.login, c.password, c.class])];
     const skipped = r.skipped.length ? `<p class="notice warn">${r.skipped.length} ligne(s) ignorée(s) : ${r.skipped.map(s => `ligne ${s.line} (${esc(s.reason)})`).join(', ')}.</p>` : '';
-    const p = modal(`${r.created.length} compte${r.created.length > 1 ? 's' : ''} créé${r.created.length > 1 ? 's' : ''}`, `${skipped}<p class="mute">Téléchargez la liste maintenant : les mots de passe ne seront plus affichés.</p>
+    const p = modal(`${r.created.length} compte${r.created.length > 1 ? 's' : ''} créé${r.created.length > 1 ? 's' : ''}`, `${skipped}<p class="mute">Téléchargez la liste maintenant : les mots de passe ne seront plus affichés. Ce sont des mots de passe provisoires : chaque élève choisira le sien à sa première connexion.</p>
       <div class="tbl-wrap short"><table class="tbl"><tbody>${r.created.map(c => `<tr><td>${esc(c.name)}</td><td><code>${esc(c.login)}</code></td><td><code>${esc(c.password)}</code></td></tr>`).join('')}</tbody></table></div>`,
       [{ label: 'Télécharger (CSV)', value: 'dl', cls: '' }, { label: 'Fermer', value: 'ok' }]);
     const v = await p; if (v === 'dl') download('identifiants-eleves.csv', rows);

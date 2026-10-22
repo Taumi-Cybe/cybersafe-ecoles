@@ -28,12 +28,14 @@ function boot(extra = {}) {
   const server = app.listen(0);
   const base = `http://127.0.0.1:${server.address().port}`;
   const db = app.locals.db;
-  function client() {
+  // keepFirstLogin : garder l'obligation de changer le mot de passe (sinon le client de test la lève à la connexion).
+  function client({ keepFirstLogin = false } = {}) {
     let cookie = '';
     const call = async (method, url, body, headers = {}) => {
       const r = await fetch(base + url, { method, headers: { 'Content-Type': 'application/json', ...(cookie ? { Cookie: cookie } : {}), ...headers }, body: body === undefined ? undefined : JSON.stringify(body) });
       const sc = r.headers.get('set-cookie'); if (sc) cookie = sc.split(';')[0];
       let data = null; try { data = await r.json(); } catch {}
+      if (!keepFirstLogin && url === '/api/login' && r.ok && data?.must_change_password) db.prepare('UPDATE users SET must_change_password=0 WHERE id=?').run(data.id);
       return { status: r.status, data, headers: r.headers };
     };
     return { get: u => call('GET', u), post: (u, b = {}) => call('POST', u, b), patch: (u, b = {}) => call('PATCH', u, b), del: u => call('DELETE', u), put: (u, b = {}) => call('PUT', u, b), cookie: () => cookie, clear: () => { cookie = ''; } };
@@ -459,7 +461,7 @@ test('devoirs : création, statuts automatiques, réponse écrite, droits enseig
     assert.deepEqual(mine.map(a => [a.kind, a.status]).sort(), [['ctf', 'late_done'], ['module', 'done'], ['text', 'done']]);
     const list = (await t.get('/api/assignments')).data; assert.equal(list.length, 3); assert.ok(list.every(a => a.done === 1 && a.students === 1));
     const det = (await t.get('/api/assignments/' + txt.id)).data; assert.equal(det.students[0].answer, 'Le phishing est…');
-    assert.equal((await s.get('/api/assignments/' + txt.id)).status, 403);
+    assert.equal((await s.get('/api/assignments/' + txt.id)).status, 200, 'un élève consulte un devoir de sa classe');
     assert.equal((await t.del('/api/assignments/' + a1.id)).status, 200);
     assert.equal((await s.get('/api/assignments')).data.length, 2);
     assert.ok(m.category);
@@ -542,7 +544,7 @@ test('cours créés par l\'établissement : édition, publication, visibilité, 
     assert.equal((await p1.post('/api/courses', { ...course, questions: [{ text: 'Q', options: ['a'], answer: 0 }] })).status, 400);
     const id = (await p1.post('/api/courses', course)).data.id;
     assert.equal((await s.get('/api/modules')).data.length, base, 'brouillon invisible pour les élèves');
-    assert.equal((await s.get('/api/modules/' + id)).status, 404);
+    assert.equal((await s.get('/api/modules/' + id)).status, 403);
     assert.equal((await p2.put('/api/courses/' + id, { ...course, published: true })).status, 403, 'un autre enseignant ne modifie pas');
     assert.equal((await p1.put('/api/courses/' + id, { ...course, published: true })).status, 200);
     const mods = (await s.get('/api/modules')).data; assert.equal(mods.length, base + 1);
@@ -867,4 +869,184 @@ test('un compte supprimé perd sa session immédiatement', async () => {
     assert.equal((await admin.del('/api/users/' + st.id)).status, 200);
     assert.equal((await s.get('/api/modules')).status, 401);
   } finally { ctx.close(); }
+});
+
+/* ═════════ Itération « comme Moodle » ═════════ */
+async function classe(ctx, tag, type = 'lycee') {
+  const A = await school(ctx, tag, type);
+  const tRes = (await A.admin.post('/api/users', { role: 'teacher', name: 'Prof ' + tag, email: 'prof.' + tag })).data;
+  const c = (await A.admin.post('/api/classes', { name: 'Classe ' + tag, level: type, teacher_id: tRes.id })).data;
+  const st = (await A.admin.post('/api/users', { role: 'student', name: 'Élève ' + tag, email: 'eleve.' + tag, class_id: c.id })).data;
+  const t = ctx.client(); await t.post('/api/login', { email: 'prof.' + tag, password: tRes.password });
+  const s = ctx.client(); await s.post('/api/login', { email: 'eleve.' + tag, password: st.password });
+  return { ...A, t, s, classId: c.id, studentId: st.id, teacherId: tRes.id };
+}
+
+test('mot de passe : changement obligatoire à la première connexion, puis à tout moment', async () => {
+  const ctx = boot();
+  try {
+    const { admin } = await school(ctx, 'mdp');
+    assert.equal((await admin.get('/api/me')).data.must_change_password, false, 'la direction a choisi son mot de passe');
+    const c = (await admin.post('/api/classes', { name: 'C', level: 'lycee' })).data;
+    const st = (await admin.post('/api/users', { role: 'student', name: 'Inès', email: 'ines.mdp', class_id: c.id })).data;
+    const s = ctx.client({ keepFirstLogin: true });
+    const lg = await s.post('/api/login', { email: 'ines.mdp', password: st.password });
+    assert.equal(lg.data.must_change_password, true);
+    const blocked = await s.get('/api/modules');
+    assert.equal(blocked.status, 403); assert.equal(blocked.data.code, 'password_change_required');
+    assert.equal((await s.get('/api/me')).data.must_change_password, true);
+    const ch = b => s.post('/api/change-password', b);
+    assert.equal((await ch({ currentPassword: 'faux', newPassword: 'nouveau-mdp-1', confirmPassword: 'nouveau-mdp-1' })).status, 400);
+    assert.equal((await ch({ currentPassword: st.password, newPassword: 'court', confirmPassword: 'court' })).status, 400);
+    assert.match((await ch({ currentPassword: st.password, newPassword: 'nouveau-mdp-1', confirmPassword: 'autre-mdp-1' })).data.error, /confirmation/);
+    assert.equal((await ch({ currentPassword: st.password, newPassword: st.password, confirmPassword: st.password })).status, 400, 'doit être différent');
+    assert.equal((await ch({ currentPassword: st.password, newPassword: 'nouveau-mdp-1', confirmPassword: 'nouveau-mdp-1' })).status, 200);
+    assert.equal((await s.get('/api/modules')).status, 200, 'accès libéré');
+    assert.equal((await s.get('/api/me')).data.must_change_password, false);
+    // la direction réinitialise : nouvelle obligation
+    const r = (await admin.post(`/api/users/${st.id}/reset-password`)).data;
+    const s2 = ctx.client({ keepFirstLogin: true }); await s2.post('/api/login', { email: 'ines.mdp', password: r.password });
+    assert.equal((await s2.get('/api/assignments')).status, 403);
+    // import en masse : aussi obligatoire
+    const imp = (await admin.post('/api/users/import', { class_id: c.id, rows: [{ name: 'Paul Import' }] })).data.created[0];
+    const s3 = ctx.client({ keepFirstLogin: true }); assert.equal((await s3.post('/api/login', { email: imp.login, password: imp.password })).data.must_change_password, true);
+  } finally { ctx.close(); }
+});
+
+test('visibilité des cours par classe (style Moodle) et séparation stricte des niveaux', async () => {
+  const ctx = boot();
+  try {
+    const L = await classe(ctx, 'vis');
+    const other = await classe(ctx, 'vis2');   // autre établissement
+    const mods = (await L.s.get('/api/modules')).data, m = mods[0];
+    assert.ok(mods.every(x => x.level === 'lycee'));
+    // l'enseignant masque le cours pour sa classe
+    assert.equal((await L.t.patch(`/api/modules/${m.id}/visibility`, { visible: 'non', class_id: L.classId })).status, 400);
+    assert.equal((await other.t.patch(`/api/modules/${m.id}/visibility`, { visible: false, class_id: L.classId })).status, 404, 'pas la classe d\'un autre établissement');
+    const r = await L.t.patch(`/api/modules/${m.id}/visibility`, { visible: false, class_id: L.classId });
+    assert.equal(r.status, 200); assert.deepEqual(r.data.classes, [L.classId]);
+    const staffView = (await L.t.get('/api/modules?class_id=' + L.classId)).data;
+    assert.equal(staffView.find(x => x.id === m.id).visible, false);
+    assert.ok(!(await L.s.get('/api/modules')).data.some(x => x.id === m.id), 'absent de la liste élève');
+    assert.equal((await L.s.get('/api/modules/' + m.id)).status, 403);
+    assert.equal((await L.s.post(`/api/modules/${m.id}/submit`, { answers: {} })).status, 403);
+    assert.equal((await L.s.post(`/api/modules/${m.id}/exercises/0`, { answer: 'x' })).status, 403);
+    assert.ok(!(await L.s.get('/api/docs')).data.some(x => x.id === m.id));
+    const qids = new Set(ctx.db.prepare('SELECT id FROM questions WHERE module_id=?').all(m.id).map(q => q.id));
+    for (let i = 0; i < 5; i++) assert.ok(!(await L.s.get('/api/exam')).data.questions.some(q => qids.has(q.id)), 'quiz final sans le cours masqué');
+    assert.equal((await L.t.post('/api/assignments', { class_id: L.classId, title: 'D', kind: 'module', ref: m.id, due_at: '2030-01-01' })).status, 400);
+    // la direction peut tout réafficher d'un coup (toutes les classes du niveau)
+    const a = await L.admin.patch(`/api/modules/${m.id}/visibility`, { visible: true });
+    assert.equal(a.status, 200); assert.ok(a.data.classes.includes(L.classId));
+    assert.equal((await L.s.get('/api/modules/' + m.id)).status, 200);
+    // niveaux : un élève de lycée n'accède jamais à un cours du supérieur
+    const sup = ctx.db.prepare("SELECT id FROM modules WHERE level='superieur' AND school_id IS NULL LIMIT 1").get().id;
+    assert.equal((await L.s.get('/api/modules/' + sup)).status, 403);
+    assert.equal((await L.s.post(`/api/modules/${sup}/exercises/0`, { answer: '1' })).status, 403);
+    assert.equal((await L.s.post(`/api/modules/${sup}/submit`, { answers: {} })).status, 403);
+    assert.equal((await L.t.get('/api/modules/' + sup)).status, 404, 'le personnel d\'un lycée ne voit pas les cours du supérieur');
+    assert.equal((await L.t.patch(`/api/modules/${sup}/visibility`, { visible: false, class_id: L.classId })).status, 400);
+    assert.equal((await L.t.post('/api/assignments', { class_id: L.classId, title: 'D', kind: 'module', ref: sup, due_at: '2030-01-01' })).status, 400);
+    const S = await classe(ctx, 'visup', 'superieur');
+    assert.ok((await S.s.get('/api/modules')).data.every(x => x.level === 'superieur'));
+    assert.equal((await S.s.get('/api/modules/' + m.id)).status, 403, 'et inversement');
+  } finally { ctx.close(); }
+});
+
+test('exercices sous chaque cours : corrigés côté serveur, réponses enregistrées', async () => {
+  const ctx = boot();
+  try {
+    const S = await classe(ctx, 'exo', 'superieur');
+    const m = (await S.s.get('/api/modules')).data.find(x => /Réseaux 1/.test(x.title));
+    const det = (await S.s.get('/api/modules/' + m.id)).data;
+    const ex = det.steps.find(x => x.kind === 'exercises');
+    assert.ok(ex.items.length >= 3);
+    assert.ok(ex.items.every(x => x.answer === undefined && x.solution === undefined), 'ni réponse ni correction envoyées à l\'avance');
+    const i = ex.items.findIndex(x => x.kind === 'num' && /\/27/.test(x.q));
+    const ko = (await S.s.post(`/api/modules/${m.id}/exercises/${i}`, { answer: '32' })).data;
+    assert.equal(ko.correct, false); assert.equal(ko.solution, undefined);
+    const ok = (await S.s.post(`/api/modules/${m.id}/exercises/${i}`, { answer: '30' })).data;
+    assert.equal(ok.correct, true); assert.ok(ok.solution.length > 10);
+    const t = ex.items.findIndex(x => x.kind === 'text' && /diffusion/.test(x.q));
+    assert.equal((await S.s.post(`/api/modules/${m.id}/exercises/${t}`, { answer: ' 192.168.10.127. ' })).data.correct, true, 'texte normalisé');
+    assert.ok((await S.s.post(`/api/modules/${m.id}/exercises/0`, { reveal: true })).data.solution);
+    assert.equal((await S.s.post(`/api/modules/${m.id}/exercises/99`, { answer: '1' })).status, 404);
+    assert.equal((await S.s.post(`/api/modules/${m.id}/exercises/0`, { answer: '' })).status, 400);
+    const again = (await S.s.get('/api/modules/' + m.id)).data.steps.find(x => x.kind === 'exercises').items;
+    assert.equal(again[i].saved.correct, true); assert.equal(again[i].saved.answer, '30');
+    assert.equal((await S.t.get('/api/modules/' + m.id)).data.steps.find(x => x.kind === 'exercises').items[i].answer, 30, 'l\'enseignant voit le corrigé');
+    const g = (await S.t.get('/api/reports/student/' + S.studentId)).data;
+    assert.equal(g.courses.find(c => c.id === m.id).exercises, 2);
+  } finally { ctx.close(); }
+});
+
+test('devoirs : barème, notation avec commentaire, verrouillage, réouverture, moyennes et évolution', async () => {
+  const ctx = boot();
+  try {
+    const L = await classe(ctx, 'dev');
+    const autre = await classe(ctx, 'dev2');
+    assert.equal((await L.t.post('/api/assignments', { class_id: L.classId, title: 'Exposé', kind: 'text', due_at: '2030-01-01', max_score: 0 })).status, 400);
+    const a = (await L.t.post('/api/assignments', { class_id: L.classId, title: 'Exposé phishing', kind: 'text', due_at: '2030-01-01', max_score: 10 })).data;
+    assert.equal((await L.s.post(`/api/assignments/${a.id}/submit`, { content: 'Ma réponse' })).status, 200);
+    const mine = (await L.s.get('/api/assignments/' + a.id)).data;
+    assert.equal(mine.answer, 'Ma réponse'); assert.equal(mine.grade, null); assert.equal(mine.max_score, 10);
+    assert.equal((await L.t.post(`/api/assignments/${a.id}/grade`, { student_id: L.studentId, score: 11 })).status, 400, 'au-dessus du barème');
+    assert.equal((await autre.t.post(`/api/assignments/${a.id}/grade`, { student_id: L.studentId, score: 5 })).status, 404, 'pas son devoir');
+    assert.equal((await L.t.post(`/api/assignments/${a.id}/grade`, { student_id: autre.studentId, score: 5 })).status, 404, 'élève hors classe');
+    const g = await L.t.post(`/api/assignments/${a.id}/grade`, { student_id: L.studentId, score: '7,5', feedback: 'Bonne structure, sources à citer.' });
+    assert.equal(g.status, 200); assert.equal(g.data.grade.on20, 15);
+    const seen = (await L.s.get('/api/assignments')).data[0];
+    assert.equal(seen.grade.score, 7.5); assert.equal(seen.grade.feedback, 'Bonne structure, sources à citer.');
+    assert.equal((await L.s.post(`/api/assignments/${a.id}/submit`, { text: 'modif' })).status, 409, 'verrouillé une fois noté');
+    const rep = (await L.s.get('/api/reports/me')).data;
+    assert.equal(rep.averages.homework, 15); assert.equal(rep.averages.general, 15);
+    assert.equal(rep.homework[0].feedback, 'Bonne structure, sources à citer.');
+    assert.equal(rep.history.length, 1); assert.equal(rep.history[0].general, 15);
+    assert.equal((await L.t.get('/api/assignments')).data[0].graded, 1);
+    const dash = (await L.t.get('/api/dashboard')).data[0];
+    assert.equal(dash.students[0].average, 15); assert.equal(dash.students[0].homework, 15); assert.equal(dash.average, 15);
+    // réouverture
+    assert.equal((await L.t.del(`/api/assignments/${a.id}/grade/${L.studentId}`)).status, 200);
+    assert.equal((await L.s.post(`/api/assignments/${a.id}/submit`, { text: 'Version corrigée' })).status, 200);
+    assert.equal((await L.s.get('/api/reports/me')).data.averages.homework, null);
+  } finally { ctx.close(); }
+});
+
+test('bulletins : appréciations par période (trimestres / semestres), PDF par période', async () => {
+  const ctx = boot();
+  try {
+    const L = await classe(ctx, 'bul'), S = await classe(ctx, 'bulsup', 'superieur'), X = await classe(ctx, 'bulx');
+    assert.deepEqual((await L.t.get('/api/reports/periods')).data.periods, ['Trimestre 1', 'Trimestre 2', 'Trimestre 3', 'Année']);
+    assert.deepEqual((await S.t.get('/api/reports/periods')).data.periods, ['Semestre 1', 'Semestre 2', 'Année']);
+    assert.equal((await L.t.post('/api/reports', { student_id: L.studentId, period: 'Semestre 9', comment: 'x' })).status, 400);
+    assert.equal((await X.t.post('/api/reports', { student_id: L.studentId, period: 'Trimestre 1', comment: 'x' })).status, 404, 'pas son élève');
+    assert.equal((await L.s.post('/api/reports', { student_id: L.studentId, period: 'Trimestre 1', comment: 'x' })).status, 403);
+    await L.t.post('/api/reports', { student_id: L.studentId, period: 'Trimestre 2', comment: 'Progrès nets ce trimestre.' });
+    await L.t.post('/api/reports', { student_id: L.studentId, period: 'Trimestre 1', comment: 'Bon début.' });
+    const me = (await L.s.get('/api/reports/me')).data;
+    assert.deepEqual(me.comments.map(c => c.period), ['Trimestre 1', 'Trimestre 2'], 'triées dans l\'ordre des périodes');
+    assert.equal(me.appreciation, 'Progrès nets ce trimestre.'); assert.equal(me.appreciation_period, 'Trimestre 2');
+    await L.t.post('/api/reports', { student_id: L.studentId, period: 'Trimestre 1', comment: '' });
+    assert.equal((await L.t.get('/api/reports/student/' + L.studentId)).data.comments.length, 1, 'commentaire vide = supprimé');
+    // ancienne route : période « Année »
+    await L.t.put('/api/appreciations/' + L.studentId, { text: 'Bilan annuel.' });
+    assert.ok((await L.s.get('/api/reports/me')).data.comments.some(c => c.period === 'Année' && c.text === 'Bilan annuel.'));
+    const pdf = await fetch(ctx.base + `/api/report/student/${L.studentId}.pdf?period=${encodeURIComponent('Trimestre 2')}`, { headers: { Cookie: L.t.cookie() } });
+    assert.equal(pdf.status, 200); assert.equal(Buffer.from(await pdf.arrayBuffer()).subarray(0, 5).toString(), '%PDF-');
+    // la direction choisit les semestres
+    assert.equal((await L.admin.put('/api/school', { name: 'Établissement bul', period_scheme: 'quinzaines' })).status, 400);
+    await L.admin.put('/api/school', { name: 'Établissement bul', period_scheme: 'semestres' });
+    assert.deepEqual((await L.t.get('/api/reports/periods')).data.periods, ['Semestre 1', 'Semestre 2', 'Année']);
+    assert.equal((await L.admin.get('/api/school')).data.period_scheme, 'semestres');
+  } finally { ctx.close(); }
+});
+
+test('migration : les anciennes appréciations deviennent l\'appréciation « Année »', () => {
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'cs-mig-')), 'data.db');
+  const db = open(file);
+  db.exec("INSERT INTO schools (id,name) VALUES (1,'S'); INSERT INTO users (id,school_id,role,name,email,password_hash) VALUES (5,1,'student','E','e','h'); INSERT INTO appreciations (user_id,text) VALUES (5,'Ancienne appréciation');");
+  db.exec("DELETE FROM meta WHERE key='report_comments_v1'"); db.raw.close();
+  const db2 = open(file);
+  assert.deepEqual({ ...db2.prepare('SELECT period,text FROM report_comments WHERE user_id=5').get() }, { period: 'Année', text: 'Ancienne appréciation' });
+  db2.raw.close();
 });

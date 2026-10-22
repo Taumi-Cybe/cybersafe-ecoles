@@ -153,32 +153,64 @@
       ${s.plan?.length ? `<div class="intro-plan"><b>Au programme</b><ol>${s.plan.map(p => `<li>${esc(p)}</li>`).join('')}</ol></div>` : ''}`;
   }
 
-  /* ═════════ Exercices corrigés (entraînement, non notés) ═════════ */
+  /* ═════════ Exercices sous le cours (entraînement, non notés) ═════════
+     Types : num (nombre), text (réponse courte), choice (QCM), open (question ouverte), case (mini étude de cas).
+     Pour un élève, la correction vient du serveur (les réponses ne sont pas envoyées à l'avance) et la réponse est enregistrée.
+     En aperçu (personnel, démo), les réponses sont présentes et la vérification se fait sur place. */
   const normTxt = v => String(v ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').replace(/[.;]+$/, '').trim();
+  const OPEN = k => k === 'open' || k === 'case';
   function exercises(s, el) {
-    const items = s.items || [], state = items.map(() => ({ tried: false, ok: false, shown: false }));
+    const items = s.items || [], mid = s.module_id;
+    const state = items.map(x => {
+      const v = x.saved;
+      return v ? { v: v.answer, tried: true, ok: v.correct === true, open: v.correct === null, shown: v.correct !== false && !!v.solution, sol: v.solution || '' } : { tried: false, ok: false, shown: false };
+    });
+    const local = x => x.answer !== undefined || (OPEN(x.kind) && x.solution !== undefined && !mid);
+    const md1 = t => U().md(t).replace(/^<p>|<\/p>$/g, '');
     const render = () => {
-      const done = state.filter(x => x.ok).length;
-      el.innerHTML = `<div class="ex-head"><span>${done} / ${items.length} réussi${done > 1 ? 's' : ''}</span><div class="meter"><i style="width:${100 * done / Math.max(1, items.length)}%"></i></div></div>
-        <ol class="ex-list">${items.map((x, i) => `<li class="ex ${state[i].ok ? 'ok' : state[i].tried ? 'ko' : ''}"><div class="ex-q">${U().md(x.q)}</div>
-          ${x.kind === 'choice' ? `<div class="ex-ch">${x.options.map((o, k) => `<label><input type="radio" name="ex${i}" value="${k}" ${state[i].v == k ? 'checked' : ''}> <span>${U().md(o).replace(/^<p>|<\/p>$/g, '')}</span></label>`).join('')}</div>`
-            : `<input class="ex-in" data-i="${i}" ${x.kind === 'num' ? 'inputmode="decimal"' : ''} autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="${x.kind === 'num' ? 'Ta réponse (nombre)' : 'Ta réponse'}" value="${esc(state[i].v ?? '')}">`}
-          <div class="ex-act"><button class="btn sm" data-chk="${i}">Vérifier</button>${x.hint ? `<button class="mini-btn" data-hint="${i}">${icon('lightbulb', 14)} Indice</button>` : ''}<button class="mini-btn" data-sol="${i}">Voir la correction</button>
-            ${state[i].tried ? `<span class="ex-r ${state[i].ok ? 'ok' : 'ko'}">${icon(state[i].ok ? 'check' : 'x', 16, 2.4)} ${state[i].ok ? 'Juste' : 'Pas encore'}</span>` : ''}</div>
-          ${state[i].hint ? `<div class="chint">${icon('lightbulb', 16, 2)}<span>${U().md(x.hint).replace(/^<p>|<\/p>$/g, '')}</span></div>` : ''}
-          ${state[i].shown ? `<div class="ex-sol"><b>Correction</b>${U().md(x.solution || '')}</div>` : ''}</li>`).join('')}</ol>`;
-      el.querySelectorAll('.ex-in').forEach(inp => { inp.oninput = () => { state[+inp.dataset.i].v = inp.value; }; inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); el.querySelector(`[data-chk="${inp.dataset.i}"]`).click(); } }; });
+      const done = state.filter(x => x.ok || x.open).length;
+      el.innerHTML = `<div class="ex-head"><span>${done} / ${items.length} fait${done > 1 ? 's' : ''}</span><div class="meter"><i style="width:${100 * done / Math.max(1, items.length)}%"></i></div></div>
+        <ol class="ex-list">${items.map((x, i) => { const st = state[i], k = x.kind || 'text';
+          return `<li class="ex ${st.ok || st.open ? 'ok' : st.tried ? 'ko' : ''}">
+          ${k === 'case' ? `<span class="ex-k">${icon('briefcase', 14, 2)} Étude de cas</span>${x.context ? `<div class="ex-case">${U().md(x.context)}</div>` : ''}` : k === 'open' ? `<span class="ex-k">${icon('pen-line', 14, 2)} Question ouverte</span>` : ''}
+          <div class="ex-q">${x.title ? `<b>${esc(x.title)}</b> ` : ''}${U().md(x.q || x.instruction || '')}</div>
+          ${k === 'choice' ? `<div class="ex-ch" role="radiogroup">${x.options.map((o, j) => `<label><input type="radio" name="ex${i}" value="${j}" ${st.v == j ? 'checked' : ''}> <span>${md1(o)}</span></label>`).join('')}</div>`
+            : OPEN(k) ? `<label class="sr-only" for="exa${i}">Ta réponse</label><textarea class="ex-ta" id="exa${i}" data-i="${i}" rows="${k === 'case' ? 5 : 3}" maxlength="4000" placeholder="Rédige ta réponse…">${esc(st.v ?? '')}</textarea>`
+            : `<label class="sr-only" for="exa${i}">Ta réponse</label><input class="ex-in" id="exa${i}" data-i="${i}" ${k === 'num' ? 'inputmode="decimal"' : ''} autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="${k === 'num' ? 'Ta réponse (nombre)' : 'Ta réponse'}" value="${esc(st.v ?? '')}">`}
+          <div class="ex-act"><button class="btn sm" data-chk="${i}">${OPEN(k) ? (st.open ? 'Mettre à jour ma réponse' : 'Enregistrer ma réponse') : 'Vérifier'}</button>${x.hint ? `<button class="mini-btn" data-hint="${i}">${icon('lightbulb', 14)} Indice</button>` : ''}
+            ${OPEN(k) ? '' : `<button class="mini-btn" data-sol="${i}">Voir la correction</button>`}
+            ${st.tried && !OPEN(k) ? `<span class="ex-r ${st.ok ? 'ok' : 'ko'}">${icon(st.ok ? 'check' : 'x', 16, 2.4)} ${st.ok ? 'Juste' : 'Pas encore'}</span>` : ''}
+            ${st.open ? `<span class="ex-r ok">${icon('check', 16, 2.4)} Réponse enregistrée</span>` : ''}<span class="err" id="exe${i}" role="alert"></span></div>
+          ${st.hint ? `<div class="chint">${icon('lightbulb', 16, 2)}<span>${md1(x.hint)}</span></div>` : ''}
+          ${st.shown ? `<div class="ex-sol"><b>${OPEN(k) ? 'Éléments de réponse' : 'Correction'}</b>${U().md(st.sol || x.solution || '')}</div>` : ''}</li>`; }).join('')}</ol>`;
+      el.querySelectorAll('.ex-in,.ex-ta').forEach(inp => { inp.oninput = () => { state[+inp.dataset.i].v = inp.value; }; if (inp.tagName === 'INPUT') inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); el.querySelector(`[data-chk="${inp.dataset.i}"]`).click(); } }; });
       el.querySelectorAll('.ex-ch input').forEach(r => r.onchange = () => { state[+r.name.slice(2)].v = r.value; });
-      el.querySelectorAll('[data-chk]').forEach(b => b.onclick = () => {
-        const i = +b.dataset.chk, x = items[i], v = state[i].v; let ok = false;
-        if (x.kind === 'num') { const n = parseFloat(String(v ?? '').replace(',', '.').replace(/\s/g, '')); ok = !isNaN(n) && Math.abs(n - Number(x.answer)) <= (x.tolerance || 0); }
-        else if (x.kind === 'choice') ok = Number(v) === x.answer;
-        else ok = [x.answer, ...(x.accept || [])].map(normTxt).includes(normTxt(v));
-        state[i].tried = true; state[i].ok = ok; if (ok) state[i].shown = true; render();
-        if (ok && state.every(z => z.ok) && !U().reduceMotion()) U().confetti();
+      el.querySelectorAll('[data-chk]').forEach(b => b.onclick = async () => {
+        const i = +b.dataset.chk, x = items[i], k = x.kind || 'text', st = state[i], v = st.v;
+        if (v == null || String(v).trim() === '') { el.querySelector('#exe' + i).textContent = 'Écris d\'abord ta réponse.'; return; }
+        let ok, sol;
+        if (local(x)) {
+          if (OPEN(k)) ok = null;
+          else if (k === 'num') { const n = parseFloat(String(v).replace(',', '.').replace(/\s/g, '')); ok = !isNaN(n) && Math.abs(n - Number(x.answer)) <= (x.tolerance || 0); }
+          else if (k === 'choice') ok = Number(v) === x.answer;
+          else ok = [x.answer, ...(x.accept || [])].map(normTxt).includes(normTxt(v));
+          sol = x.solution;
+        } else {
+          b.disabled = true;
+          try { const r = await api(`/api/modules/${mid}/exercises/${i}`, 'POST', { answer: String(v) }); ok = r.correct; sol = r.solution; }
+          catch (e) { b.disabled = false; if (!e.handled) el.querySelector('#exe' + i).textContent = e.message; return; }
+        }
+        st.tried = true; st.ok = ok === true; st.open = ok === null; if (ok !== false) { st.shown = true; st.sol = sol; }
+        render();
+        if (state.every(z => z.ok || z.open) && !U().reduceMotion()) U().confetti();
       });
       el.querySelectorAll('[data-hint]').forEach(b => b.onclick = () => { state[+b.dataset.hint].hint = true; render(); });
-      el.querySelectorAll('[data-sol]').forEach(b => b.onclick = () => { state[+b.dataset.sol].shown = !state[+b.dataset.sol].shown; render(); });
+      el.querySelectorAll('[data-sol]').forEach(b => b.onclick = async () => {
+        const i = +b.dataset.sol, st = state[i];
+        if (st.shown) { st.shown = false; return render(); }
+        if (!st.sol && !local(items[i])) { try { st.sol = (await api(`/api/modules/${mid}/exercises/${i}`, 'POST', { reveal: true })).solution; } catch (e) { if (!e.handled) el.querySelector('#exe' + i).textContent = e.message; return; } }
+        st.shown = true; render();
+      });
     };
     render();
   }

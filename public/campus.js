@@ -2,7 +2,7 @@
 (function () {
   const U = () => Student.ui;
   const $ = s => app.querySelector(s), $$ = s => [...app.querySelectorAll(s)];
-  const TABS = [['home', 'Accueil', 'house'], ['courses', 'Cours', 'graduation-cap'], ['homework', 'Devoirs', 'clock'], ['grades', 'Notes', 'chart-column'], ['play', 'Défis', 'flag'], ['docs', 'Documentation', 'scroll-text']];
+  const TABS = [['home', 'Accueil', 'house'], ['courses', 'Cours', 'graduation-cap'], ['homework', 'Devoirs', 'clock'], ['grades', 'Bulletin', 'chart-column'], ['play', 'Défis', 'flag'], ['docs', 'Documentation', 'scroll-text']];
   const DAY = 864e5;
   const fmtNote = n => n == null ? '–' : String(n).replace('.', ',');
   const fullDate = d => new Date(d).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
@@ -38,7 +38,7 @@
 
   /* ── Accueil ── */
   async function homePane(pane) {
-    const [hw, sum, g] = await Promise.all([api('/api/assignments'), api('/api/summary'), api('/api/grades')]);
+    const [hw, sum, g] = await Promise.all([api('/api/assignments'), api('/api/summary'), api('/api/reports/me')]);
     const pending = hw.filter(a => !a.done).sort((a, b) => a.due_at.localeCompare(b.due_at));
     const next = mods.find(m => !m.progress);
     pane.innerHTML = `<div class="tiles">
@@ -81,9 +81,11 @@
     const todo = hw.filter(a => !a.done).sort((a, b) => a.due_at.localeCompare(b.due_at)), done = hw.filter(a => a.done).sort((a, b) => b.due_at.localeCompare(a.due_at));
     const item = a => `<article class="hw ${a.status}" id="hw${a.id}"><div class="hw-h"><span class="hw-k">${icon(KIND[a.kind][1], 16, 2)} ${KIND[a.kind][0]}</span><span class="badge ${STATUS[a.status][1]}">${STATUS[a.status][0]}</span></div>
       <h3>${esc(a.title)}</h3>${a.ref_title && a.ref_title !== a.title ? `<p class="hw-ref">${esc(a.ref_title)}</p>` : ''}${a.instructions ? `<div class="hw-i">${U().md(a.instructions)}</div>` : ''}
-      <p class="hw-due">${icon('clock', 15, 2)} À rendre ${a.done ? '' : `<b>${rel(a.due_at)}</b> · `}${fullDate(a.due_at)}${a.done ? ` · rendu le ${shortDate(a.done_at)}` : ''}</p>
-      ${a.kind === 'text' ? `<form class="hw-f" data-id="${a.id}"><label class="sr" for="ta${a.id}">Ta réponse</label><textarea id="ta${a.id}" rows="4" maxlength="8000" placeholder="Ta réponse…">${esc(a.answer || '')}</textarea>
-        <div class="ch-foot"><span class="err" id="er${a.id}"></span><button class="btn sm">${a.done ? 'Modifier ma réponse' : 'Rendre'}</button></div></form>`
+      <p class="hw-due">${icon('clock', 15, 2)} À rendre ${a.done ? '' : `<b>${rel(a.due_at)}</b> · `}${fullDate(a.due_at)}${a.done ? ` · rendu le ${shortDate(a.done_at)}` : ''} · noté sur ${fmtNote(a.max_score)}</p>
+      ${a.grade ? `<div class="hw-grade"><div class="hw-score"><b>${fmtNote(a.grade.score)}</b><span>/ ${fmtNote(a.grade.max_score)}</span></div><div>${a.grade.feedback ? `<span class="kicker">Commentaire de l'enseignant</span><div>${U().md(a.grade.feedback)}</div>` : '<span class="mute">Noté, sans commentaire.</span>'}</div></div>` : ''}
+      ${a.kind === 'text' && a.grade ? `<details class="hw-ans"><summary>Ma réponse</summary><div>${U().md(a.answer || '')}</div></details>`
+      : a.kind === 'text' ? `<form class="hw-f" data-id="${a.id}"><label class="sr-only" for="ta${a.id}">Ta réponse</label><textarea id="ta${a.id}" rows="4" maxlength="8000" placeholder="Ta réponse…">${esc(a.answer || '')}</textarea>
+        <div class="ch-foot"><span class="err" id="er${a.id}" role="alert"></span><button class="btn sm">${a.done ? 'Modifier ma réponse' : 'Rendre'}</button></div></form>`
       : a.done ? '' : `<button class="btn sm" data-act="${a.kind}" data-ref="${esc(a.ref || '')}">${a.kind === 'module' ? 'Ouvrir le cours' : a.kind === 'exam' ? 'Passer le quiz final' : 'Ouvrir le défi'} ${icon('arrow-right', 16, 2)}</button>`}</article>`;
     pane.innerHTML = `<div class="toolbar"><h2>Devoirs</h2></div>${hw.length ? '' : '<div class="empty">Aucun devoir pour le moment.</div>'}
       ${todo.length ? `<h3 class="sec-t">À faire (${todo.length})</h3><div class="hw-list">${todo.map(item).join('')}</div>` : ''}
@@ -101,19 +103,43 @@
     });
   }
 
-  /* ── Notes ── */
+  /* ── Bulletin : moyennes, évolution, devoirs notés, appréciations par période ── */
+  // Courbe de l'évolution de la moyenne générale (SVG, sans bibliothèque).
+  function evolutionSVG(h) {
+    const pts = h.filter(p => p.general != null);
+    if (pts.length < 2) return `<p class="mute">La courbe apparaîtra dès que tu auras des notes sur au moins deux jours différents.</p>`;
+    const W = 640, H = 180, P = 28, x = i => P + i * (W - 2 * P) / (pts.length - 1), y = v => H - P - v * (H - 2 * P) / 20;
+    const d = pts.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(p.general).toFixed(1)}`).join(' ');
+    const first = pts[0], last = pts[pts.length - 1], day = s => new Date(s).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
+    const label = `Moyenne générale : ${fmtNote(first.general)} le ${day(first.day)}, ${fmtNote(last.general)} le ${day(last.day)}.`;
+    return `<svg class="evo" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(label)}">
+      ${[0, 10, 20].map(v => `<line x1="${P}" x2="${W - P}" y1="${y(v)}" y2="${y(v)}" class="evo-g"/><text x="4" y="${y(v) + 4}" class="evo-t">${v}</text>`).join('')}
+      <path d="${d}" class="evo-l"/>${pts.map((p, i) => `<circle cx="${x(i)}" cy="${y(p.general)}" r="3.5" class="evo-p"><title>${day(p.day)} : ${fmtNote(p.general)} / 20</title></circle>`).join('')}
+      <text x="${P}" y="${H - 6}" class="evo-t">${day(first.day)}</text><text x="${W - P}" y="${H - 6}" class="evo-t" text-anchor="end">${day(last.day)}</text></svg>
+      <p class="note">${esc(label)}</p>`;
+  }
   async function gradesPane(pane) {
-    const g = await api('/api/grades');
+    const g = await api('/api/reports/me');
     const row = (t, cat, res, n, cls = '') => `<tr class="${cls}"><td>${esc(t)}</td><td class="mute">${esc(cat)}</td><td>${res}</td><td class="num"><b>${fmtNote(n)}</b></td></tr>`;
-    pane.innerHTML = `<div class="toolbar"><h2>Relevé de notes</h2><a class="btn sm" href="/api/report/me.pdf" download id="pdf">${icon('download', 16, 2)} Télécharger mon relevé (PDF)</a></div>
-      <div class="avg-row"><div class="avg"><span>Moyenne des cours</span><b>${fmtNote(g.averages.courses)}</b></div><div class="avg"><span>Quiz final</span><b>${fmtNote(g.averages.exam)}</b></div>
-        <div class="avg"><span>Défis CTF</span><b>${fmtNote(g.averages.ctf)}</b></div><div class="avg main"><span>Moyenne générale</span><b>${fmtNote(g.averages.general)}${g.averages.general == null ? '' : '<small> / 20</small>'}</b></div></div>
-      <section class="card"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Cours</th><th>Domaine</th><th>Résultat</th><th class="num">Note / 20</th></tr></thead><tbody>
+    const withC = g.comments.map(c => c.period);
+    pane.innerHTML = `<div class="toolbar"><h2>Mon bulletin</h2><div class="pdf-pick">
+        ${withC.length > 1 ? `<label class="sr-only" for="per">Période du bulletin</label><select id="per" class="mini-sel">${withC.map(p => `<option ${p === g.appreciation_period ? 'selected' : ''}>${esc(p)}</option>`).join('')}</select>` : ''}
+        <a class="btn sm" href="/api/report/me.pdf" download id="pdf">${icon('download', 16, 2)} Télécharger (PDF)</a></div></div>
+      <div class="avg-row"><div class="avg"><span>Cours</span><b>${fmtNote(g.averages.courses)}</b></div><div class="avg"><span>Devoirs</span><b>${fmtNote(g.averages.homework)}</b></div>
+        <div class="avg"><span>Quiz final</span><b>${fmtNote(g.averages.exam)}</b></div><div class="avg"><span>Défis CTF</span><b>${fmtNote(g.averages.ctf)}</b></div>
+        <div class="avg main"><span>Moyenne générale</span><b>${fmtNote(g.averages.general)}${g.averages.general == null ? '' : '<small> / 20</small>'}</b></div></div>
+      <section class="card"><h2>${icon('trending-up', 20, 2)} Mon évolution</h2>${evolutionSVG(g.history)}</section>
+      <section class="card"><h2>Appréciations</h2>${g.comments.length ? `<div class="appr-list">${g.comments.map(c => `<div class="appr"><span class="kicker">${esc(c.period)}</span><p>${esc(c.text)}</p></div>`).join('')}</div>` : '<p class="mute">Aucune appréciation pour le moment.</p>'}</section>
+      ${g.homework.length ? `<section class="card"><h2>Devoirs notés</h2><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Devoir</th><th>Note</th><th>Commentaire</th><th class="num">Sur 20</th></tr></thead><tbody>
+        ${g.homework.map(h => `<tr><td>${esc(h.title)}</td><td>${fmtNote(h.score)} / ${fmtNote(h.max_score)}</td><td class="mute">${esc(h.feedback || '–')}</td><td class="num"><b>${fmtNote(h.on20)}</b></td></tr>`).join('')}</tbody></table></div></section>` : ''}
+      <section class="card"><h2>Cours et évaluations</h2><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Cours</th><th>Domaine</th><th>Résultat</th><th class="num">Note / 20</th></tr></thead><tbody>
         ${g.courses.map(c => row(c.title, c.category, c.total ? `${c.score} / ${c.total}` : '<span class="mute">Non fait</span>', c.note)).join('')}
         ${row('Quiz final du niveau', 'Évaluation', g.exam ? `${g.exam.best} / ${g.exam.total}` : '<span class="mute">Non passé</span>', g.averages.exam, 'strong')}
         ${row('Défis CTF', 'Pratique', `${g.ctf.points} / ${g.ctf.max} pts`, g.averages.ctf, 'strong')}</tbody></table></div>
-        <p class="note">Devoirs rendus : ${g.assignments.done} / ${g.assignments.total}${g.assignments.late ? ` (dont ${g.assignments.late} en retard)` : ''}. Moyenne générale = moyenne des cours, du quiz final et des défis CTF disponibles.</p></section>
-      <section class="card"><h2>Appréciation</h2><p class="${g.appreciation ? '' : 'mute'}">${esc(g.appreciation || 'Aucune appréciation pour le moment.')}</p></section>`;
+        <p class="note">Devoirs rendus : ${g.assignments.done} / ${g.assignments.total}${g.assignments.late ? ` (dont ${g.assignments.late} en retard)` : ''}. Moyenne générale = moyenne des cours, des devoirs notés, du quiz final et des défis CTF disponibles.</p></section>`;
+    const per = $('#per'), pdf = $('#pdf');
+    const sync = () => { if (per) pdf.href = '/api/report/me.pdf?period=' + encodeURIComponent(per.value); };
+    if (per) { per.onchange = sync; sync(); }
   }
 
   /* ── Défis ── */
