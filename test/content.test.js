@@ -18,14 +18,55 @@ const KINDS = ['num', 'text', 'choice', 'open', 'case'];
 test('niveaux : aucun cours partagé entre lycée et supérieur', () => {
   const by = l => new Set(content.filter(m => m.level === l).map(m => m.title));
   const L = by('lycee'), S = by('superieur');
-  assert.ok(L.size >= 15 && S.size >= 15);
+  assert.ok(L.size >= 10 && S.size >= 15);
   assert.deepEqual([...L].filter(t => S.has(t)), []);
   assert.ok(content.every(m => ['lycee', 'superieur'].includes(m.level)));
 });
 
-test('le supérieur propose plus de cours que le lycée', () => {
+test('10 cours au lycée, 22 au supérieur', () => {
   const n = l => content.filter(m => m.level === l).length;
-  assert.ok(n('superieur') > n('lycee'), `supérieur ${n('superieur')} / lycée ${n('lycee')}`);
+  assert.equal(n('lycee'), 10);
+  assert.equal(n('superieur'), 22);
+});
+
+test('la page d\'accueil affiche la liste de cours à jour (node scripts/gen-sample.js)', () => {
+  global.window = {}; new Function(require('fs').readFileSync(require('path').join(__dirname, '..', 'public', 'sample.js'), 'utf8'))();
+  for (const l of ['lycee', 'superieur']) assert.deepEqual(window.LEVEL_MODULES[l], content.filter(m => m.level === l).map(m => m.title));
+});
+
+test('regroupement de cours : progrès, devoirs, PDF et visibilité passent au cours regroupé', () => {
+  const { open, syncContent } = require('../db');
+  const db = open(':memory:');
+  // Ancien catalogue : chaque cours regroupé existait séparément, dans un autre ordre.
+  const stub = (level, title) => ({ level, title, summary: '', icon: '', category: 'x', duration: 15, steps: [], questions: [['q', ['a', 'b'], 0, '']] });
+  const old = content.flatMap(m => m.formerly ? m.formerly.map(t => stub(m.level, t)) : [stub(m.level, m.title)]).reverse();
+  syncContent(db, old);
+  const id = t => db.prepare('SELECT id FROM modules WHERE title=?').get(t)?.id;
+  const merged = content.find(m => m.title === 'Protéger ses comptes et ses appareils');
+  const [a, b, c] = merged.formerly.map(id), web = id('Le Web : pages, liens et moteurs de recherche');
+  db.exec(`INSERT INTO schools (id,name) VALUES (1,'L'); INSERT INTO classes (id,school_id,name,level) VALUES (1,1,'2nde','lycee');
+    INSERT INTO users (id,school_id,role,name,email,password_hash,class_id) VALUES (1,1,'student','E','e',' ',1),(2,1,'student','F','f',' ',1);
+    INSERT INTO files (id,school_id,name,size,sha256,storage,created_at) VALUES (1,1,'cours.pdf',1,'x','1/x.pdf','2026-01-01')`);
+  const ins = db.prepare('INSERT INTO progress (user_id,module_id,score,total) VALUES (?,?,?,?)');
+  ins.run(1, a, 2, 6); ins.run(1, b, 6, 6); ins.run(2, c, 3, 6); ins.run(1, web, 5, 6);
+  db.prepare("INSERT INTO assignments (school_id,class_id,title,kind,ref,due_at) VALUES (1,1,'Devoir','module',?,'2026-12-01')").run(String(c));
+  db.prepare('INSERT INTO class_modules (class_id,module_id,visible) VALUES (1,?,0)').run(b);
+  db.prepare('INSERT INTO course_files (module_id,file_id) VALUES (?,1)').run(c);
+
+  syncContent(db, content);
+  const rows = db.prepare('SELECT level, title, position FROM modules ORDER BY level, position').all();
+  assert.deepEqual(rows.map(r => r.title), [...content.filter(m => m.level === 'lycee'), ...content.filter(m => m.level === 'superieur')].map(m => m.title));
+  const m = id(merged.title);
+  assert.equal(m, a, 'le cours regroupé garde l\'identifiant de sa première partie');
+  for (const t of merged.formerly) assert.equal(id(t), undefined);
+  const p = db.prepare('SELECT user_id, score, total FROM progress WHERE module_id=? ORDER BY user_id').all(m).map(r => ({ ...r }));
+  assert.deepEqual(p, [{ user_id: 1, score: 6, total: 6 }, { user_id: 2, score: 3, total: 6 }], 'meilleur résultat conservé');
+  assert.equal(db.prepare('SELECT score FROM progress WHERE user_id=1 AND module_id=?').get(id('Le Web : pages, liens et moteurs de recherche')).score, 5, 'les autres cours gardent leurs résultats');
+  assert.equal(db.prepare('SELECT ref FROM assignments').get().ref, String(m));
+  assert.equal(db.prepare('SELECT visible FROM class_modules WHERE module_id=?').get(m).visible, 0);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM course_files WHERE module_id=?').get(m).n, 1);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM questions WHERE module_id=?').get(m).n, merged.questions.length);
+  assert.equal(syncContent(db, content), false, 'rien à refaire au démarrage suivant');
 });
 
 test('supérieur : au moins 15 pages de cours par module', () => {

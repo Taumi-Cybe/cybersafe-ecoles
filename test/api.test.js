@@ -102,7 +102,7 @@ test('parcours complet : classe, comptes, élève, quiz, tableau de bord', async
     const s = ctx.client();
     assert.equal((await s.post('/api/login', { email: 'lea', password: st.password })).status, 200);
     const mods = (await s.get('/api/modules')).data; const NL = ctx.db.prepare("SELECT COUNT(*) n FROM modules WHERE level='lycee'").get().n; assert.ok(NL >= 10); assert.equal(mods.length, NL); assert.ok(mods.every(m => m.level === 'lycee' && m.category));
-    const m = (await s.get('/api/modules/' + mods[0].id)).data; assert.ok(m.steps.length >= 4); assert.equal(m.questions.length, 6); assert.ok(m.steps.some(x => x.kind), 'le module contient un défi interactif');
+    const m = (await s.get('/api/modules/' + mods[0].id)).data; assert.ok(m.steps.length >= 4); assert.equal(m.questions.length, require('../content').find(x => x.title === m.title).questions.length); assert.ok(m.steps.some(x => x.kind), 'le module contient un défi interactif');
     assert.ok(!JSON.stringify(m.questions).includes('"answer"'), 'les bonnes réponses du quiz ne sont pas envoyées avec la leçon');
     const other = db => db.prepare("SELECT id FROM modules WHERE level='superieur' LIMIT 1").get().id;
     assert.equal((await s.get('/api/modules/' + other(ctx.db))).status, 403, 'module d\'un autre niveau refusé');
@@ -110,7 +110,7 @@ test('parcours complet : classe, comptes, élève, quiz, tableau de bord', async
     const q = m.questions[0]; const chk = (await s.post(`/api/modules/${m.id}/check`, { question_id: q.id, choice: 0 })).data;
     assert.equal(typeof chk.correct, 'boolean'); assert.ok(chk.explanation);
     const right = {}; for (const x of m.questions) right[x.id] = (await s.post(`/api/modules/${m.id}/check`, { question_id: x.id, choice: 0 })).data.answer;
-    const sub = (await s.post(`/api/modules/${m.id}/submit`, { answers: right })).data; assert.equal(sub.score, 6);
+    const sub = (await s.post(`/api/modules/${m.id}/submit`, { answers: right })).data; assert.equal(sub.score, m.questions.length);
     assert.equal((await s.get('/api/users')).status, 403, 'un élève n\'accède pas à l\'espace établissement');
     assert.equal((await s.get('/api/dashboard')).status, 403);
 
