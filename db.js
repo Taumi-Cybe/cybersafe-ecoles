@@ -93,6 +93,21 @@ CREATE TABLE IF NOT EXISTS grades_history (
   user_id INTEGER NOT NULL REFERENCES users(id), day TEXT NOT NULL, general REAL, courses REAL, homework REAL,
   PRIMARY KEY(user_id, day)
 );
+-- Enseignants d'une classe (plusieurs par classe).
+CREATE TABLE IF NOT EXISTS class_teachers (
+  class_id INTEGER NOT NULL REFERENCES classes(id), user_id INTEGER NOT NULL REFERENCES users(id), PRIMARY KEY(class_id, user_id)
+);
+-- Fichiers PDF déposés par le personnel (stockés sur disque, dans UPLOAD_DIR/<établissement>/).
+CREATE TABLE IF NOT EXISTS files (
+  id INTEGER PRIMARY KEY, school_id INTEGER NOT NULL REFERENCES schools(id), author_id INTEGER, name TEXT NOT NULL,
+  size INTEGER NOT NULL, sha256 TEXT NOT NULL, storage TEXT NOT NULL, created_at TEXT NOT NULL
+);
+-- Fichiers utilisés par chaque cours de l'établissement.
+CREATE TABLE IF NOT EXISTS course_files (
+  module_id INTEGER NOT NULL REFERENCES modules(id), file_id INTEGER NOT NULL REFERENCES files(id), PRIMARY KEY(module_id, file_id)
+);
+CREATE INDEX IF NOT EXISTS idx_class_teachers_user ON class_teachers(user_id);
+CREATE INDEX IF NOT EXISTS idx_files_school ON files(school_id);
 CREATE INDEX IF NOT EXISTS idx_assign_class ON assignments(class_id, due_at);
 CREATE INDEX IF NOT EXISTS idx_users_school ON users(school_id, role);
 CREATE INDEX IF NOT EXISTS idx_users_class ON users(class_id);
@@ -124,6 +139,8 @@ function open(file) {
   // Les niveaux « primaire » et « collège » n'existent plus : les anciennes classes passent en lycée.
   raw.prepare("UPDATE classes SET level='lycee' WHERE level NOT IN ('lycee','superieur')").run();
   // Établissements créés avant le choix du type : on déduit le type de leurs classes (majoritairement supérieur → supérieur).
+  // Enseignant référent historique (classes.teacher_id) → liste des enseignants de la classe.
+  raw.exec('INSERT OR IGNORE INTO class_teachers (class_id,user_id) SELECT id, teacher_id FROM classes WHERE teacher_id IS NOT NULL AND teacher_id IN (SELECT id FROM users)');
   // Anciennes appréciations (une par élève) → appréciations par période, période « Année ».
   if (!raw.prepare("SELECT 1 FROM meta WHERE key='report_comments_v1'").get()) {
     raw.exec(`INSERT OR IGNORE INTO report_comments (user_id,period,text,author_id,updated_at) SELECT user_id,'Année',text,author_id,COALESCE(updated_at,CURRENT_TIMESTAMP) FROM appreciations`);
@@ -172,6 +189,7 @@ function syncContent(db, modules = require('./content')) {
       if (keep.has(id)) continue;
       db.prepare('DELETE FROM progress WHERE module_id=?').run(id);
       db.prepare('DELETE FROM class_modules WHERE module_id=?').run(id);
+      db.prepare('DELETE FROM course_files WHERE module_id=?').run(id);
       db.prepare('DELETE FROM exercise_responses WHERE module_id=?').run(id);
       db.prepare('DELETE FROM questions WHERE module_id=?').run(id);
       db.prepare('DELETE FROM modules WHERE id=?').run(id);

@@ -177,9 +177,15 @@ Pour garder un établissement pilote au-delà de son essai, prolongez-le depuis 
 
 La direction peut télécharger toutes les données de son établissement (onglet Abonnement → « Exporter toutes les données », JSON, sans mots de passe), commandes et factures comprises. C'est la réversibilité promise dans les CGV.
 
+## 10 bis. Cours en PDF
+
+Les PDF déposés par les enseignants sont stockés dans `UPLOAD_DIR` (par défaut `/data/uploads` en Docker, sur le même volume persistant que la base), un dossier par établissement. Chaque fichier est vérifié (signature PDF), limité à `UPLOAD_MAX_MB` (20 Mo) et l'espace par établissement à `UPLOAD_QUOTA_MB` (1 Go). Un élève ne peut ouvrir un PDF que s'il a accès au cours qui le contient. Les fichiers qui ne servent plus à aucun cours sont effacés par la maintenance quotidienne après 24 h, et tous les PDF d'un établissement supprimé sont effacés du disque.
+
+Si vous placez un autre reverse proxy que Caddy devant l'application, autorisez des requêtes d'au moins 25 Mo (Nginx : `client_max_body_size 25m;`).
+
 ## 11. Sauvegardes
 
-L'application copie la base une fois par jour dans `backups/` (à côté de `DB_FILE`, donc `/data/backups`) et garde les 7 dernières. Ce dossier est sur le **même disque** : copiez-le régulièrement ailleurs (snapshot automatique du volume chez l'hébergeur, ou `scp` vers une autre machine).
+Les PDF des cours (`/data/uploads`) ne sont pas dans la base : copiez **tout le dossier `/data`** hors du serveur (snapshot du volume), pas seulement les sauvegardes de la base. L'application copie la base une fois par jour dans `backups/` (à côté de `DB_FILE`, donc `/data/backups`) et garde les 7 dernières. Ce dossier est sur le **même disque** : copiez-le régulièrement ailleurs (snapshot automatique du volume chez l'hébergeur, ou `scp` vers une autre machine).
 
 Restaurer : arrêtez l'application, remplacez `data.db` par une sauvegarde (supprimez `data.db-wal` et `data.db-shm`), redémarrez.
 

@@ -7,11 +7,17 @@
   const dt = d => new Date(d).toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' }) + ' ' + new Date(d).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
   const localInput = d => { const x = new Date(d.getTime() - d.getTimezoneOffset() * 60000); return x.toISOString().slice(0, 16); };
   const f20 = n => n == null ? '–' : String(n).replace('.', ',');
+  // Enseignant sans classe : il ne peut rien faire tant que la direction ne l'a pas associé à une classe.
+  const NO_CLASS = () => me.role === 'admin'
+    ? `<div class="empty">Aucune classe pour l'instant. Créez vos classes dans l'onglet <b>Classes</b>.</div>`
+    : `<div class="card gate"><span class="gate-ic">${icon('users', 26, 2)}</span><h2>Vous n'êtes associé à aucune classe</h2>
+      <p class="mute">Pour donner des devoirs, suivre des élèves et rédiger des appréciations, la direction de l'établissement doit vous ajouter comme enseignant d'une ou plusieurs classes (onglet <b>Classes</b>, bouton <b>Enseignants</b>).</p>
+      <p class="note">Vous pouvez dès maintenant préparer vos propres cours, y compris à partir d'un PDF, dans l'onglet <b>Mes cours</b>.</p></div>`;
 
   /* ═════════ Devoirs ═════════ */
   async function homeworkPane(pane) {
     const [classes, list] = await Promise.all([api('/api/classes'), api('/api/assignments')]);
-    if (!classes.length) { pane.innerHTML = '<div class="empty">Aucune classe. Les devoirs se donnent à une classe dont vous êtes l\'enseignant référent.</div>'; return; }
+    if (!classes.length) { pane.innerHTML = NO_CLASS(); return; }
     const due = new Date(Date.now() + 7 * DAY); due.setHours(18, 0, 0, 0);
     pane.innerHTML = `<form class="card" id="hf"><h2>Nouveau devoir</h2><div class="grid2 tight">
         ${UI().sel('hc', 'class_id', classes.map(c => `<option value="${c.id}" data-level="${c.level}">${esc(c.name)} (${LV[c.level] || ''})</option>`).join(''), 'Classe')}
@@ -90,6 +96,7 @@
     const [dash, school, P] = await Promise.all([api('/api/dashboard'), isAdmin ? api('/api/school') : Promise.resolve(null), api('/api/reports/periods')]);
     const periods = P.periods; if (!periods.includes(curPeriod)) curPeriod = periods[0];
     const q = () => '?period=' + encodeURIComponent(curPeriod);
+    if (!isAdmin && !dash.length) { pane.innerHTML = NO_CLASS(); return; }
     pane.innerHTML = `${isAdmin ? `<form class="card" id="sf"><h2>Établissement et signature</h2>
         <p class="mute">Ces informations et la signature apparaissent en bas de chaque relevé de notes.</p>
         <div class="grid2 tight">${UI().field('sn', 'Nom de l\'établissement', `name="name" required maxlength="150" value="${esc(school.name || '')}"`)}${UI().field('sc', 'Ville', `name="city" maxlength="80" value="${esc(school.city || '')}"`)}
@@ -188,11 +195,27 @@
 
 
   /* ═════════ Éditeur de cours de l'établissement ═════════ */
+  // Dépôt d'un PDF (envoyé tel quel, nom dans l'en-tête X-File-Name). Renvoie { id, name, size }.
+  const MAX_MB = 20;
+  async function uploadPdf(file) {
+    if (!/\.pdf$/i.test(file.name) && file.type !== 'application/pdf') throw new Error('Choisissez un fichier PDF.');
+    if (file.size > MAX_MB * 1048576) throw new Error(`Fichier trop volumineux (${MAX_MB} Mo maximum).`);
+    const r = await fetch('/api/files', { method: 'POST', headers: { 'Content-Type': 'application/pdf', 'X-File-Name': encodeURIComponent(file.name) }, body: file });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || 'Envoi impossible.');
+    return d;
+  }
+  const pickPdf = () => new Promise(resolve => {
+    const i = document.createElement('input'); i.type = 'file'; i.accept = 'application/pdf,.pdf';
+    i.onchange = () => resolve(i.files[0] || null); i.click();
+  });
+  const titleFrom = name => name.replace(/\.pdf$/i, '').replace(/[_-]+/g, ' ').trim().slice(0, 120) || 'Document';
+
   // Visibilité des cours par classe (comme dans Moodle) : un cours masqué disparaît pour les élèves de la classe.
   let visClass = null;
   async function visibilityCard(box) {
     const classes = await api('/api/classes');
-    if (!classes.length) { box.innerHTML = ''; return; }
+    if (!classes.length) { box.innerHTML = me.role === 'teacher' ? `<p class="notice" role="status">Vous n'êtes associé à aucune classe : la visibilité des cours se règle par classe, une fois que la direction vous en a attribué.</p>` : ''; return; }
     if (!classes.some(c => c.id === visClass)) visClass = classes[0].id;
     const mods = await api('/api/modules?class_id=' + visClass);
     const hidden = mods.filter(m => !m.visible).length;
@@ -214,7 +237,8 @@
   async function coursesPane(pane) {
     const list = await api('/api/courses');
     pane.innerHTML = `<div id="visbox"></div><div class="toolbar"><div><h2>Cours de l'établissement</h2><p class="mute">Créez vos propres cours : ils s'ajoutent au parcours de vos élèves, avec suivi, notes et devoirs.</p></div>
-        <button class="btn" id="newc">${icon('plus', 16, 2.2)} Nouveau cours</button></div>
+        <div class="row-act"><button class="btn secondary" id="newpdf">${icon('file-text', 16, 2)} Cours à partir d'un PDF</button><button class="btn" id="newc">${icon('plus', 16, 2.2)} Nouveau cours</button></div></div>
+      <div class="err" id="pdferr" role="alert"></div>
       ${list.length ? `<section class="card"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Cours</th><th>Auteur</th><th>Questions</th><th>Terminé par</th><th>État</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>
         ${list.map(c => `<tr><td><b>${esc(c.title)}</b><br><small class="mute">${esc(c.category)} · ${c.duration} min</small></td><td>${esc(c.author || '–')}</td><td>${c.questions}</td><td>${c.done} élève${c.done > 1 ? 's' : ''}</td>
           <td><span class="badge ${c.published ? 'done' : ''}">${c.published ? 'Publié' : 'Brouillon'}</span></td>
@@ -222,6 +246,14 @@
         : '<div class="empty">Aucun cours pour le moment. Les cours que vous créez apparaissent ici, puis chez vos élèves une fois publiés.</div>'}`;
     visibilityCard(pane.querySelector('#visbox')).catch(() => {});
     pane.querySelector('#newc').onclick = () => editor(pane, null);
+    pane.querySelector('#newpdf').onclick = async () => {
+      const file = await pickPdf(); if (!file) return;
+      const b = pane.querySelector('#newpdf'), err = pane.querySelector('#pdferr'); err.textContent = ''; b.disabled = true; b.textContent = 'Envoi du PDF…';
+      try {
+        const f = await uploadPdf(file);
+        editor(pane, null, { title: titleFrom(f.name), pages: [{ kind: 'pdf', title: titleFrom(f.name), text: '', file_id: f.id, name: f.name }] });
+      } catch (x) { err.textContent = x.message; b.disabled = false; b.innerHTML = `${icon('file-text', 16, 2)} Cours à partir d'un PDF`; }
+    };
     pane.querySelectorAll('[data-edit]').forEach(b => b.onclick = async () => editor(pane, await api('/api/courses/' + b.dataset.edit)));
     pane.querySelectorAll('[data-delc]').forEach(b => b.onclick = async () => {
       if (!await UI().confirmBox('Supprimer le cours', 'Le cours, ses questions, les résultats des élèves et les devoirs associés seront supprimés.', 'Supprimer')) return;
@@ -229,10 +261,16 @@
     });
   }
 
-  function editor(pane, course) {
-    const c = course || { title: '', summary: '', category: '', duration: 20, published: false, pages: [{ title: 'Introduction', text: '', tip: '' }], questions: [] };
+  function editor(pane, course, prefill) {
+    const c = course || { title: '', summary: '', category: '', duration: 20, published: false, pages: [{ title: 'Introduction', text: '', tip: '' }], questions: [], ...(prefill || {}) };
     let pages = c.pages.map(x => ({ ...x })), questions = c.questions.map(q => ({ ...q, options: [...q.options] }));
-    const pageHTML = (pg, i) => `<div class="ed-block" data-p="${i}"><div class="ed-bh"><b>Page ${i + 1}</b><span>
+    const pageHTML = (pg, i) => pg.kind === 'pdf' ? `<div class="ed-block ed-pdf" data-p="${i}"><div class="ed-bh"><b>${icon('file-text', 16, 2)} Page ${i + 1} · Document PDF</b><span>
+        <button type="button" class="mini-btn" data-pu="${i}" ${i ? '' : 'disabled'} aria-label="Monter">↑</button><button type="button" class="mini-btn" data-pd="${i}" ${i < pages.length - 1 ? '' : 'disabled'} aria-label="Descendre">↓</button>
+        <a class="mini-btn" href="/api/files/${pg.file_id}" target="_blank" rel="noopener">Voir le PDF</a><button type="button" class="mini-btn" data-px="${i}" ${pages.length > 1 ? '' : 'disabled'}>Retirer</button></span></div>
+      <p class="note">${esc(pg.name || 'document.pdf')} · les élèves le lisent directement dans le cours, et peuvent le télécharger.</p>
+      <div class="field"><label>Titre de la page</label><input data-k="title" aria-label="Titre de la page ${i + 1}" value="${esc(pg.title)}" maxlength="120"></div>
+      <div class="field"><label>Consigne de lecture <span class="mute">(facultatif)</span></label><textarea data-k="text" aria-label="Consigne de lecture, page ${i + 1}" rows="2" maxlength="2000" placeholder="Ex : Lisez les pages 1 à 6, puis répondez au quiz.">${esc(pg.text || '')}</textarea></div></div>`
+    : `<div class="ed-block" data-p="${i}"><div class="ed-bh"><b>Page ${i + 1}</b><span>
         <button type="button" class="mini-btn" data-pu="${i}" ${i ? '' : 'disabled'} aria-label="Monter">↑</button><button type="button" class="mini-btn" data-pd="${i}" ${i < pages.length - 1 ? '' : 'disabled'} aria-label="Descendre">↓</button>
         <button type="button" class="mini-btn" data-pp="${i}">Aperçu</button><button type="button" class="mini-btn" data-px="${i}" ${pages.length > 1 ? '' : 'disabled'}>Retirer</button></span></div>
       <div class="field"><label>Titre de la page</label><input data-k="title" aria-label="Titre de la page ${i + 1}" value="${esc(pg.title)}" maxlength="120"></div>
@@ -260,14 +298,20 @@
           ${UI().field('ct', 'Titre', `value="${esc(c.title)}" maxlength="120" required`)}${UI().field('cc', 'Domaine', `value="${esc(c.category)}" maxlength="60" placeholder="Ex : Bureautique, Réseaux, Projet"`)}</div>
           ${UI().field('cs', 'Résumé (une phrase)', `value="${esc(c.summary)}" maxlength="300"`)}${UI().field('cd', 'Durée estimée (minutes)', `type="number" min="5" max="600" value="${c.duration}"`)}</section>
         <section class="card"><h3>Pages du cours <span class="mute">(${pages.length})</span></h3><div class="ed-list">${pages.map(pageHTML).join('')}</div>
-          <button type="button" class="btn secondary sm" id="addp">${icon('plus', 15, 2.2)} Ajouter une page</button></section>
-        <section class="card"><h3>Quiz <span class="mute">(${questions.length} question${questions.length > 1 ? 's' : ''})</span></h3><p class="mute">Le quiz est noté : le résultat apparaît dans le suivi et sur le relevé de notes.</p>
+          <div class="row-act" style="justify-content:flex-start"><button type="button" class="btn secondary sm" id="addp">${icon('plus', 15, 2.2)} Ajouter une page</button><button type="button" class="btn secondary sm" id="addpdf">${icon('file-text', 15, 2)} Ajouter un PDF</button><span class="err" id="pderr" role="alert"></span></div></section>
+        <section class="card"><h3>Quiz <span class="mute">(${questions.length} question${questions.length > 1 ? 's' : ''})</span></h3><p class="mute">Facultatif. Le quiz est noté : le résultat apparaît dans le suivi et sur le bulletin. Sans quiz, l'élève marque simplement le cours comme terminé.</p>
           <div class="ed-list">${questions.map(qHTML).join('')}</div><button type="button" class="btn secondary sm" id="addq">${icon('plus', 15, 2.2)} Ajouter une question</button></section>
         <section class="card ed-save"><label class="ed-pub"><input type="checkbox" id="cpub" ${c.published ? 'checked' : ''}> <span><b>Publier</b> : visible par les élèves de l'établissement</span></label>
           <div class="err" id="cerr" role="alert"></div><button class="btn">Enregistrer le cours</button></section></form>`;
       const $ = s => pane.querySelector(s);
       $('#cback').onclick = () => coursesPane(pane);
       $('#addp').onclick = () => { sync(); pages.push({ title: '', text: '', tip: '' }); render(); pane.querySelector(`[data-p="${pages.length - 1}"] input`).focus(); };
+      $('#addpdf').onclick = async () => {
+        const file = await pickPdf(); if (!file) return;
+        const b = $('#addpdf'); b.disabled = true; $('#pderr').textContent = 'Envoi du PDF…';
+        try { const f = await uploadPdf(file); sync(); pages.push({ kind: 'pdf', title: titleFrom(f.name), text: '', file_id: f.id, name: f.name }); render(); }
+        catch (x) { $('#pderr').textContent = x.message; b.disabled = false; }
+      };
       $('#addq').onclick = () => { sync(); questions.push({ text: '', options: ['', ''], answer: 0, explanation: '' }); render(); pane.querySelector(`[data-q="${questions.length - 1}"] input`).focus(); };
       pane.querySelectorAll('[data-px]').forEach(b => b.onclick = () => { sync(); pages.splice(+b.dataset.px, 1); render(); });
       pane.querySelectorAll('[data-pu]').forEach(b => b.onclick = () => { sync(); const i = +b.dataset.pu; [pages[i - 1], pages[i]] = [pages[i], pages[i - 1]]; render(); });
@@ -291,5 +335,5 @@
     render(); scrollTo(0, 0);
   }
 
-  window.Staff = { homeworkPane, reportsPane, coursesPane };
+  window.Staff = { homeworkPane, reportsPane, coursesPane, NO_CLASS };
 })();

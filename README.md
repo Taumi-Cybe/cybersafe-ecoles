@@ -38,7 +38,10 @@ Stack : Node 22 (SQLite intégré `node:sqlite`), Express 5, PDFKit (relevés), 
 | **Mot de passe à la première connexion** | Tous les comptes créés par la direction | Mot de passe provisoire → changement obligatoire avant tout accès (`must_change_password`). Changement à tout moment via *Mot de passe* (`POST /api/change-password` avec confirmation). |
 | **Contenu** | Parcours supérieur | **15 pages de cours minimum** dans chacun des 15 modules (147 pages ajoutées, contenu défensif), exercices dans **tous** les modules (dont les 12 de sensibilisation). Lycée et supérieur n'ont aucun cours en commun. |
 
-Nouvelles tables : `class_modules`, `assignment_grades`, `report_comments`, `exercise_responses`, `grades_history` ; nouvelles colonnes `users.must_change_password`, `assignments.max_score`, `schools.period_scheme`. Les migrations sont automatiques au démarrage, les résultats existants sont conservés.
+| **Plusieurs enseignants par classe** | Direction → onglet Classes → bouton *Enseignants* | Cases à cocher ; chaque enseignant de la classe la suit, donne des devoirs, règle la visibilité et rédige les appréciations. Un bandeau signale les enseignants rattachés à aucune classe, et l'enseignant sans classe voit quoi demander. `POST/PATCH /api/classes` acceptent `teacher_ids`. |
+| **Cours en PDF** | Enseignant / direction → onglet Cours | *Cours à partir d'un PDF*, ou *Ajouter un PDF* dans n'importe quel cours : une page « Document » lue directement dans le cours (lecteur du navigateur, plein écran, téléchargement). PDF vérifiés, 20 Mo maximum, 1 Go par établissement. Le quiz devient facultatif. Routes `POST /api/files`, `GET /api/files/:id`, `DELETE /api/files/:id`. |
+
+Nouvelles tables : `class_teachers`, `files`, `course_files`, `class_modules`, `assignment_grades`, `report_comments`, `exercise_responses`, `grades_history` ; nouvelles colonnes `users.must_change_password`, `assignments.max_score`, `schools.period_scheme`. Les migrations sont automatiques au démarrage, les résultats existants sont conservés.
 
 ### Tester ces nouveautés en 10 minutes
 

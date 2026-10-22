@@ -29,6 +29,9 @@ function createApp(opts = {}) {
   const secret = env.JWT_SECRET || (prod ? '' : 'dev-secret-change-me');
   if (!secret || (prod && secret.length < 16)) throw new Error('JWT_SECRET manquant ou trop court (16 caractères minimum). Voir DEPLOY.md.');
   const dbFile = env.DB_FILE || path.join(__dirname, 'data', 'data.db');
+  // Fichiers déposés (PDF des cours) : sur le même disque persistant que la base, sauf réglage contraire.
+  const uploadDir = env.UPLOAD_DIR || path.join(path.dirname(dbFile), 'uploads');
+  const UPLOAD_MAX = Math.max(1, Number(env.UPLOAD_MAX_MB || 20)) * 1048576, UPLOAD_QUOTA = Math.max(10, Number(env.UPLOAD_QUOTA_MB || 1024)) * 1048576;
   const db = opts.db || open(dbFile);
   syncContent(db);
   const stripe = opts.stripe !== undefined ? opts.stripe : (env.STRIPE_SECRET_KEY ? new (require('stripe'))(env.STRIPE_SECRET_KEY) : null);
@@ -47,7 +50,7 @@ function createApp(opts = {}) {
   const sweep = setInterval(() => { const now = Date.now(); for (const [k, b] of buckets) if (b.reset < now) buckets.delete(k); }, 600000); sweep.unref();
 
   const app = express();
-  app.locals.db = db; app.locals.stripe = stripe; app.locals.billing = billing; app.locals.mailer = mailer; app.locals.dbFile = dbFile; app.locals.sweep = sweep;
+  app.locals.db = db; app.locals.stripe = stripe; app.locals.billing = billing; app.locals.mailer = mailer; app.locals.dbFile = dbFile; app.locals.uploadDir = uploadDir; app.locals.sweep = sweep;
   app.disable('x-powered-by');
   if (prod || env.TRUST_PROXY) app.set('trust proxy', Number(env.TRUST_PROXY ?? 1));
 
@@ -218,7 +221,7 @@ function createApp(opts = {}) {
     if (s.stripe_subscription_id && (s.status === 'active' || s.status === 'past_due') && !s.cancel_at_period_end)
       return res.status(409).json({ error: 'Un abonnement par carte est en cours : résiliez-le d\'abord avec « Gérer l\'abonnement », puis revenez supprimer l\'établissement.' });
     const to = EMAIL.test(u.email) ? u.email : null;
-    purge.deleteSchool(db, s.id);
+    purge.deleteSchool(db, s.id, { uploadDir });
     console.log(`Établissement n°${s.id} supprimé par sa direction.`);
     if (to) mailer.schoolDeleted(to, { name: u.name, school: s.name }).catch(() => {});
     res.clearCookie('token').json({ ok: true });
@@ -285,24 +288,48 @@ function createApp(opts = {}) {
   /* ───── Classes et comptes (établissement) ───── */
   const ownClass = (req, id) => id ? db.prepare('SELECT * FROM classes WHERE id=? AND school_id=?').get(id, req.user.school_id) : null;
   const ownUser = (req, id) => db.prepare("SELECT * FROM users WHERE id=? AND school_id=? AND role<>'admin'").get(id, req.user.school_id);
+  // Une classe peut avoir plusieurs enseignants (table class_teachers). TEACHES(alias) : condition SQL « l'utilisateur enseigne dans la classe ».
+  const TEACHES = a => `EXISTS (SELECT 1 FROM class_teachers ct WHERE ct.class_id=${a}.id AND ct.user_id=?)`;
+  const teachersOf = cid => db.prepare("SELECT u.id, u.name FROM class_teachers ct JOIN users u ON u.id=ct.user_id WHERE ct.class_id=? ORDER BY u.name").all(cid);
+  // Liste d'enseignants envoyée par la direction : uniquement des enseignants de l'établissement.
+  function readTeachers(req) {
+    const b = req.body || {};
+    const raw = Array.isArray(b.teacher_ids) ? b.teacher_ids : b.teacher_id ? [b.teacher_id] : [];
+    const ids = [...new Set(raw.map(Number).filter(Boolean))];
+    if (ids.length > 50) return { error: '50 enseignants maximum par classe.' };
+    for (const id of ids) if (!db.prepare("SELECT 1 FROM users WHERE id=? AND school_id=? AND role='teacher'").get(id, req.user.school_id)) return { error: 'Enseignant inconnu.' };
+    return { ids };
+  }
+  const setTeachers = (cid, ids) => {
+    db.prepare('DELETE FROM class_teachers WHERE class_id=?').run(cid);
+    const ins = db.prepare('INSERT INTO class_teachers (class_id,user_id) VALUES (?,?)'); ids.forEach(id => ins.run(cid, id));
+    db.prepare('UPDATE classes SET teacher_id=? WHERE id=?').run(ids[0] || null, cid);   // premier enseignant = référent (compatibilité)
+  };
 
   app.get('/api/classes', auth(['admin', 'teacher']), gate, (req, res) => {
-    res.json(db.prepare(`SELECT c.*, (SELECT COUNT(*) FROM users WHERE class_id=c.id) students FROM classes c
-      WHERE school_id=? AND (?='admin' OR teacher_id=?) ORDER BY c.name`).all(req.user.school_id, req.user.role, req.user.id));
+    res.json(db.prepare(`SELECT c.*, (SELECT COUNT(*) FROM users WHERE class_id=c.id AND role='student') students FROM classes c
+      WHERE c.school_id=? AND (?='admin' OR ${TEACHES('c')}) ORDER BY c.name`).all(req.user.school_id, req.user.role, req.user.id)
+      .map(c => { const t = teachersOf(c.id); return { ...c, teachers: t, teacher_ids: t.map(x => x.id) }; }));
   });
   app.post('/api/classes', auth(['admin']), gate, (req, res) => {
     // Le niveau des classes est celui de l'établissement : un lycée n'a que des classes de lycée, une université que du supérieur.
-    const type = req.school.type, name = text(req.body?.name, 80), level = req.body?.level || type, tid = Number(req.body?.teacher_id) || null;
+    const type = req.school.type, name = text(req.body?.name, 80), level = req.body?.level || type, T = readTeachers(req);
     if (!name) return res.status(400).json({ error: 'Nom de la classe requis.' });
     if (level !== type) return res.status(400).json({ error: type === 'lycee' ? 'Votre établissement est un lycée : ses classes suivent le parcours Lycée.' : 'Votre établissement relève du supérieur : ses classes suivent le parcours Université / Supérieur.' });
-    if (tid && !db.prepare("SELECT 1 FROM users WHERE id=? AND school_id=? AND role='teacher'").get(tid, req.user.school_id)) return res.status(400).json({ error: 'Enseignant inconnu.' });
-    res.json({ id: Number(db.prepare('INSERT INTO classes (school_id,name,level,teacher_id) VALUES (?,?,?,?)').run(req.user.school_id, name, level, tid).lastInsertRowid) });
+    if (T.error) return res.status(400).json(T);
+    const id = db.transaction(() => { const id = Number(db.prepare('INSERT INTO classes (school_id,name,level) VALUES (?,?,?)').run(req.user.school_id, name, level).lastInsertRowid); setTeachers(id, T.ids); return id; })();
+    res.json({ id });
   });
   app.patch('/api/classes/:id', auth(['admin']), gate, (req, res) => {
     const c = ownClass(req, Number(req.params.id)); if (!c) return res.status(404).json({ error: 'Classe introuvable.' });
-    const tid = Number(req.body?.teacher_id) || null;
-    if (tid && !db.prepare("SELECT 1 FROM users WHERE id=? AND school_id=? AND role='teacher'").get(tid, req.user.school_id)) return res.status(400).json({ error: 'Enseignant inconnu.' });
-    db.prepare('UPDATE classes SET teacher_id=? WHERE id=?').run(tid, c.id); res.json({ ok: true });
+    const name = req.body?.name !== undefined ? text(req.body.name, 80) : null;
+    if (req.body?.name !== undefined && !name) return res.status(400).json({ error: 'Nom de la classe requis.' });
+    const T = readTeachers(req); if (T.error) return res.status(400).json(T);
+    db.transaction(() => {
+      if (name) db.prepare('UPDATE classes SET name=? WHERE id=?').run(name, c.id);
+      if (req.body?.teacher_ids !== undefined || req.body?.teacher_id !== undefined) setTeachers(c.id, T.ids);
+    })();
+    res.json({ ok: true, teachers: teachersOf(c.id) });
   });
   app.delete('/api/classes/:id', auth(['admin']), gate, (req, res) => {
     const c = ownClass(req, Number(req.params.id)); if (!c) return res.status(404).json({ error: 'Classe introuvable.' });
@@ -310,6 +337,7 @@ function createApp(opts = {}) {
       db.prepare('DELETE FROM submissions WHERE assignment_id IN (SELECT id FROM assignments WHERE class_id=?)').run(c.id);
       db.prepare('DELETE FROM assignment_grades WHERE assignment_id IN (SELECT id FROM assignments WHERE class_id=?)').run(c.id);
       db.prepare('DELETE FROM class_modules WHERE class_id=?').run(c.id);
+      db.prepare('DELETE FROM class_teachers WHERE class_id=?').run(c.id);
       db.prepare('DELETE FROM assignments WHERE class_id=?').run(c.id);
       db.prepare('UPDATE users SET class_id=NULL WHERE class_id=?').run(c.id); db.prepare('DELETE FROM classes WHERE id=?').run(c.id);
     })();
@@ -380,6 +408,7 @@ function createApp(opts = {}) {
       db.prepare('DELETE FROM appreciations WHERE user_id=?').run(u.id);
       for (const t of ['assignment_grades', 'report_comments', 'exercise_responses', 'grades_history']) db.prepare(`DELETE FROM ${t} WHERE user_id=?`).run(u.id);
       db.prepare('UPDATE classes SET teacher_id=NULL WHERE teacher_id=?').run(u.id);
+      db.prepare('DELETE FROM class_teachers WHERE user_id=?').run(u.id);
       db.prepare('DELETE FROM users WHERE id=?').run(u.id);
     })();
     res.json({ ok: true });
@@ -426,7 +455,7 @@ function createApp(opts = {}) {
       const c = staffClass(req, req.body.class_id); if (!c) return res.status(404).json({ error: 'Classe introuvable.' });
       if (c.level !== m.level) return res.status(400).json({ error: 'Ce cours n\'est pas du niveau de cette classe.' });
       classes = [c];
-    } else classes = db.prepare(`SELECT * FROM classes WHERE school_id=? AND level=? AND (?='admin' OR teacher_id=?)`).all(req.user.school_id, m.level, req.user.role, req.user.id);
+    } else classes = db.prepare(`SELECT * FROM classes c WHERE c.school_id=? AND c.level=? AND (?='admin' OR ${TEACHES('c')})`).all(req.user.school_id, m.level, req.user.role, req.user.id);
     const up = db.prepare(`INSERT INTO class_modules (class_id,module_id,visible,updated_by,updated_at) VALUES (?,?,?,?,?)
       ON CONFLICT(class_id,module_id) DO UPDATE SET visible=excluded.visible, updated_by=excluded.updated_by, updated_at=excluded.updated_at`);
     const now = new Date().toISOString();
@@ -606,7 +635,7 @@ function createApp(opts = {}) {
   });
 
   /* ───── Accès d'un membre du personnel à une classe / un élève ───── */
-  const staffClass = (req, id) => db.prepare('SELECT * FROM classes WHERE id=? AND school_id=? AND (?=\'admin\' OR teacher_id=?)').get(Number(id), req.user.school_id, req.user.role, req.user.id);
+  const staffClass = (req, id) => db.prepare(`SELECT * FROM classes c WHERE c.id=? AND c.school_id=? AND (?='admin' OR ${TEACHES('c')})`).get(Number(id), req.user.school_id, req.user.role, req.user.id);
   const staffStudent = (req, id) => {
     const u = db.prepare("SELECT * FROM users WHERE id=? AND school_id=? AND role='student'").get(Number(id), req.user.school_id);
     if (!u) return null;
@@ -660,7 +689,7 @@ function createApp(opts = {}) {
       return res.json(list.map(a => studentView(a, req.user.id)));
     }
     const list = db.prepare(`SELECT a.*, c.name class_name FROM assignments a JOIN classes c ON c.id=a.class_id
-      WHERE a.school_id=? AND (?='admin' OR c.teacher_id=?) ORDER BY a.due_at DESC`).all(req.user.school_id, req.user.role, req.user.id);
+      WHERE a.school_id=? AND (?='admin' OR ${TEACHES('c')}) ORDER BY a.due_at DESC`).all(req.user.school_id, req.user.role, req.user.id);
     res.json(list.map(a => {
       const st = db.prepare("SELECT id FROM users WHERE class_id=? AND role='student'").all(a.class_id).map(u => report.assignmentStatus(db, a, u.id));
       const graded = db.prepare('SELECT COUNT(*) n FROM assignment_grades WHERE assignment_id=?').get(a.id).n;
@@ -879,6 +908,49 @@ function createApp(opts = {}) {
     invoice.sendDocument(res, { kind, order: o, school: billing.getSchool(o.school_id), co: co(), planName: planOf(o.plan)?.name || o.plan });
   });
 
+  /* ───── Fichiers PDF des cours ───── */
+  const fs = require('fs'), crypto = require('crypto');
+  const fileRow = (req, id) => db.prepare('SELECT * FROM files WHERE id=? AND school_id=?').get(Number(id), req.user.school_id);
+  // Dépôt : corps brut application/pdf, nom du fichier dans l'en-tête X-File-Name (encodé).
+  app.post('/api/files', auth(['admin', 'teacher']), gate, express.raw({ type: 'application/pdf', limit: UPLOAD_MAX }), (req, res) => {
+    const buf = req.body;
+    if (!Buffer.isBuffer(buf) || !buf.length) return res.status(400).json({ error: 'Envoyez un fichier PDF.' });
+    if (buf.subarray(0, 5).toString('latin1') !== '%PDF-') return res.status(400).json({ error: 'Ce fichier n\'est pas un PDF valide.' });
+    const used = db.prepare('SELECT COALESCE(SUM(size),0) n FROM files WHERE school_id=?').get(req.user.school_id).n;
+    if (used + buf.length > UPLOAD_QUOTA) return res.status(413).json({ error: `Espace de stockage de l'établissement plein (${Math.round(UPLOAD_QUOTA / 1048576)} Mo). Supprimez des cours inutilisés.` });
+    let name = 'document.pdf'; try { name = decodeURIComponent(String(req.get('x-file-name') || name)); } catch {}
+    name = name.replace(/[\u0000-\u001f\\/:*?"<>|]+/g, ' ').trim().slice(0, 150) || 'document.pdf';
+    if (!/\.pdf$/i.test(name)) name += '.pdf';
+    const dir = path.join(uploadDir, String(req.user.school_id)), stored = crypto.randomBytes(16).toString('hex') + '.pdf';
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, stored), buf, { mode: 0o640 });
+    const id = Number(db.prepare('INSERT INTO files (school_id,author_id,name,size,sha256,storage,created_at) VALUES (?,?,?,?,?,?,?)')
+      .run(req.user.school_id, req.user.id, name, buf.length, crypto.createHash('sha256').update(buf).digest('hex'), `${req.user.school_id}/${stored}`, new Date().toISOString()).lastInsertRowid);
+    res.json({ id, name, size: buf.length });
+  });
+  // Lecture : le personnel de l'établissement, ou un élève qui a accès à un cours contenant ce fichier.
+  app.get('/api/files/:id', auth(), gate, (req, res) => {
+    const f = fileRow(req, req.params.id); if (!f) return res.status(404).json({ error: 'Fichier introuvable.' });
+    if (req.user.role === 'student') {
+      const mods = db.prepare('SELECT module_id FROM course_files WHERE file_id=?').all(f.id);
+      if (!mods.some(r => studentModule(req, r.module_id))) return res.status(403).json(NOT_AVAILABLE);
+    }
+    const abs = path.join(uploadDir, f.storage);
+    if (!abs.startsWith(path.resolve(uploadDir) + path.sep) || !fs.existsSync(abs)) return res.status(404).json({ error: 'Fichier introuvable.' });
+    const disp = req.query.download ? 'attachment' : 'inline';
+    res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `${disp}; filename="${f.name.replace(/[^\x20-\x7e]/g, '_').replace(/"/g, '')}"; filename*=UTF-8''${encodeURIComponent(f.name)}`,
+      'Cache-Control': 'private, max-age=300', 'X-Frame-Options': 'SAMEORIGIN', 'Content-Security-Policy': "frame-ancestors 'self'" });
+    fs.createReadStream(abs).pipe(res);
+  });
+  app.delete('/api/files/:id', auth(['admin', 'teacher']), gate, (req, res) => {
+    const f = fileRow(req, req.params.id); if (!f) return res.status(404).json({ error: 'Fichier introuvable.' });
+    if (req.user.role === 'teacher' && f.author_id !== req.user.id) return res.status(403).json({ error: 'Seul l\'auteur du fichier ou la direction peut le supprimer.' });
+    if (db.prepare('SELECT 1 FROM course_files WHERE file_id=?').get(f.id)) return res.status(409).json({ error: 'Ce fichier est utilisé dans un cours : retirez-le d\'abord du cours.' });
+    db.prepare('DELETE FROM files WHERE id=?').run(f.id);
+    fs.rmSync(path.join(uploadDir, f.storage), { force: true });
+    res.json({ ok: true });
+  });
+
   /* ───── Cours créés par l'établissement (éditeur) ───── */
   const ownCourse = (req, id) => {
     const m = db.prepare('SELECT * FROM modules WHERE id=? AND school_id=?').get(Number(id), req.user.school_id);
@@ -886,15 +958,22 @@ function createApp(opts = {}) {
     if (req.user.role === 'teacher' && m.author_id !== req.user.id) return false;   // un enseignant ne modifie que ses cours
     return m;
   };
-  function readCourse(b) {
+  function readCourse(b, schoolId) {
     const title = text(b.title, 120), summary = text(b.summary, 300), category = text(b.category, 60) || 'Cours de l\'établissement';
     const duration = Math.max(5, Math.min(600, Math.round(Number(b.duration) || 20)));
-    const pages = (Array.isArray(b.pages) ? b.pages : []).map(x => ({ icon: '📜', title: text(x?.title, 120), text: String(x?.text ?? '').trim().slice(0, 12000), tip: text(x?.tip, 400) || undefined }));
+    const pages = (Array.isArray(b.pages) ? b.pages : []).map(x => x?.kind === 'pdf'
+      ? { kind: 'pdf', icon: '📄', title: text(x?.title, 120), text: String(x?.text ?? '').trim().slice(0, 2000), file_id: Number(x?.file_id) || 0, name: '' }
+      : { icon: '📜', title: text(x?.title, 120), text: String(x?.text ?? '').trim().slice(0, 12000), tip: text(x?.tip, 400) || undefined });
     const questions = (Array.isArray(b.questions) ? b.questions : []).map(q => ({
       text: text(q?.text, 400), options: (Array.isArray(q?.options) ? q.options : []).map(o => text(o, 200)).filter(Boolean), answer: Number(q?.answer), explanation: text(q?.explanation, 600) }));
     if (!title) return { error: 'Le titre du cours est requis.' };
     if (!pages.length || pages.length > 40) return { error: 'Un cours contient de 1 à 40 pages.' };
-    if (pages.some(x => !x.title || !x.text)) return { error: 'Chaque page doit avoir un titre et un contenu.' };
+    if (pages.some(x => !x.title || (!x.text && x.kind !== 'pdf'))) return { error: 'Chaque page doit avoir un titre et un contenu.' };
+    for (const pg of pages.filter(x => x.kind === 'pdf')) {
+      const f = db.prepare('SELECT name FROM files WHERE id=? AND school_id=?').get(pg.file_id, schoolId);
+      if (!f) return { error: `Page « ${pg.title} » : fichier PDF introuvable, déposez-le de nouveau.` };
+      pg.name = f.name;
+    }
     if (questions.length > 40) return { error: '40 questions maximum.' };
     for (const [i, q] of questions.entries()) {
       if (!q.text || q.options.length < 2 || q.options.length > 6) return { error: `Question ${i + 1} : un énoncé et 2 à 6 réponses sont requis.` };
@@ -902,6 +981,12 @@ function createApp(opts = {}) {
     }
     return { title, summary, category, duration, pages, questions, published: b.published ? 1 : 0 };
   }
+  // Fichiers utilisés par le cours (pour les droits de lecture des élèves).
+  const linkFiles = (id, pages) => {
+    db.prepare('DELETE FROM course_files WHERE module_id=?').run(id);
+    const ins = db.prepare('INSERT OR IGNORE INTO course_files (module_id,file_id) VALUES (?,?)');
+    pages.filter(p => p.kind === 'pdf').forEach(p => ins.run(id, p.file_id));
+  };
   const writeQuestions = (id, qs) => {
     db.prepare('DELETE FROM questions WHERE module_id=?').run(id);
     const ins = db.prepare('INSERT INTO questions (module_id,text,options,answer,explanation) VALUES (?,?,?,?,?)');
@@ -917,17 +1002,17 @@ function createApp(opts = {}) {
     const m = db.prepare('SELECT * FROM modules WHERE id=? AND school_id=?').get(Number(req.params.id), req.user.school_id);
     if (!m) return res.status(404).json({ error: 'Cours introuvable.' });
     res.json({ id: m.id, title: m.title, summary: m.summary, category: m.category, duration: m.duration, published: !!m.published,
-      pages: JSON.parse(m.content).map(({ title, text, tip }) => ({ title, text, tip: tip || '' })),
+      pages: JSON.parse(m.content).map(({ kind, title, text, tip, file_id, name }) => kind === 'pdf' ? { kind, title, text: text || '', file_id, name } : { title, text, tip: tip || '' }),
       questions: db.prepare('SELECT text,options,answer,explanation FROM questions WHERE module_id=? ORDER BY id').all(m.id).map(q => ({ ...q, options: JSON.parse(q.options) })) });
   });
   app.post('/api/courses', auth(['admin', 'teacher']), gate, (req, res) => {
-    const c = readCourse(req.body || {}); if (c.error) return res.status(400).json(c);
+    const c = readCourse(req.body || {}, req.user.school_id); if (c.error) return res.status(400).json(c);
     if (db.prepare('SELECT COUNT(*) n FROM modules WHERE school_id=?').get(req.user.school_id).n >= 200) return res.status(400).json({ error: '200 cours maximum par établissement.' });
     const id = db.transaction(() => {
       const id = Number(db.prepare(`INSERT INTO modules (level,title,summary,icon,content,position,category,duration,school_id,author_id,published,updated_at)
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(req.school.type, c.title, c.summary, '📜', JSON.stringify(c.pages), 100000, c.category, c.duration, req.user.school_id, req.user.id, c.published, new Date().toISOString()).lastInsertRowid);
       db.prepare('UPDATE modules SET position=? WHERE id=?').run(100000 + id, id);
-      writeQuestions(id, c.questions); return id;
+      writeQuestions(id, c.questions); linkFiles(id, c.pages); return id;
     })();
     res.json({ id });
   });
@@ -935,11 +1020,11 @@ function createApp(opts = {}) {
     const m = ownCourse(req, req.params.id);
     if (m === null) return res.status(404).json({ error: 'Cours introuvable.' });
     if (m === false) return res.status(403).json({ error: 'Seul l\'auteur du cours ou la direction peut le modifier.' });
-    const c = readCourse(req.body || {}); if (c.error) return res.status(400).json(c);
+    const c = readCourse(req.body || {}, req.user.school_id); if (c.error) return res.status(400).json(c);
     db.transaction(() => {
       db.prepare('UPDATE modules SET title=?, summary=?, content=?, category=?, duration=?, published=?, updated_at=? WHERE id=?')
         .run(c.title, c.summary, JSON.stringify(c.pages), c.category, c.duration, c.published, new Date().toISOString(), m.id);
-      writeQuestions(m.id, c.questions);
+      writeQuestions(m.id, c.questions); linkFiles(m.id, c.pages);
     })();
     res.json({ ok: true });
   });
@@ -951,6 +1036,7 @@ function createApp(opts = {}) {
       const as = db.prepare("SELECT id FROM assignments WHERE kind='module' AND ref=?").all(String(m.id));
       as.forEach(a => { db.prepare('DELETE FROM submissions WHERE assignment_id=?').run(a.id); db.prepare('DELETE FROM assignment_grades WHERE assignment_id=?').run(a.id); db.prepare('DELETE FROM assignments WHERE id=?').run(a.id); });
       db.prepare('DELETE FROM class_modules WHERE module_id=?').run(m.id); db.prepare('DELETE FROM exercise_responses WHERE module_id=?').run(m.id);
+      db.prepare('DELETE FROM course_files WHERE module_id=?').run(m.id);   // les fichiers devenus inutiles sont effacés par la maintenance quotidienne
       db.prepare('DELETE FROM progress WHERE module_id=?').run(m.id); db.prepare('DELETE FROM questions WHERE module_id=?').run(m.id); db.prepare('DELETE FROM modules WHERE id=?').run(m.id);
     })();
     res.json({ ok: true });
@@ -962,7 +1048,7 @@ function createApp(opts = {}) {
     const school = db.prepare('SELECT id,name,type,city,director_name,director_title,school_year,status,plan,trial_ends_at,period_end,created_at FROM schools WHERE id=?').get(sid);
     const data = {
       format: 'cybersafe-ecoles-export', version: 1, exported_at: new Date().toISOString(), school,
-      classes: q('SELECT id,name,level,teacher_id FROM classes WHERE school_id=?'),
+      classes: q('SELECT id,name,level,teacher_id FROM classes WHERE school_id=?').map(c => ({ ...c, teacher_ids: teachersOf(c.id).map(t => t.id) })),
       users: q('SELECT id,role,name,email AS login,class_id FROM users WHERE school_id=?'),
       progress: q('SELECT p.user_id,p.module_id,m.title module,p.score,p.total,p.updated_at FROM progress p JOIN users u ON u.id=p.user_id JOIN modules m ON m.id=p.module_id WHERE u.school_id=?'),
       final_quiz: q('SELECT e.user_id,e.best,e.total,e.last,e.attempts,e.updated_at FROM exams e JOIN users u ON u.id=e.user_id WHERE u.school_id=?'),
@@ -974,6 +1060,7 @@ function createApp(opts = {}) {
       homework_grades: q('SELECT g.assignment_id,g.user_id,g.score,a.max_score,g.feedback,g.graded_at FROM assignment_grades g JOIN assignments a ON a.id=g.assignment_id WHERE a.school_id=?'),
       exercise_responses: q('SELECT e.user_id,e.module_id,e.idx,e.answer,e.correct,e.updated_at FROM exercise_responses e JOIN users u ON u.id=e.user_id WHERE u.school_id=?'),
       grades_history: q('SELECT h.user_id,h.day,h.general,h.courses,h.homework FROM grades_history h JOIN users u ON u.id=h.user_id WHERE u.school_id=?'),
+      files: q('SELECT id,name,size,sha256,author_id,created_at FROM files WHERE school_id=?'),
       course_visibility: q('SELECT cm.class_id,cm.module_id,cm.visible,cm.updated_at FROM class_modules cm JOIN classes c ON c.id=cm.class_id WHERE c.school_id=?'),
       orders: q('SELECT number,invoice_number,plan,amount_cents,status,billing_name,billing_address,siret,purchase_order,service_code,created_at,paid_at,period_start,period_end FROM orders WHERE school_id=?'),
       courses: q('SELECT id,title,summary,category,duration,published,author_id,content,updated_at FROM modules WHERE school_id=?').map(m => ({ ...m, published: !!m.published, pages: JSON.parse(m.content), content: undefined,
@@ -989,7 +1076,7 @@ function createApp(opts = {}) {
     const rows = db.prepare(`SELECT c.id cid, c.name cname, c.level, u.id uid, u.name uname, COUNT(p.id) done, COALESCE(SUM(p.score),0) sc, COALESCE(SUM(p.total),0) tot,
       (SELECT ROUND(100.0*best/total) FROM exams WHERE user_id=u.id) exam, (SELECT COALESCE(SUM(points),0) FROM ctf_state WHERE user_id=u.id AND solved_at IS NOT NULL) ctf
       FROM classes c LEFT JOIN users u ON u.class_id=c.id AND u.role='student' LEFT JOIN progress p ON p.user_id=u.id
-      WHERE c.school_id=? AND (?='admin' OR c.teacher_id=?) GROUP BY c.id, u.id ORDER BY c.name, u.name`).all(req.user.school_id, req.user.role, req.user.id);
+      WHERE c.school_id=? AND (?='admin' OR ${TEACHES('c')}) GROUP BY c.id, u.id ORDER BY c.name, u.name`).all(req.user.school_id, req.user.role, req.user.id);
     const out = new Map(), hiddenN = new Map();
     for (const r of rows) {
       if (!out.has(r.cid)) { out.set(r.cid, { id: r.cid, name: r.cname, level: r.level, students: [] }); hiddenN.set(r.cid, report.hiddenFor(db, r.cid).size); }
@@ -1015,6 +1102,7 @@ function createApp(opts = {}) {
   }));
   app.use((err, req, res, next) => {
     if (err.type === 'entity.parse.failed') return res.status(400).json({ error: 'Requête invalide.' });
+    if (err.type === 'entity.too.large') return res.status(413).json({ error: `Fichier trop volumineux (${Math.round(UPLOAD_MAX / 1048576)} Mo maximum).` });
     if (err.expose && err.status) return res.status(err.status).json({ error: err.message, code: err.code });
     if (/UNIQUE/.test(err.message || '')) return res.status(409).json({ error: 'Cet identifiant est déjà utilisé.' });
     if (err.type && /^stripe|Stripe/.test(err.type)) { console.error('Stripe :', err.message); return res.status(502).json({ error: 'Le service de paiement est momentanément indisponible. Réessayez dans un instant.' }); }
@@ -1032,7 +1120,7 @@ if (require.main === module) {
     for (const m of [...errors, ...warnings]) console.warn('Configuration : ' + m);
   }
   const stopBackups = startBackups(db, env.BACKUP_DIR || path.join(path.dirname(dbFile), 'backups'));
-  const stopMaintenance = purge.startMaintenance({ db, env, mailer: app.locals.mailer, stripe: app.locals.stripe, appUrl: (env.APP_URL || '').replace(/\/$/, '') });
+  const stopMaintenance = purge.startMaintenance({ db, env, mailer: app.locals.mailer, stripe: app.locals.stripe, uploadDir: app.locals.uploadDir, appUrl: (env.APP_URL || '').replace(/\/$/, '') });
   const server = app.listen(Number(env.PORT) || 3000, () => console.log(`CyberSafe Écoles prête sur le port ${server.address().port}`));
   const bye = () => { stopBackups(); stopMaintenance(); server.close(() => { try { db.close(); } catch {} process.exit(0); }); setTimeout(() => process.exit(0), 8000).unref(); };
   process.on('SIGTERM', bye); process.on('SIGINT', bye);

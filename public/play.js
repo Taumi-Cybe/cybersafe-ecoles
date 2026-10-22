@@ -6,7 +6,16 @@
   const fbHTML = (ok, title, text) => `<div class="fb ${ok ? 'ok' : 'ko'}">${icon(ok ? 'check' : 'x', 22, 2.2)}<div><strong>${esc(title)}</strong>${text ? esc(text) : ''}</div></div>`;
 
   /* ═════════ Défis dans les cours ═════════ */
-  function challenge(s, el) { ({ spot, swipe, order, lab, intro, exercises })[s.kind]?.(s, el); }
+  function challenge(s, el) { ({ spot, swipe, order, lab, intro, exercises, pdf })[s.kind]?.(s, el); }
+
+  /* ═════════ Document PDF déposé par l'enseignant ═════════
+     Lecteur intégré du navigateur ; sur téléphone, où il est souvent absent, les boutons d'ouverture et de téléchargement prennent le relais. */
+  function pdf(s, el) {
+    const url = '/api/files/' + Number(s.file_id);
+    el.innerHTML = `<div class="pdf-box"><iframe src="${url}" title="${esc(s.name || s.title)}" loading="lazy"></iframe></div>
+      <div class="pdf-act"><a class="sbtn sec" href="${url}" target="_blank" rel="noopener">${icon('eye', 18, 2)} Ouvrir en plein écran</a>
+      <a class="sbtn sec" href="${url}?download=1" download>${icon('download', 18, 2)} Télécharger</a><span class="mute">${esc(s.name || '')}</span></div>`;
+  }
 
   // Repérer les éléments suspects d'un message.
   function spot(s, el) {

@@ -23,7 +23,7 @@ function boot(extra = {}) {
     billingPortal: { sessions: { create: async p => { calls.portal.push(p); return { url: 'https://portal.stripe.test/p/1' }; } } },
     subscriptions: { retrieve: async id => { calls.retrieve.push(id); return subs[id]; } }
   };
-  const env = { JWT_SECRET: 'test-secret-test-secret', STRIPE_WEBHOOK_SECRET: WHSEC, REGISTER_LIMIT: '1000', CONTACT_EMAIL: 'contact@test.fr', ...extra };
+  const env = { JWT_SECRET: 'test-secret-test-secret', STRIPE_WEBHOOK_SECRET: WHSEC, REGISTER_LIMIT: '1000', CONTACT_EMAIL: 'contact@test.fr', UPLOAD_DIR: fs.mkdtempSync(path.join(os.tmpdir(), 'cs-up-')), ...extra };
   const app = createApp({ env, db: open(':memory:'), stripe });
   const server = app.listen(0);
   const base = `http://127.0.0.1:${server.address().port}`;
@@ -1049,4 +1049,101 @@ test('migration : les anciennes appréciations deviennent l\'appréciation « An
   const db2 = open(file);
   assert.deepEqual({ ...db2.prepare('SELECT period,text FROM report_comments WHERE user_id=5').get() }, { period: 'Année', text: 'Ancienne appréciation' });
   db2.raw.close();
+});
+
+/* ═════════ Plusieurs enseignants par classe, cours PDF ═════════ */
+test('classes : plusieurs enseignants, droits de chacun, compatibilité teacher_id', async () => {
+  const ctx = boot();
+  try {
+    const { admin } = await school(ctx, 'multi');
+    const mk = async n => { const r = (await admin.post('/api/users', { role: 'teacher', name: 'Prof ' + n, email: 'prof.' + n })).data; const c = ctx.client(); await c.post('/api/login', { email: 'prof.' + n, password: r.password }); return { id: r.id, c }; };
+    const [A, B, C] = [await mk('a'), await mk('b'), await mk('c')];
+    assert.equal((await admin.post('/api/classes', { name: 'X', level: 'lycee', teacher_ids: [999] })).status, 400);
+    const cls = (await admin.post('/api/classes', { name: 'Terminale 1', level: 'lycee', teacher_ids: [A.id, B.id] })).data;
+    const list = (await admin.get('/api/classes')).data.find(x => x.id === cls.id);
+    assert.deepEqual(list.teachers.map(t => t.id).sort(), [A.id, B.id].sort());
+    for (const T of [A, B]) {
+      assert.equal((await T.c.get('/api/classes')).data.length, 1, 'chaque enseignant voit la classe');
+      assert.equal((await T.c.post('/api/assignments', { class_id: cls.id, title: 'Devoir', kind: 'text', due_at: '2030-01-01' })).status, 200);
+    }
+    assert.equal((await C.c.get('/api/classes')).data.length, 0);
+    assert.equal((await C.c.post('/api/assignments', { class_id: cls.id, title: 'Devoir', kind: 'text', due_at: '2030-01-01' })).status, 400);
+    assert.equal((await B.c.get('/api/assignments')).data.length, 2, 'tous les devoirs de la classe');
+    // la direction change l'équipe
+    const p = await admin.patch('/api/classes/' + cls.id, { teacher_ids: [B.id, C.id] });
+    assert.equal(p.status, 200); assert.equal(p.data.teachers.length, 2);
+    assert.equal((await A.c.get('/api/classes')).data.length, 0, 'A retiré');
+    assert.equal((await C.c.get('/api/dashboard')).data.length, 1, 'C ajouté');
+    // ancien format : un seul enseignant
+    const old = (await admin.post('/api/classes', { name: 'Seconde 2', level: 'lycee', teacher_id: A.id })).data;
+    assert.equal((await A.c.get('/api/classes')).data[0].id, old.id);
+    // enseignant supprimé : retiré des classes
+    await admin.del('/api/users/' + C.id);
+    assert.deepEqual((await admin.get('/api/classes')).data.find(x => x.id === cls.id).teacher_ids, [B.id]);
+    assert.equal((await admin.get('/api/export')).data.classes.find(x => x.id === cls.id).teacher_ids[0], B.id);
+  } finally { ctx.close(); }
+});
+
+const PDF = Buffer.from('%PDF-1.4\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n2 0 obj << /Type /Pages /Kids [] /Count 0 >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF\n');
+const upload = (ctx, cl, buf, name = 'Cours réseau.pdf', type = 'application/pdf') => fetch(ctx.base + '/api/files', { method: 'POST', headers: { 'Content-Type': type, 'X-File-Name': encodeURIComponent(name), Cookie: cl.cookie() }, body: buf });
+
+test('cours PDF : dépôt vérifié, page Document, accès élève selon le cours, cours sans quiz', async () => {
+  const ctx = boot({ UPLOAD_MAX_MB: '1' });
+  try {
+    const L = await classe(ctx, 'pdf'), X = await classe(ctx, 'pdfx');
+    assert.equal((await upload(ctx, L.t, Buffer.from('pas un pdf'))).status, 400);
+    assert.equal((await upload(ctx, L.t, Buffer.concat([Buffer.from('%PDF-'), Buffer.alloc(1.5 * 1048576)]))).status, 413);
+    assert.equal((await upload(ctx, L.s, PDF)).status, 403, 'les élèves ne déposent pas');
+    const up = await upload(ctx, L.t, PDF, '../../Cours réseau.pdf');
+    assert.equal(up.status, 200); const f = await up.json();
+    assert.ok(!/[\/\\]/.test(f.name), 'nom de fichier nettoyé'); assert.equal(f.size, PDF.length);
+    const stored = ctx.db.prepare('SELECT storage FROM files WHERE id=?').get(f.id).storage;
+    assert.ok(fs.existsSync(path.join(ctx.app.locals.uploadDir, stored)));
+    // l'élève n'y a pas accès tant qu'aucun cours publié ne l'utilise
+    assert.equal((await L.s.get('/api/files/' + f.id)).status, 403);
+    assert.equal((await L.t.post('/api/courses', { title: 'Réseau', pages: [{ kind: 'pdf', title: 'Support', file_id: 99999 }] })).status, 400, 'fichier inconnu');
+    assert.equal((await X.t.post('/api/courses', { title: 'Vol', pages: [{ kind: 'pdf', title: 'Support', file_id: f.id }] })).status, 400, 'fichier d\'un autre établissement');
+    const c = (await L.t.post('/api/courses', { title: 'Le réseau du lycée', category: 'Réseaux', pages: [{ kind: 'pdf', title: 'Support de cours', text: 'Lisez les pages 1 à 4.', file_id: f.id }], published: false })).data;
+    assert.equal((await L.s.get('/api/files/' + f.id)).status, 403, 'brouillon : pas encore visible');
+    const full = (await L.t.get('/api/courses/' + c.id)).data;
+    assert.deepEqual([full.pages[0].kind, full.pages[0].file_id, full.pages[0].name], ['pdf', f.id, f.name]);
+    await L.t.put('/api/courses/' + c.id, { ...full, published: true });
+    const r = await fetch(ctx.base + '/api/files/' + f.id, { headers: { Cookie: L.s.cookie() } });
+    assert.equal(r.status, 200); assert.equal(r.headers.get('content-type'), 'application/pdf');
+    assert.match(r.headers.get('content-disposition'), /^inline/); assert.equal(r.headers.get('x-frame-options'), 'SAMEORIGIN');
+    assert.equal(Buffer.from(await r.arrayBuffer()).subarray(0, 5).toString(), '%PDF-');
+    assert.match((await fetch(ctx.base + `/api/files/${f.id}?download=1`, { headers: { Cookie: L.s.cookie() } })).headers.get('content-disposition'), /^attachment/);
+    assert.equal((await X.s.get('/api/files/' + f.id)).status, 404, 'autre établissement');
+    assert.equal((await X.t.get('/api/files/' + f.id)).status, 404);
+    // l'élève voit la page Document et termine un cours sans quiz
+    const m = (await L.s.get('/api/modules/' + c.id)).data;
+    assert.equal(m.steps[0].kind, 'pdf'); assert.equal(m.steps[0].file_id, f.id); assert.equal(m.questions.length, 0);
+    const sub = (await L.s.post(`/api/modules/${c.id}/submit`, { answers: {} })).data; assert.equal(sub.total, 0);
+    // cours masqué pour la classe : plus d'accès au fichier
+    await L.t.patch(`/api/modules/${c.id}/visibility`, { visible: false, class_id: L.classId });
+    assert.equal((await L.s.get('/api/files/' + f.id)).status, 403);
+    // suppression : refusée tant que le fichier sert, nettoyage des orphelins après le retrait du cours
+    assert.equal((await L.t.del('/api/files/' + f.id)).status, 409);
+    await L.t.del('/api/courses/' + c.id);
+    const { runMaintenance } = require('../purge');
+    assert.equal((await runMaintenance({ db: ctx.db, env: {}, uploadDir: ctx.app.locals.uploadDir })).files, 0, 'moins de 24 h : conservé');
+    const r2 = await runMaintenance({ db: ctx.db, env: {}, uploadDir: ctx.app.locals.uploadDir, now: Date.now() + 2 * 864e5 });
+    assert.equal(r2.files, 1); assert.ok(!fs.existsSync(path.join(ctx.app.locals.uploadDir, stored)), 'fichier effacé du disque');
+  } finally { ctx.close(); }
+});
+
+test('cours PDF : quota de l\'établissement et effacement avec l\'établissement', async () => {
+  const ctx = boot({ UPLOAD_QUOTA_MB: '10', UPLOAD_MAX_MB: '6' });
+  try {
+    const L = await classe(ctx, 'quota');
+    const big = Buffer.concat([Buffer.from('%PDF-'), Buffer.alloc(5 * 1048576)]);
+    assert.equal((await upload(ctx, L.t, big)).status, 200);
+    assert.equal((await upload(ctx, L.t, big)).status, 413, 'quota de 10 Mo dépassé');
+    const dir = path.join(ctx.app.locals.uploadDir, String(L.schoolId));
+    assert.ok(fs.existsSync(dir));
+    const del = await fetch(ctx.base + '/api/school', { method: 'DELETE', headers: { 'Content-Type': 'application/json', Cookie: L.admin.cookie() }, body: JSON.stringify({ password: 'motdepasse1', confirm: 'Établissement quota' }) });
+    assert.equal(del.status, 200);
+    assert.ok(!fs.existsSync(dir), 'PDF effacés avec l\'établissement');
+    assert.equal(ctx.db.prepare('SELECT COUNT(*) n FROM files WHERE school_id=?').get(L.schoolId).n, 0);
+  } finally { ctx.close(); }
 });
