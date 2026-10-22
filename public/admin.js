@@ -109,25 +109,44 @@
     $('#exp').onclick = () => exportResults(d);
   }
 
+  // Cases à cocher des enseignants (une classe peut en avoir plusieurs).
+  const teacherChecks = (teachers, ids = [], prefix = 'tc') => teachers.length
+    ? `<fieldset class="t-checks"><legend>Enseignants de la classe</legend>${teachers.map(t => `<label><input type="checkbox" name="teacher_ids" value="${t.id}" id="${prefix}${t.id}" ${ids.includes(t.id) ? 'checked' : ''}> ${esc(t.name)}</label>`).join('')}</fieldset>`
+    : `<p class="note">Aucun enseignant pour l'instant : créez leurs comptes dans l'onglet <b>Comptes</b>, puis associez-les à la classe.</p>`;
+  const checkedIds = form => [...form.querySelectorAll('input[name=teacher_ids]:checked')].map(i => Number(i.value));
+
   async function classesPane(pane) {
     const [classes, users] = await Promise.all([api('/api/classes'), api('/api/users')]);
     const teachers = users.filter(u => u.role === 'teacher');
-    const tOpts = id => '<option value="">Aucun</option>' + teachers.map(t => `<option value="${t.id}" ${t.id === id ? 'selected' : ''}>${esc(t.name)}</option>`).join('');
+    const without = teachers.filter(t => !classes.some(c => c.teacher_ids.includes(t.id)));
     pane.innerHTML = `<div class="grid2"><form class="card" id="cf"><h2>Nouvelle classe</h2>
       ${field('cn', 'Nom de la classe', `name="name" placeholder="${me.school_type === 'superieur' ? 'Ex : Licence 2 Informatique' : 'Ex : Seconde 3'}" required maxlength="80"`)}
-      <p class="note">Parcours : <span class="tag">${LV[me.school_type] || ''}</span></p>${sel('ct', 'teacher_id', tOpts(0), 'Enseignant référent')}
+      <p class="note">Parcours : <span class="tag">${LV[me.school_type] || ''}</span></p>${teacherChecks(teachers, [], 'nt')}
       <div class="err" id="cerr" role="alert"></div><button class="btn">Ajouter la classe</button></form>
-      <div class="card hint"><h2>Comment ça marche</h2><p class="mute">Votre établissement suit le parcours <b>${LV[me.school_type] || ''}</b> : toutes vos classes reçoivent ses cours, son quiz final et ses défis. L'enseignant référent suit la classe, donne les devoirs et rédige les appréciations.</p></div></div>
-      <section class="card"><h2>Vos classes</h2>${classes.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Classe</th><th>Niveau</th><th>Enseignant</th><th>Élèves</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>
+      <div class="card hint"><h2>Comment ça marche</h2><p class="mute">Votre établissement suit le parcours <b>${LV[me.school_type] || ''}</b> : toutes vos classes reçoivent ses cours, son quiz final et ses défis. Une classe peut avoir <b>plusieurs enseignants</b> : chacun suit la classe, donne des devoirs, masque ou affiche des cours et rédige les appréciations.</p></div></div>
+      ${without.length ? `<p class="notice warn" role="status">${without.length === 1 ? `<b>${esc(without[0].name)}</b> n'est associé à aucune classe` : `${without.length} enseignants ne sont associés à aucune classe (${without.map(t => esc(t.name)).join(', ')})`} : sans classe, un enseignant ne peut ni donner de devoirs ni suivre d'élèves. Cliquez sur <b>Enseignants</b> à côté d'une classe pour l'y ajouter.</p>` : ''}
+      <section class="card"><h2>Vos classes</h2>${classes.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Classe</th><th>Niveau</th><th>Enseignants</th><th>Élèves</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>
       ${classes.map(c => `<tr><td>${esc(c.name)}</td><td><span class="tag">${LV[c.level] || ''}</span></td>
-        <td><select class="mini" data-cls="${c.id}" aria-label="Enseignant de ${esc(c.name)}">${tOpts(c.teacher_id)}</select></td><td>${c.students}</td>
-        <td class="right"><button class="btn secondary sm" data-del="${c.id}" data-name="${esc(c.name)}">Supprimer</button></td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">Aucune classe : créez la première ci-dessus.</div>'}</section>`;
+        <td>${c.teachers.length ? c.teachers.map(t => esc(t.name)).join(', ') : '<span class="mute">Aucun</span>'}</td><td>${c.students}</td>
+        <td class="right nowrap"><button class="btn secondary sm" data-team="${c.id}">Enseignants</button> <button class="btn secondary sm" data-del="${c.id}" data-name="${esc(c.name)}">Supprimer</button></td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">Aucune classe : créez la première ci-dessus.</div>'}</section>`;
     $('#cf').onsubmit = async e => {
       e.preventDefault();
-      try { await api('/api/classes', 'POST', Object.fromEntries(new FormData(e.target))); adminView('classes'); } catch (x) { if (!x.handled) $('#cerr').textContent = x.message; }
+      try { await api('/api/classes', 'POST', { name: e.target.name.value, teacher_ids: checkedIds(e.target) }); adminView('classes'); } catch (x) { if (!x.handled) $('#cerr').textContent = x.message; }
     };
-    pane.querySelectorAll('[data-cls]').forEach(s => s.onchange = async () => {
-      try { await api('/api/classes/' + s.dataset.cls, 'PATCH', { teacher_id: s.value }); toast('Enseignant mis à jour.'); } catch (x) { if (!x.handled) toast(x.message); }
+    pane.querySelectorAll('[data-team]').forEach(b => b.onclick = () => {
+      const c = classes.find(x => x.id === +b.dataset.team);
+      const d = document.createElement('dialog'); d.className = 'dlg';
+      d.innerHTML = `<form id="tmf"><h2>Enseignants · ${esc(c.name)}</h2><p class="mute">Cochez tous les enseignants qui interviennent dans cette classe.</p>
+        ${teacherChecks(teachers, c.teacher_ids, 'et')}<div class="err" id="tmerr" role="alert"></div>
+        <div class="dlg-act"><button type="button" class="btn secondary sm" id="tmx">Annuler</button><button class="btn sm">Enregistrer</button></div></form>`;
+      document.body.appendChild(d); d.showModal();
+      const close = () => { d.close(); d.remove(); };
+      d.querySelector('#tmx').onclick = close;
+      d.querySelector('#tmf').onsubmit = async e => {
+        e.preventDefault();
+        try { await api('/api/classes/' + c.id, 'PATCH', { teacher_ids: checkedIds(e.target) }); close(); toast('Enseignants de la classe mis à jour.'); adminView('classes'); }
+        catch (x) { if (!x.handled) d.querySelector('#tmerr').textContent = x.message; }
+      };
     });
     pane.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => {
       if (!await confirmBox('Supprimer la classe', `La classe <b>${esc(b.dataset.name)}</b> sera supprimée. Les élèves restent dans l'établissement, sans classe.`, 'Supprimer')) return;
@@ -330,6 +349,7 @@
     if (ttab === 'courses') return Staff.coursesPane(pane);
     if (ttab === 'reports') return Staff.reportsPane(pane, false);
     const d = await api('/api/dashboard');
+    if (!d.length) { pane.innerHTML = Staff.NO_CLASS(); return; }
     pane.innerHTML = `${metrics(d)}<div class="toolbar"><h2>Résultats par classe</h2><button class="btn secondary sm" id="exp" ${d.length ? '' : 'disabled'}>${icon('download', 16)} Exporter (CSV)</button></div>${dashHTML(d)}`;
     $('#exp').onclick = () => exportResults(d);
   }

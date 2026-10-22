@@ -330,3 +330,10 @@ tr.ans td{padding-top:0}.answer{background:var(--bg);border-radius:8px;padding:1
 .gr-h{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.gr-f{display:flex;gap:12px;flex-wrap:wrap}.gr-f .field{margin:0}.gr-f .field:first-child{width:110px}.gr-f .grow{flex:1;min-width:220px}
 .gr-a{display:flex;gap:8px;justify-content:flex-end;align-items:center;flex-wrap:wrap}.gr-a .err{margin-right:auto}
 .avg.main b small{color:#fff4ec;opacity:1}
+
+/* Cours en PDF */
+.pdf-box{border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--bg);margin-top:12px}
+.pdf-box iframe{display:block;width:100%;height:min(75vh,900px);border:0;background:#fff}
+.pdf-act{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:12px}
+.ed-pdf{border-color:var(--accent)}
+@media (max-width:640px){.pdf-box iframe{height:60vh}}

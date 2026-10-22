@@ -4,6 +4,7 @@ window.EMOJI_ICON={"🔑": "key-round", "🤐": "eye-off", "💪": "shield-check
 window.icon=(n,s=24,w=1.75)=>'<svg class="ic" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="'+s+'" height="'+s+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="'+w+'" stroke-linecap="round" stroke-linejoin="round">'+(ICONS[n]||'')+'</svg>';
 window.emojiIcon=(e,s,w)=>icon(EMOJI_ICON[e]||'shield-check',s,w);
 window.EMOJI_ICON['🔍']='search';
+Object.assign(window.EMOJI_ICON,{'📋':'file-text','🧰':'package','🚀':'trending-up','✏️':'pen-line','⚡':'zap','🔁':'refresh-cw','🧾':'file-text','👮':'shield','📝':'pen-line','🔌':'link','🌳':'network','📡':'wifi','👤':'user','📁':'folder-tree','🧑‍💼':'briefcase','🌱':'sparkles','🏉':'users','📚':'graduation-cap'});
 
 window.ICONS["chevron-down"]="<path d=\"m6 9 6 6 6-6\" />";
 window.ICONS["sparkles"]="<path d=\"M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z\" /> <path d=\"M20 2v4\" /> <path d=\"M22 4h-4\" /> <circle cx=\"4\" cy=\"20\" r=\"2\" />";

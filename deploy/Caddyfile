@@ -2,9 +2,9 @@
 {$DOMAIN} {
 	encode zstd gzip
 	reverse_proxy app:3000
-	# Taille maximale des requêtes (signature de la direction, import CSV)
+	# Taille maximale des requêtes : PDF des cours (20 Mo par défaut côté application, voir UPLOAD_MAX_MB)
 	request_body {
-		max_size 2MB
+		max_size 25MB
 	}
 	log {
 		output stdout

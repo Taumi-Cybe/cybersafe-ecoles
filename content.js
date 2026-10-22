@@ -264,5 +264,7 @@ function build(m) {
 const sensib = module.exports.map(m => ({ ...m, category: 'Sensibilisation', duration: m.duration || 15 }));
 module.exports = [
   ...require('./courses-lycee'), ...sensib.filter(m => m.level === 'lycee'),
-  ...require('./courses-superieur'), ...sensib.filter(m => m.level === 'superieur')
+  ...require('./courses-superieur'), ...sensib.filter(m => m.level === 'superieur'),
+  // Deuxième série du supérieur : toujours EN FIN de liste (la synchronisation repère les modules par position).
+  ...require('./courses-superieur-2'), ...require('./courses-superieur-3')
 ].map(build);

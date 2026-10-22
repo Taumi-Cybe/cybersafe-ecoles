@@ -103,18 +103,18 @@
     function showStep() {
       stopSpeak();
       const s = m.steps[pos];
-      const K = s.kind === 'intro' ? 'Introduction' : s.kind === 'exercises' ? 'Exercices' : s.kind ? 'Défi interactif' : 'Cours';
-      const chal = s.kind && s.kind !== 'intro' && s.kind !== 'exercises';
+      const K = s.kind === 'intro' ? 'Introduction' : s.kind === 'exercises' ? 'Exercices' : s.kind === 'pdf' ? 'Document' : s.kind ? 'Défi interactif' : 'Cours';
+      const chal = s.kind && !['intro', 'exercises', 'pdf'].includes(s.kind);
       frame(`<div class="lcard ${chal ? 'is-chal' : ''} ${s.kind === 'exercises' ? 'is-ex' : ''}"><span class="kicker">${K} · page ${pos + 1} sur ${S}</span>
         <div class="bigicon" aria-hidden="true">${icon(EMOJI_ICON[s.icon] || 'lightbulb', iconSize() + 6, 1.6)}</div>
-        <h2>${esc(s.title)}</h2><div class="body">${fmt(s.text)}</div>${s.schema && window.Play ? Play.schema(s.schema) : ''}${s.kind ? '<div id="chal"></div>' : ''}
+        <h2>${esc(s.title)}</h2><div class="body">${fmt(s.text || '')}</div>${s.schema && window.Play ? Play.schema(s.schema) : ''}${s.kind ? '<div id="chal"></div>' : ''}
         ${s.tip ? `<div class="tipbox">${icon('lightbulb', 20, 1.9)}<div><strong>À retenir</strong>${fmt(s.tip)}</div></div>` : ''}</div>
         <div class="nav"><button class="sbtn sec" id="prev" ${pos === 0 ? 'disabled' : ''}>${icon('arrow-left', 18, 2)} Précédent</button>
-        <button class="sbtn" id="next">${pos === S - 1 ? 'Passer au quiz' : 'Suivant'} ${icon('arrow-right', 18, 2)}</button></div>`);
+        <button class="sbtn" id="next">${pos === S - 1 ? (Q ? 'Passer au quiz' : 'Terminer le cours') : 'Suivant'} ${icon('arrow-right', 18, 2)}</button></div>`);
       wireTools(() => `${s.title}. ${plain(s.text)} ${s.tip ? plain(s.tip) : ''}`);
       if (s.kind && window.Play) Play.challenge({ ...s, module_id: m.id }, $('#chal'));
       $('#prev').onclick = () => { pos--; showStep(); };
-      $('#next').onclick = () => { pos++; pos < S ? showStep() : showQuestion(); };
+      $('#next').onclick = () => { pos++; pos < S ? showStep() : Q ? showQuestion() : finish(); };
       focusTitle();
     }
 
@@ -151,15 +151,15 @@
       if (!mods.length) mods = await api('/api/modules');
       const idx = mods.findIndex(x => x.id === id), next = mods[idx + 1];
       pos = N;
-      frame(`<div class="lcard result"><span class="kicker">Résultat</span><div class="bigstars" role="img" aria-label="${n} étoile${n > 1 ? 's' : ''} sur 3">${starsHTML(n, 48)}</div>
-        <div class="score">${r.score} / ${r.total}</div><h2>${esc(msg)}</h2>
+      frame(`<div class="lcard result"><span class="kicker">${r.total ? 'Résultat' : 'Cours terminé'}</span>${r.total ? `<div class="bigstars" role="img" aria-label="${n} étoile${n > 1 ? 's' : ''} sur 3">${starsHTML(n, 48)}</div>
+        <div class="score">${r.score} / ${r.total}</div><h2>${esc(msg)}</h2>` : `<div class="bigicon" aria-hidden="true">${icon('check', 34, 2)}</div><h2>Bravo, tu as terminé ce cours.</h2>`}
         <div class="cta-row"><button class="sbtn sec" id="again">Refaire le module</button>
         ${next ? `<button class="sbtn" id="nextmod">Module suivant ${icon('arrow-right', 18, 2)}</button>` : '<button class="sbtn" id="tohome">Retour aux cours</button>'}</div></div>`);
-      wireTools(() => `Résultat : ${r.score} sur ${r.total}. ${msg}`);
+      wireTools(() => r.total ? `Résultat : ${r.score} sur ${r.total}. ${msg}` : 'Cours terminé.');
       const upd = mods.find(x => x.id === id); if (upd) upd.progress = { score: r.score, total: r.total };
       $('#again').onclick = () => lesson(id);
       ($('#nextmod') || $('#tohome')).onclick = () => next ? lesson(next.id) : Campus.home('courses');
-      if (n >= 2 && !reduceMotion()) confetti();
+      if (r.total && n >= 2 && !reduceMotion()) confetti();
       focusTitle();
     }
 

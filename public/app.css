@@ -229,3 +229,5 @@ a.btn{text-decoration:none}
 .btn.ghost{background:transparent;color:var(--mute);border-color:transparent}.btn.ghost:hover:not(:disabled){color:var(--ink);background:var(--bg)}
 .bplan .btn+.btn{margin-top:8px}
 .danger-zone{border-color:#f1c4cc}.danger-zone h2{color:var(--bad)}
+.t-checks{border:1px solid var(--line);border-radius:10px;padding:10px 14px;margin:0 0 14px;display:grid;gap:6px;max-height:220px;overflow:auto}
+.t-checks legend{font:600 .9rem var(--font);padding:0 4px}.t-checks label{display:flex;gap:8px;align-items:center;cursor:pointer}.t-checks input{width:auto;height:auto}

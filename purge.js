@@ -27,10 +27,13 @@ function purgeAt(s, env, now = Date.now()) {
 
 // Supprime toutes les données d'un établissement. L'établissement reste comme trace minimale (nom, statut « deleted »)
 // pour que ses factures restent consultables.
-function deleteSchool(db, schoolId) {
+function deleteSchool(db, schoolId, { uploadDir } = {}) {
   const sid = Number(schoolId);
   const users = 'SELECT id FROM users WHERE school_id=?', mods = 'SELECT id FROM modules WHERE school_id=?';
   db.transaction(() => {
+    db.prepare(`DELETE FROM course_files WHERE module_id IN (${mods})`).run(sid);
+    db.prepare('DELETE FROM files WHERE school_id=?').run(sid);
+    db.prepare(`DELETE FROM class_teachers WHERE class_id IN (SELECT id FROM classes WHERE school_id=?) OR user_id IN (${users})`).run(sid, sid);
     db.prepare(`DELETE FROM assignment_grades WHERE assignment_id IN (SELECT id FROM assignments WHERE school_id=?) OR user_id IN (${users})`).run(sid, sid);
     db.prepare(`DELETE FROM class_modules WHERE class_id IN (SELECT id FROM classes WHERE school_id=?) OR module_id IN (${mods})`).run(sid, sid);
     db.prepare(`DELETE FROM exercise_responses WHERE user_id IN (${users}) OR module_id IN (${mods})`).run(sid, sid);
@@ -47,6 +50,8 @@ function deleteSchool(db, schoolId) {
     db.prepare(`UPDATE schools SET status='deleted', deleted_at=?, director_name=NULL, director_title=NULL, signature=NULL, city=NULL,
       owner_note=NULL, purge_warned_for=NULL WHERE id=?`).run(new Date().toISOString(), sid);
   })();
+  // Les PDF déposés par l'établissement sont effacés du disque.
+  if (uploadDir) require('fs').rmSync(require('path').join(uploadDir, String(sid)), { recursive: true, force: true });
 }
 
 // Un abonnement Stripe encore vivant ne doit jamais conduire à supprimer les données d'un client qui paie
@@ -61,8 +66,15 @@ async function stillPaying(s, stripe) {
 }
 
 // Passe quotidienne. Renvoie un compte rendu (utile pour les journaux et les tests).
-async function runMaintenance({ db, env = process.env, mailer, stripe, appUrl = '', now = Date.now() }) {
-  const out = { warned: [], deleted: [], skipped: [], quotes: 0, resets: 0 };
+async function runMaintenance({ db, env = process.env, mailer, stripe, appUrl = '', uploadDir, now = Date.now() }) {
+  const out = { warned: [], deleted: [], skipped: [], quotes: 0, resets: 0, files: 0 };
+  // PDF déposés mais rattachés à aucun cours depuis plus de 24 h (cours supprimé, page retirée, dépôt abandonné).
+  const orphans = db.prepare('SELECT id, storage FROM files WHERE created_at < ? AND id NOT IN (SELECT file_id FROM course_files)').all(new Date(now - DAY).toISOString());
+  for (const f of orphans) {
+    db.prepare('DELETE FROM files WHERE id=?').run(f.id);
+    if (uploadDir) require('fs').rmSync(require('path').join(uploadDir, f.storage), { force: true });
+    out.files++;
+  }
   if (/^(0|off|false|non)$/i.test(String(env.AUTO_PURGE ?? ''))) return out;
   const keep = retentionDays(env) * DAY;
   const schools = db.prepare("SELECT * FROM schools WHERE status <> 'deleted'").all();
@@ -72,7 +84,7 @@ async function runMaintenance({ db, env = process.env, mailer, stripe, appUrl = 
     const when = end + keep;
     if (now >= when) {
       if (await stillPaying(s, stripe)) { out.skipped.push(s.id); console.warn(`Suppression reportée : l'établissement n°${s.id} a encore un abonnement Stripe actif.`); continue; }
-      deleteSchool(db, s.id); out.deleted.push(s.id);
+      deleteSchool(db, s.id, { uploadDir }); out.deleted.push(s.id);
       console.log(`Données supprimées (fin d'accès + ${retentionDays(env)} j) : établissement n°${s.id}`);
     } else if (when - now <= WARN_DAYS * DAY) {
       const date = new Date(when).toISOString();
@@ -93,7 +105,7 @@ async function runMaintenance({ db, env = process.env, mailer, stripe, appUrl = 
 
 // Lancement au démarrage (après 1 minute) puis toutes les 24 heures.
 function startMaintenance(opts) {
-  const run = () => runMaintenance(opts).then(r => { if (r.deleted.length || r.warned.length || r.quotes) console.log('Maintenance des données :', JSON.stringify(r)); })
+  const run = () => runMaintenance(opts).then(r => { if (r.deleted.length || r.warned.length || r.quotes || r.files) console.log('Maintenance des données :', JSON.stringify(r)); })
     .catch(e => console.error('Maintenance des données :', e.message));
   const first = setTimeout(run, 60000); first.unref();
   const every = setInterval(run, DAY); every.unref();
