@@ -23,6 +23,11 @@ test('niveaux : aucun cours partagé entre lycée et supérieur', () => {
   assert.ok(content.every(m => ['lycee', 'superieur'].includes(m.level)));
 });
 
+test('le supérieur propose plus de cours que le lycée', () => {
+  const n = l => content.filter(m => m.level === l).length;
+  assert.ok(n('superieur') > n('lycee'), `supérieur ${n('superieur')} / lycée ${n('lycee')}`);
+});
+
 test('supérieur : au moins 15 pages de cours par module', () => {
   for (const m of content.filter(x => x.level === 'superieur')) {
     const pages = m.steps.filter(s => !s.kind).length;
