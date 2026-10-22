@@ -110,3 +110,11 @@ Lancement commercial (statut, Stripe en test, pilote, prospection) : **[LANCEMEN
 | `content-extra/` | compléments de cours (pages et exercices), fusionnés par titre de module |
 | `public/` | site ; `campus.js` (espace élève), `play.js` (défis, quiz final, CTF), `admin.js` + `staff.js` (établissement, enseignants) |
 | `test/` | tests automatisés |
+
+## Droits d'auteur et licence
+
+CyberSafe Écoles est un logiciel **propriétaire** : © 2026, tous droits réservés (voir [LICENSE](LICENSE)). Le dépôt est privé et aucune licence n'est accordée par sa simple consultation.
+
+- La mention « © 2026 … Tous droits réservés » apparaît en pied de page du site, de l'espace connecté et des pages légales. Le titulaire affiché est `COPYRIGHT_HOLDER` (à défaut `COMPANY_NAME`) dans `.env` ; l'année s'étend automatiquement (« 2026-2027 »…).
+- Les droits accordés aux établissements abonnés sont définis à l'**article 6 des CGV** (« Licence d'utilisation et propriété intellectuelle ») : droit d'usage non exclusif et non cessible, pendant l'abonnement, pour leurs élèves et personnels ; les cours et PDF créés par un établissement restent sa propriété.
+- Pour une preuve de date de création, une **enveloppe e-Soleau** (INPI) est possible ; pour protéger le nom « CyberSafe Écoles », un **dépôt de marque** à l'INPI.

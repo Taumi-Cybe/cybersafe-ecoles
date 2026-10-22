@@ -255,3 +255,5 @@ body.is-landing main{padding:0}
 .lv-all summary:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:6px}
 .lv-all[open] summary{margin-bottom:8px}
 @media(max-width:480px){.lvcard .lv-stats{grid-template-columns:1fr}}
+
+.foot-copy{flex-basis:100%;margin:6px 0 0;color:rgba(255,255,255,.72)}

@@ -36,8 +36,13 @@ function publicInfo(env = process.env) {
   const out = {};
   for (const [k, e] of Object.entries(PUBLIC)) { const val = String(env[e] || '').trim(); if (val) out[k] = val; }
   const c = company(env);
+  // Droits d'auteur : titulaire (COPYRIGHT_HOLDER, à défaut le nom de la société) et années (« 2026 » puis « 2026-2027 »…).
+  const holder = String(env.COPYRIGHT_HOLDER || env.COMPANY_NAME || '').trim(); if (holder) out.copyright = holder;
+  out.copyrightYears = copyrightYears();
   out.vatExempt = c.vatExempt; out.retentionDays = c.retentionDays; out.paymentDays = c.paymentDays;
   out.complete = ['name', 'legalForm', 'siren', 'address', 'director', 'email', 'host', 'hostAddress', 'dataLocation', 'court'].every(k => out[k]);
   return out;
 }
-module.exports = { company, publicInfo };
+const FIRST_YEAR = 2026;
+const copyrightYears = (now = new Date()) => now.getFullYear() > FIRST_YEAR ? `${FIRST_YEAR}-${now.getFullYear()}` : String(FIRST_YEAR);
+module.exports = { company, publicInfo, copyrightYears };

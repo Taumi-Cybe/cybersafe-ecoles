@@ -17,6 +17,7 @@
   .fill{background:#fff1e8;color:#9a3a0a;border-radius:4px;padding:0 4px;font-weight:600}
   .warn{background:#fff1e8;border:1px solid #f6d4bf;border-radius:12px;padding:12px 16px;font-size:.92rem;color:#7a2c08}
   @media (max-width:560px){.lg section{padding:20px 18px}}
+  .legal-foot{max-width:860px;margin:0 auto;padding:24px 20px 40px;border-top:1px solid #e8e3dd;color:#655d56;font-size:.88rem}
 </style>
 </head>
 <body>
@@ -34,7 +35,7 @@
     <h3>Hébergement</h3>
     <p><span class="fill" data-k="host">[Nom de l'hébergeur]</span>, <span class="fill" data-k="hostAddress">[adresse de l'hébergeur]</span>. Les données sont hébergées : <span class="fill" data-k="dataLocation">[pays / région]</span>.</p>
     <h3>Propriété intellectuelle</h3>
-    <p>Les contenus de la plateforme (textes, cours, quiz, illustrations, logiciel) sont protégés. Toute reproduction en dehors de l'usage pédagogique prévu par l'abonnement est interdite sans autorisation. Les cours créés par un établissement restent sa propriété.</p>
+    <p>© <span data-k="copyrightYears">2026</span> <span class="fill" data-k="copyright">[titulaire des droits]</span>. Tous droits réservés. Le site et la plateforme CyberSafe Écoles (logiciel, code source, cours, quiz, exercices, défis, schémas, textes, graphismes, nom et logo) sont protégés par le Code de la propriété intellectuelle. Toute reproduction, représentation, adaptation ou diffusion, totale ou partielle, sans autorisation écrite préalable est interdite et constitue une contrefaçon (articles L.335-2 et suivants du Code de la propriété intellectuelle). Les conditions d'utilisation par les établissements abonnés figurent à l'<a href="#cgv-licence">article 6 des CGV</a>. Les cours et documents créés par un établissement restent sa propriété.</p>
   </section>
 
   <section id="cgv"><h2>Conditions générales de vente</h2>
@@ -46,10 +47,22 @@
       <li><b>Par virement ou mandat administratif</b>, sur devis (facture pro forma) émis depuis l'espace de facturation, avec ou sans bon de commande. Paiement à <span data-k="paymentDays">30</span> jours. L'accès payant est activé à réception du paiement, pour douze mois ; une facture acquittée est alors mise à disposition. Le renouvellement se fait par un nouveau devis, sans reconduction automatique. Les établissements publics peuvent demander le dépôt de la facture sur Chorus Pro.</li></ul>
     <p>En cas de retard de paiement : pénalités au taux de trois fois le taux d'intérêt légal et indemnité forfaitaire pour frais de recouvrement de 40 € (art. L441-10 du Code de commerce).</p>
     <h3>5. Obligations des parties</h3><p>L'éditeur fournit la plateforme avec une obligation de moyens et s'efforce d'en assurer la disponibilité. Le Client gère ses comptes, s'assure que leur utilisation respecte les règles de l'établissement et informe les élèves et leurs représentants légaux.</p>
-    <h3>6. Données personnelles</h3><p>Pour les données des élèves et du personnel, l'éditeur agit en qualité de <b>sous-traitant</b> du Client (article 28 du RGPD). Le <a href="#dpa">contrat de sous-traitance</a> ci-dessous fait partie intégrante des présentes conditions.</p>
-    <h3>7. Responsabilité</h3><p>La responsabilité de l'éditeur est limitée au montant payé par le Client au cours des douze derniers mois, sauf faute lourde ou dolosive.</p>
-    <h3>8. Durée, résiliation, réversibilité</h3><p>Le Client peut à tout moment exporter l'ensemble de ses données depuis l'onglet « Abonnement » (format JSON). À la fin de l'abonnement, cet export reste possible pendant <span data-k="retentionDays">30</span> jours, après quoi les données sont supprimées, sauf obligation légale contraire. La direction peut aussi supprimer à tout moment l'espace de l'établissement et toutes ses données depuis l'onglet « Facturation ».</p>
-    <h3>9. Droit applicable</h3><p>Droit français. Litiges : <span class="fill" data-k="court">[tribunal compétent]</span>, après tentative de résolution amiable.</p>
+    <h3 id="cgv-licence">6. Licence d'utilisation et propriété intellectuelle</h3>
+    <p>La plateforme CyberSafe Écoles et l'ensemble de ses éléments (logiciel et code source, cours, quiz, exercices, défis, schémas, textes, graphismes, nom et logo) sont la propriété exclusive de <span class="fill" data-k="copyright">[titulaire des droits]</span> et sont protégés par le Code de la propriété intellectuelle. L'abonnement ne transfère aucun droit de propriété au Client.</p>
+    <p>Pendant la durée de l'abonnement, l'éditeur concède au Client un <b>droit d'utilisation personnel, non exclusif, non cessible et non transférable</b> de la plateforme, réservé à ses élèves et à ses personnels, pour un usage pédagogique interne et dans la limite du nombre d'élèves de la formule souscrite.</p>
+    <p>Sauf accord écrit préalable de l'éditeur, il est interdit :</p><ul>
+      <li>de copier, reproduire, publier, diffuser, vendre ou louer tout ou partie des contenus en dehors de la plateforme ;</li>
+      <li>de mettre la plateforme à disposition de tiers non autorisés, notamment en partageant des identifiants entre établissements ;</li>
+      <li>de décompiler, désassembler ou tenter d'extraire le code source, hors des cas permis par l'article L.122-6-1 du Code de la propriété intellectuelle ;</li>
+      <li>d'extraire les contenus de façon automatisée ou massive, ou de contourner les mesures techniques de protection ;</li>
+      <li>d'utiliser la plateforme ou ses contenus pour concevoir un produit ou un service concurrent.</li></ul>
+    <p>Les enseignants peuvent projeter et commenter les contenus en classe, et en citer de courts extraits dans leurs propres supports pédagogiques, en mentionnant la source « CyberSafe Écoles ».</p>
+    <p>Les cours, documents et fichiers PDF créés ou déposés par le Client <b>restent sa propriété</b>. Le Client garantit détenir les droits nécessaires sur ces contenus et concède à l'éditeur, pour la seule durée de l'abonnement, le droit de les héberger et de les afficher à ses utilisateurs pour les besoins du service.</p>
+    <p>Le droit d'utilisation prend fin avec l'abonnement. Toute utilisation non autorisée constitue une contrefaçon et peut entraîner la suspension de l'accès, sans préjudice de poursuites.</p>
+    <h3>7. Données personnelles</h3><p>Pour les données des élèves et du personnel, l'éditeur agit en qualité de <b>sous-traitant</b> du Client (article 28 du RGPD). Le <a href="#dpa">contrat de sous-traitance</a> ci-dessous fait partie intégrante des présentes conditions.</p>
+    <h3>8. Responsabilité</h3><p>La responsabilité de l'éditeur est limitée au montant payé par le Client au cours des douze derniers mois, sauf faute lourde ou dolosive.</p>
+    <h3>9. Durée, résiliation, réversibilité</h3><p>Le Client peut à tout moment exporter l'ensemble de ses données depuis l'onglet « Abonnement » (format JSON). À la fin de l'abonnement, cet export reste possible pendant <span data-k="retentionDays">30</span> jours, après quoi les données sont supprimées, sauf obligation légale contraire. La direction peut aussi supprimer à tout moment l'espace de l'établissement et toutes ses données depuis l'onglet « Facturation ».</p>
+    <h3>10. Droit applicable</h3><p>Droit français. Litiges : <span class="fill" data-k="court">[tribunal compétent]</span>, après tentative de résolution amiable.</p>
   </section>
 
   <section id="confidentialite"><h2>Politique de confidentialité</h2>
@@ -102,6 +115,7 @@
     <p>La plateforme n'utilise qu'un cookie <b>strictement nécessaire</b> : le cookie de session qui vous garde connecté (durée 8 heures). Aucun cookie publicitaire ni de mesure d'audience tierce. Ce cookie ne nécessite pas de consentement.</p>
   </section>
 </main>
+<footer class="legal-foot"><p>© <span data-k="copyrightYears">2026</span> <span data-k="copyright">CyberSafe Écoles</span>. Tous droits réservés.</p></footer>
 <script>
 // Remplit les champs à partir de la configuration du serveur (/api/legal) ; sans serveur, le modèle reste lisible.
 fetch('/api/legal').then(r => r.ok ? r.json() : null).then(L => {

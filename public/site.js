@@ -138,7 +138,7 @@
                 <label><input type="radio" name="type" value="superieur"><span>${icon('graduation-cap', 20, 1.9)}<b>Université / Supérieur</b><small>Cours de niveau licence</small></span></label></fieldset>
               ${field('rs', 'Nom de l\'établissement', 'name="school" required')}${field('rn', 'Votre nom', 'name="name" autocomplete="name" required')}${field('re', 'Adresse e-mail', 'type="email" name="email" autocomplete="email" required')}${field('rp', 'Mot de passe (8 caractères minimum)', 'type="password" name="password" autocomplete="new-password" minlength="8" required')}<div class="err" id="rerr" role="alert"></div><button class="btn block">Créer le compte</button></form>
           </div></div>
-        <div class="foot"><span class="brand" style="display:flex;gap:8px;align-items:center">${icon('shield-check', 20, 2)} CyberSafe Écoles</span><span class="foot-links"><a href="/legal.html#mentions">Mentions légales</a><a href="/legal.html#cgv">CGV</a><a href="/legal.html#confidentialite">Confidentialité</a><span>Adresses IP et attaques affichées : fictives.</span></span></div>
+        <div class="foot"><span class="brand" style="display:flex;gap:8px;align-items:center">${icon('shield-check', 20, 2)} CyberSafe Écoles</span><span class="foot-links"><a href="/legal.html#mentions">Mentions légales</a><a href="/legal.html#cgv">CGV</a><a href="/legal.html#confidentialite">Confidentialité</a><span>Adresses IP et attaques affichées : fictives.</span></span><p class="foot-copy" id="fcopy">© 2026 CyberSafe Écoles. Tous droits réservés.</p></div>
       </section>
     </div></div>`;
   }
@@ -146,6 +146,8 @@
   function mount(app, handlers) {
     document.body.classList.add('is-landing');
     app.innerHTML = markup();
+    // Mention de droits d'auteur : titulaire et années configurés sur le serveur (COPYRIGHT_HOLDER ou COMPANY_NAME).
+    fetch('/api/legal').then(r => r.ok ? r.json() : null).then(L => { const el = document.getElementById('fcopy'); if (L && el) el.textContent = `© ${L.copyrightYears || 2026} ${L.copyright || 'CyberSafe Écoles'}. Tous droits réservés.`; }).catch(() => {});
     const $ = s => app.querySelector(s), $$ = s => [...app.querySelectorAll(s)];
     const cleanups = []; const on = (t, ev, fn, o) => { t.addEventListener(ev, fn, o); cleanups.push(() => t.removeEventListener(ev, fn, o)); };
     const R = reduce();
