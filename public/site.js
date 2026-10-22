@@ -45,6 +45,19 @@
       ${pulses}</svg>`;
   }
 
+  // Carte d'un parcours : nombre de cours en grand, chiffres clés, et la liste complète des cours (dépliable).
+  const SHOWN = 6;
+  function levelCard(l, i, titles, st) {
+    const li = t => `<li>${icon('check', 16, 2.2)}<span>${E(t)}</span></li>`;
+    const h = st ? Math.round(st.minutes / 60) : 0;
+    return `<article class="lvcard rv" style="--d:${i * 80}ms" data-level="${l.key}"><div class="lv-head"><span class="ic-box">${icon(l.icon, 24)}</span>
+        <p class="lv-count"><b>${titles.length}</b><span>cours</span></p></div>
+      <h3>${l.name}</h3><small>${l.range}</small><p class="lv-pitch">${l.pitch}</p>
+      ${st ? `<ul class="lv-stats" aria-label="Contenu du parcours ${E(l.name)}"><li><b>${st.pages}</b> pages de cours</li><li><b>${st.exercises}</b> exercices corrigés</li><li><b>${st.questions}</b> questions de quiz</li><li>environ <b>${h} h</b> de cours</li></ul>` : ''}
+      <ul class="lv-list">${titles.slice(0, SHOWN).map(li).join('')}</ul>
+      ${titles.length > SHOWN ? `<details class="lv-all"><summary>Voir les ${titles.length} cours</summary><ul class="lv-list">${titles.slice(SHOWN).map(li).join('')}</ul></details>` : ''}</article>`;
+  }
+
   const field = (id, label, attrs = '') => `<div class="field"><label for="${id}">${label}</label><input id="${id}" ${attrs}></div>`;
 
   function markup() {
@@ -102,7 +115,7 @@
         <div class="tabs rv" role="tablist" aria-label="Niveau">${LEVELS.map((l, i) => `<button role="tab" data-lv="${l.key}" aria-selected="${i === 0}">${l.name}</button>`).join('')}</div>
         <div class="try-card rv" id="try" data-lv="lycee"></div>
         <p class="try-note">Extrait de la plateforme : chaque cours complet comprend une introduction, des pages illustrées de schémas, des exercices corrigés et un quiz.</p>
-        <div id="levels" class="lvgrid">${LEVELS.map((l, i) => `<article class="lvcard rv" style="--d:${i * 80}ms"><span class="ic-box">${icon(l.icon, 24)}</span><h3>${l.name}</h3><small>${l.range}</small><p class="lv-pitch">${l.pitch}</p><ul>${(mods[l.key] || []).slice(0, 8).map(t => `<li>${icon('check', 16, 2.2)}<span>${E(t)}</span></li>`).join('')}${(mods[l.key] || []).length > 8 ? `<li class="lv-more">+ ${(mods[l.key] || []).length - 8} autres cours</li>` : ''}</ul></article>`).join('')}</div>
+        <div id="levels" class="lvgrid">${LEVELS.map((l, i) => levelCard(l, i, mods[l.key] || [], (window.LEVEL_STATS || {})[l.key])).join('')}</div>
       </div></section>
 
       <section class="panel dark" id="pricing"><div class="wrap">

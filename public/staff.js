@@ -234,9 +234,21 @@
     });
   }
 
+  // Parcours de l'établissement : combien de cours la plateforme fournit, et lesquels.
+  function catalogCard(all) {
+    const platform = all.filter(m => !m.custom), own = all.length - platform.length;
+    if (!platform.length) return '';
+    const lv = platform[0].level;
+    const h = Math.round(platform.reduce((a, m) => a + (m.duration || 0), 0) / 60);
+    return `<section class="card catalog"><div class="cat-head"><p class="lv-count"><b>${platform.length}</b><span>cours</span></p>
+        <div><h2>Parcours ${esc(LV[lv] || lv)}</h2><p class="mute">${platform.length} cours fournis par la plateforme, environ ${h} h de contenu${own ? `, + ${own} cours créé${own > 1 ? 's' : ''} par l'établissement` : ''}. ${lv === 'lycee' ? 'Le parcours Université / Supérieur en compte davantage, de niveau licence.' : 'Le parcours Lycée en compte moins, de niveau culture informatique.'}</p></div></div>
+      <details class="lv-all"><summary>Voir les ${platform.length} cours du parcours</summary>
+        <ol class="cat-list">${platform.map(m => `<li><span class="cat-t">${esc(m.title)}</span><span class="cat-m"><span class="tag">${esc(m.category)}</span> <small class="mute">${m.duration} min</small></span></li>`).join('')}</ol></details></section>`;
+  }
+
   async function coursesPane(pane) {
-    const list = await api('/api/courses');
-    pane.innerHTML = `<div id="visbox"></div><div class="toolbar"><div><h2>Cours de l'établissement</h2><p class="mute">Créez vos propres cours : ils s'ajoutent au parcours de vos élèves, avec suivi, notes et devoirs.</p></div>
+    const [list, all] = await Promise.all([api('/api/courses'), api('/api/modules').catch(() => [])]);
+    pane.innerHTML = `${catalogCard(all)}<div id="visbox"></div><div class="toolbar"><div><h2>Cours de l'établissement</h2><p class="mute">Créez vos propres cours : ils s'ajoutent au parcours de vos élèves, avec suivi, notes et devoirs.</p></div>
         <div class="row-act"><button class="btn secondary" id="newpdf">${icon('file-text', 16, 2)} Cours à partir d'un PDF</button><button class="btn" id="newc">${icon('plus', 16, 2.2)} Nouveau cours</button></div></div>
       <div class="err" id="pdferr" role="alert"></div>
       ${list.length ? `<section class="card"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Cours</th><th>Auteur</th><th>Questions</th><th>Terminé par</th><th>État</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>

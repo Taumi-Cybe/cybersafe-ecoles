@@ -3,8 +3,15 @@
 const fs = require('fs'), path = require('path');
 const content = require('../content');
 const file = path.join(__dirname, '..', 'public', 'sample.js');
-const mods = {}; for (const m of content) (mods[m.level] ||= []).push(m.title);
-const lines = fs.readFileSync(file, 'utf8').split('\n').filter(l => !l.startsWith('window.LEVEL_MODULES='));
+const mods = {}, stats = {};
+for (const m of content) {
+  (mods[m.level] ||= []).push(m.title);
+  const s = stats[m.level] ||= { courses: 0, pages: 0, minutes: 0, exercises: 0, questions: 0 };
+  s.courses++; s.minutes += m.duration || 15; s.questions += m.questions.length;
+  s.pages += m.steps.filter(x => !x.kind).length;
+  s.exercises += (m.steps.find(x => x.kind === 'exercises') || { items: [] }).items.length;
+}
+const lines = fs.readFileSync(file, 'utf8').split('\n').filter(l => !/^window\.LEVEL_(MODULES|STATS)=/.test(l));
 while (lines.length && lines[lines.length - 1] === '') lines.pop();
-fs.writeFileSync(file, [...lines, 'window.LEVEL_MODULES=' + JSON.stringify(mods) + ';', ''].join('\n'));
-console.log(Object.entries(mods).map(([l, t]) => `${l} : ${t.length} cours`).join(', '));
+fs.writeFileSync(file, [...lines, 'window.LEVEL_MODULES=' + JSON.stringify(mods) + ';', 'window.LEVEL_STATS=' + JSON.stringify(stats) + ';', ''].join('\n'));
+console.log(Object.entries(stats).map(([l, s]) => `${l} : ${s.courses} cours, ${s.pages} pages, ${Math.round(s.minutes / 60)} h, ${s.exercises} exercices, ${s.questions} questions`).join('\n'));

@@ -31,7 +31,12 @@ test('10 cours au lycée, 22 au supérieur', () => {
 
 test('la page d\'accueil affiche la liste de cours à jour (node scripts/gen-sample.js)', () => {
   global.window = {}; new Function(require('fs').readFileSync(require('path').join(__dirname, '..', 'public', 'sample.js'), 'utf8'))();
-  for (const l of ['lycee', 'superieur']) assert.deepEqual(window.LEVEL_MODULES[l], content.filter(m => m.level === l).map(m => m.title));
+  for (const l of ['lycee', 'superieur']) {
+    const mods = content.filter(m => m.level === l);
+    assert.deepEqual(window.LEVEL_MODULES[l], mods.map(m => m.title));
+    assert.equal(window.LEVEL_STATS[l].courses, mods.length);
+    assert.equal(window.LEVEL_STATS[l].pages, mods.reduce((a, m) => a + m.steps.filter(x => !x.kind).length, 0));
+  }
 });
 
 test('regroupement de cours : progrès, devoirs, PDF et visibilité passent au cours regroupé', () => {
