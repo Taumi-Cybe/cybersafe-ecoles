@@ -45,5 +45,27 @@
       } catch (x) { err.textContent = x.message; }
     };
   }
-  window.Account = { forgot, reset, pendingReset: () => new URLSearchParams(location.search).get('reset') };
+  // Première connexion avec un mot de passe fourni par l'établissement : choix obligatoire d'un mot de passe personnel.
+  function firstPassword(appEl, onDone) {
+    const name = (me?.name || '').split(' ')[0];
+    appEl.innerHTML = `<div class="container"><form class="card gate first-pw" id="fp">
+      <span class="gate-ic">${icon('key-round', 26, 2)}</span><h1>Bienvenue${name ? ', ' + E(name) : ''} !</h1>
+      <p class="mute">Pour protéger ton compte, choisis ton propre mot de passe. Celui qui t'a été remis ne fonctionnera plus ensuite.</p>
+      <div class="field"><label for="fp0">Mot de passe reçu</label><input id="fp0" type="password" autocomplete="current-password" required></div>
+      <div class="field"><label for="fp1">Nouveau mot de passe <span class="mute">(8 caractères minimum)</span></label><input id="fp1" type="password" autocomplete="new-password" minlength="8" required></div>
+      <div class="field"><label for="fp2">Confirme le nouveau mot de passe</label><input id="fp2" type="password" autocomplete="new-password" minlength="8" required></div>
+      <p class="note">Un bon mot de passe : une phrase de plusieurs mots, que tu n'utilises nulle part ailleurs.</p>
+      <div class="err" id="fperr" role="alert"></div>
+      <div class="dlg-act"><button type="button" class="btn secondary" id="fpout">Se déconnecter</button><button class="btn">Enregistrer et continuer</button></div></form></div>`;
+    const v = id => appEl.querySelector(id).value;
+    appEl.querySelector('#fpout').onclick = async () => { await api('/api/logout', 'POST').catch(() => {}); me = null; render(); };
+    appEl.querySelector('#fp').onsubmit = async e => {
+      e.preventDefault(); const err = appEl.querySelector('#fperr'); err.textContent = '';
+      if (v('#fp1') !== v('#fp2')) { err.textContent = 'Les deux nouveaux mots de passe ne correspondent pas.'; return; }
+      try { await api('/api/change-password', 'POST', { currentPassword: v('#fp0'), newPassword: v('#fp1'), confirmPassword: v('#fp2') }); me.must_change_password = false; onDone(); }
+      catch (x) { if (!x.handled) err.textContent = x.message; }
+    };
+    appEl.querySelector('#fp0').focus();
+  }
+  window.Account = { forgot, reset, firstPassword, pendingReset: () => new URLSearchParams(location.search).get('reset') };
 })();

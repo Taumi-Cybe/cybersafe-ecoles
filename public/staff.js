@@ -6,6 +6,7 @@
   const STATUS = { todo: ['À faire', ''], late: ['En retard', 'late'], done: ['Rendu', 'done'], late_done: ['Rendu en retard', 'done'] };
   const dt = d => new Date(d).toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' }) + ' ' + new Date(d).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
   const localInput = d => { const x = new Date(d.getTime() - d.getTimezoneOffset() * 60000); return x.toISOString().slice(0, 16); };
+  const f20 = n => n == null ? '–' : String(n).replace('.', ',');
 
   /* ═════════ Devoirs ═════════ */
   async function homeworkPane(pane) {
@@ -18,21 +19,23 @@
         <div class="field" id="hrefw"><label for="hr">Activité</label><select id="hr" name="ref"></select></div>
         ${UI().field('ht', 'Titre', 'name="title" required maxlength="120"')}
         <div class="field"><label for="hi">Consignes <span class="mute">(facultatif)</span></label><textarea id="hi" name="instructions" rows="3" maxlength="4000" placeholder="Ex : Terminez le cours et notez deux réflexes à adopter."></textarea></div>
-        <div class="field"><label for="hd">Date limite</label><input id="hd" name="due_at" type="datetime-local" required value="${localInput(due)}"></div>
+        <div class="grid2 tight"><div class="field"><label for="hd">Date limite</label><input id="hd" name="due_at" type="datetime-local" required value="${localInput(due)}"></div>
+        <div class="field"><label for="hm">Noté sur</label><input id="hm" name="max_score" type="number" min="1" max="100" step="1" value="20"></div></div>
         <div class="err" id="herr" role="alert"></div><button class="btn">Donner le devoir</button></form>
-      <section class="card"><h2>Devoirs donnés</h2>${list.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Devoir</th><th>Classe</th><th>Date limite</th><th>Rendus</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>
+      <section class="card"><h2>Devoirs donnés</h2>${list.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Devoir</th><th>Classe</th><th>Date limite</th><th>Rendus</th><th>Notés</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>
         ${list.map(a => `<tr><td><b>${esc(a.title)}</b><br><small class="mute">${KIND[a.kind]}${a.ref_title ? ' · ' + esc(a.ref_title) : ''}</small></td><td>${esc(a.class_name)}</td>
           <td class="nowrap">${dt(a.due_at)}${Date.parse(a.due_at) < Date.now() ? ' <span class="badge">Échu</span>' : ''}</td>
           <td><div class="prog-cell"><div class="meter"><i style="width:${a.students ? 100 * a.done / a.students : 0}%"></i></div><span>${a.done}/${a.students}</span></div>${a.late ? `<small class="late-t">${a.late} en retard</small>` : ''}</td>
-          <td class="right nowrap"><button class="btn secondary sm" data-see="${a.id}">Détail</button> <button class="btn secondary sm" data-del="${a.id}" aria-label="Supprimer ${esc(a.title)}">${icon('trash-2', 15)}</button></td></tr>`).join('')}</tbody></table></div>`
+          <td>${a.graded}/${a.students}<br><small class="mute">sur ${f20(a.max_score)}</small></td>
+          <td class="right nowrap"><button class="btn secondary sm" data-see="${a.id}">Corriger</button> <button class="btn secondary sm" data-del="${a.id}" aria-label="Supprimer ${esc(a.title)}">${icon('trash-2', 15)}</button></td></tr>`).join('')}</tbody></table></div>`
         : '<div class="empty">Aucun devoir pour le moment.</div>'}</section>`;
     const f = pane.querySelector('#hf'), hc = f.querySelector('#hc'), hk = f.querySelector('#hk'), hr = f.querySelector('#hr'), ht = f.querySelector('#ht');
     const cache = {};
     let autoTitle = true; ht.oninput = () => { autoTitle = !ht.value; };
     const refresh = async () => {
-      const level = hc.selectedOptions[0].dataset.level, k = hk.value;
+      const level = hc.selectedOptions[0].dataset.level, k = hk.value, cid = hc.value;
       pane.querySelector('#hrefw').hidden = !(k === 'module' || k === 'ctf');
-      if (k === 'module') { cache.m = cache.m || {}; cache.m[level] = cache.m[level] || await api('/api/modules?level=' + level); hr.innerHTML = cache.m[level].map(m => `<option value="${m.id}">${esc(m.category)} · ${esc(m.title)}</option>`).join(''); }
+      if (k === 'module') { cache.m = cache.m || {}; cache.m[cid] = cache.m[cid] || (await api('/api/modules?class_id=' + cid)).filter(m => m.visible !== false); hr.innerHTML = cache.m[cid].map(m => `<option value="${m.id}">${esc(m.category)} · ${esc(m.title)}</option>`).join(''); }
       if (k === 'ctf') { cache.c = cache.c || {}; cache.c[level] = cache.c[level] || (await api('/api/ctf?level=' + level)).challenges; hr.innerHTML = cache.c[level].map(c => `<option value="${c.id}">${esc(c.category)} · ${esc(c.title)} (${c.points} pts)</option>`).join(''); }
       if (autoTitle) ht.value = k === 'module' || k === 'ctf' ? (hr.selectedOptions[0]?.textContent.split(' · ').slice(1).join(' · ').replace(/ \(\d+ pts\)$/, '') || '') : k === 'exam' ? 'Quiz final du niveau' : '';
     };
@@ -45,60 +48,94 @@
       try { await api('/api/assignments', 'POST', d); UI().toast('Devoir donné à la classe.'); homeworkPane(pane); }
       catch (x) { if (!x.handled) pane.querySelector('#herr').textContent = x.message; }
     };
-    pane.querySelectorAll('[data-see]').forEach(b => b.onclick = () => detail(+b.dataset.see));
+    pane.querySelectorAll('[data-see]').forEach(b => b.onclick = () => detail(+b.dataset.see, () => homeworkPane(pane)));
     pane.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => {
       if (!await UI().confirmBox('Supprimer le devoir', 'Le devoir et les réponses écrites des élèves seront supprimés.', 'Supprimer')) return;
       await api('/api/assignments/' + b.dataset.del, 'DELETE'); homeworkPane(pane);
     });
   }
-  async function detail(id) {
+  // Correction d'un devoir : statut de chaque élève, réponse écrite, note sur le barème et commentaire.
+  async function detail(id, onDone) {
     const a = await api('/api/assignments/' + id);
-    await UI().modal(a.title, `<p class="mute">${KIND[a.kind]}${a.ref_title ? ' · ' + esc(a.ref_title) : ''} · ${esc(a.class_name)} · à rendre le ${dt(a.due_at)}</p>
-      <div class="tbl-wrap short"><table class="tbl"><tbody>${a.students.map(s => `<tr><td>${esc(s.name)}</td><td><span class="badge ${STATUS[s.status][1]}">${STATUS[s.status][0]}</span></td>
-        <td class="mute nowrap">${s.done_at ? dt(s.done_at) : ''}</td></tr>${s.answer ? `<tr class="ans"><td colspan="3"><div class="answer">${esc(s.answer)}</div></td></tr>` : ''}`).join('') || '<tr><td class="mute">Aucun élève.</td></tr>'}</tbody></table></div>`,
-      [{ label: 'Fermer', value: 'ok', cls: '' }]);
+    const d = document.createElement('dialog'); d.className = 'dlg dlg-wide';
+    const render = () => {
+      d.innerHTML = `<div class="dlg-in"><h2>${esc(a.title)}</h2>
+        <p class="mute">${KIND[a.kind]}${a.ref_title ? ' · ' + esc(a.ref_title) : ''} · ${esc(a.class_name)} · à rendre le ${dt(a.due_at)} · noté sur ${f20(a.max_score)}</p>
+        <div class="grade-list">${a.students.map(s => `<form class="grade-row" data-sid="${s.id}"><div class="gr-h"><b>${esc(s.name)}</b><span class="badge ${STATUS[s.status][1]}">${STATUS[s.status][0]}</span>${s.done_at ? `<small class="mute">${dt(s.done_at)}</small>` : ''}
+            ${s.grade ? `<span class="pill good">${f20(s.grade.score)} / ${f20(s.grade.max_score)}</span>` : ''}</div>
+          ${a.kind === 'text' ? (s.answer ? `<div class="answer">${esc(s.answer)}</div>` : '<p class="mute">Pas de réponse rendue.</p>') : ''}
+          <div class="gr-f"><div class="field"><label for="gs${s.id}">Note / ${f20(a.max_score)}</label><input id="gs${s.id}" name="score" inputmode="decimal" value="${s.grade ? f20(s.grade.score) : ''}" required></div>
+            <div class="field grow"><label for="gf${s.id}">Commentaire <span class="mute">(visible par l'élève)</span></label><textarea id="gf${s.id}" name="feedback" rows="2" maxlength="4000">${esc(s.grade?.feedback || '')}</textarea></div></div>
+          <div class="gr-a"><span class="err" role="alert"></span>${s.grade ? `<button type="button" class="mini-btn" data-reopen="${s.id}">Rouvrir (retirer la note)</button>` : ''}<button class="btn sm">${s.grade ? 'Mettre à jour' : 'Noter'}</button></div></form>`).join('') || '<p class="mute">Aucun élève dans cette classe.</p>'}</div>
+        <p class="note">Une fois noté, l'élève ne peut plus modifier sa réponse. « Rouvrir » retire la note et lui rend la main.</p>
+        <div class="dlg-act"><button type="button" class="btn sm" id="gclose">Fermer</button></div></div>`;
+      d.querySelector('#gclose').onclick = () => { d.close(); d.remove(); onDone?.(); };
+      d.querySelectorAll('.grade-row').forEach(f => f.onsubmit = async e => {
+        e.preventDefault(); const sid = +f.dataset.sid, err = f.querySelector('.err'); err.textContent = '';
+        try {
+          const r = await api(`/api/assignments/${a.id}/grade`, 'POST', { student_id: sid, score: f.score.value, feedback: f.feedback.value });
+          a.students.find(x => x.id === sid).grade = r.grade; render(); UI().toast('Note enregistrée.');
+        } catch (x) { if (!x.handled) err.textContent = x.message; }
+      });
+      d.querySelectorAll('[data-reopen]').forEach(b => b.onclick = async () => {
+        await api(`/api/assignments/${a.id}/grade/${b.dataset.reopen}`, 'DELETE'); a.students.find(x => x.id === +b.dataset.reopen).grade = null; render();
+      });
+    };
+    document.body.appendChild(d); render(); d.showModal();
+    d.addEventListener('cancel', () => { setTimeout(() => { d.remove(); onDone?.(); }, 0); });
   }
 
   /* ═════════ Bulletins : signature, appréciations, relevés PDF ═════════ */
   async function reportsPane(pane, isAdmin) {
-    const [dash, school] = await Promise.all([api('/api/dashboard'), isAdmin ? api('/api/school') : Promise.resolve(null)]);
+    const [dash, school, P] = await Promise.all([api('/api/dashboard'), isAdmin ? api('/api/school') : Promise.resolve(null), api('/api/reports/periods')]);
+    const periods = P.periods; if (!periods.includes(curPeriod)) curPeriod = periods[0];
+    const q = () => '?period=' + encodeURIComponent(curPeriod);
     pane.innerHTML = `${isAdmin ? `<form class="card" id="sf"><h2>Établissement et signature</h2>
         <p class="mute">Ces informations et la signature apparaissent en bas de chaque relevé de notes.</p>
         <div class="grid2 tight">${UI().field('sn', 'Nom de l\'établissement', `name="name" required maxlength="150" value="${esc(school.name || '')}"`)}${UI().field('sc', 'Ville', `name="city" maxlength="80" value="${esc(school.city || '')}"`)}
           ${UI().field('sd', 'Nom du directeur / de la directrice', `name="director_name" maxlength="100" value="${esc(school.director_name || '')}" placeholder="Ex : Claire Martin"`)}
           ${UI().field('st', 'Fonction', `name="director_title" maxlength="80" value="${esc(school.director_title || '')}" placeholder="Ex : La proviseure, Le directeur des études"`)}
-          ${UI().field('sy', 'Année scolaire', `name="school_year" maxlength="20" value="${esc(school.school_year || '')}"`)}</div>
+          ${UI().field('sy', 'Année scolaire', `name="school_year" maxlength="20" value="${esc(school.school_year || '')}"`)}
+          ${UI().sel('sp', 'period_scheme', [['trimestres', 'Trimestres'], ['semestres', 'Semestres']].map(([v, l]) => `<option value="${v}" ${school.period_scheme === v ? 'selected' : ''}>${l}</option>`).join(''), 'Périodes des bulletins')}</div>
         <div class="sig-zone"><div><b>Signature</b><p class="note">Signez dans le cadre à la souris ou au doigt, ou importez une image (PNG ou JPEG, fond blanc ou transparent).</p></div>
           <div class="sig-pad"><canvas id="sigc" width="560" height="180" aria-label="Zone de signature"></canvas><span class="sig-hint" id="sigh">Signez ici</span></div>
           <div class="sig-actions"><button type="button" class="mini-btn" id="sigclr">Effacer</button><label class="mini-btn" for="sigf">Importer une image</label><input type="file" id="sigf" accept="image/png,image/jpeg" hidden>
             ${school.signature ? '<button type="button" class="mini-btn" id="sigdel">Retirer la signature enregistrée</button>' : ''}</div>
           ${school.signature ? `<div class="sig-cur"><span class="note">Signature actuelle :</span><img src="${school.signature}" alt="Signature enregistrée"></div>` : ''}</div>
         <div class="err" id="serr" role="alert"></div><button class="btn">Enregistrer</button></form>` : ''}
-      <section class="card"><h2>Relevés de notes</h2><p class="mute">Téléchargez le relevé d'un élève ou de toute une classe (un élève par page), et rédigez les appréciations.</p>
+      <section class="card"><div class="toolbar"><div><h2>Bulletins</h2><p class="mute">Rédigez les appréciations de chaque période, puis téléchargez le bulletin d'un élève ou de toute la classe (un élève par page).</p></div>
+          <div class="field" style="margin:0;min-width:180px">${UI().sel('rp', 'period', periods.map(p => `<option ${p === curPeriod ? 'selected' : ''}>${esc(p)}</option>`).join(''), 'Période')}</div></div>
         ${dash.length ? dash.map(c => `<div class="rep-class"><div class="toolbar"><h3>${esc(c.name)} <span class="tag">${LV[c.level] || ''}</span></h3>
-          <a class="btn sm" href="/api/report/class/${c.id}.pdf" download>${icon('download', 15)} Toute la classe (PDF)</a></div>
-          <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Élève</th><th>Score cours</th><th>Quiz final</th><th>CTF</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>
-          ${c.students.map(s => `<tr><td>${esc(s.name)}</td><td>${s.avgScore == null ? '–' : s.avgScore + '%'}</td><td>${s.exam == null ? '–' : s.exam + '%'}</td><td>${s.ctf || 0} pts</td>
-            <td class="right nowrap"><button class="btn secondary sm" data-appr="${s.id}" data-name="${esc(s.name)}">Appréciation</button> <a class="btn secondary sm" href="/api/report/student/${s.id}.pdf" download aria-label="Relevé PDF de ${esc(s.name)}">${icon('download', 15)} PDF</a></td></tr>`).join('') || '<tr><td colspan="5" class="mute">Aucun élève</td></tr>'}</tbody></table></div></div>`).join('') : '<div class="empty">Aucune classe.</div>'}</section>`;
+          <a class="btn sm" data-pdf href="/api/report/class/${c.id}.pdf${q()}" download>${icon('download', 15)} Toute la classe (PDF)</a></div>
+          <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Élève</th><th>Cours</th><th>Devoirs /20</th><th>Quiz final</th><th>Moyenne /20</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>
+          ${c.students.map(s => `<tr><td>${esc(s.name)}</td><td>${s.avgScore == null ? '–' : s.avgScore + '%'}</td><td>${f20(s.homework)}</td><td>${s.exam == null ? '–' : s.exam + '%'}</td><td><b>${f20(s.average)}</b></td>
+            <td class="right nowrap"><button class="btn secondary sm" data-appr="${s.id}" data-name="${esc(s.name)}">Appréciation</button> <a class="btn secondary sm" data-pdf href="/api/report/student/${s.id}.pdf${q()}" download aria-label="Bulletin PDF de ${esc(s.name)}">${icon('download', 15)} PDF</a></td></tr>`).join('') || '<tr><td colspan="6" class="mute">Aucun élève</td></tr>'}</tbody></table></div></div>`).join('') : '<div class="empty">Aucune classe.</div>'}</section>`;
+    pane.querySelector('#rp').onchange = e => { curPeriod = e.target.value; pane.querySelectorAll('[data-pdf]').forEach(a => a.href = a.href.replace(/\?period=.*$/, '') + q()); };
     pane.querySelectorAll('[data-appr]').forEach(b => b.onclick = () => appreciation(+b.dataset.appr, b.dataset.name));
     if (isAdmin) wireSignature(pane, school);
   }
 
+  // Appréciation d'un élève pour une période ; les autres périodes restent visibles pour mémoire.
+  let curPeriod = '';
   async function appreciation(id, name) {
-    const g = await api('/api/grades/' + id);
+    const [g, P] = await Promise.all([api('/api/reports/student/' + id), api('/api/reports/periods')]);
+    const byP = Object.fromEntries(g.comments.map(c => [c.period, c.text]));
+    let period = P.periods.includes(curPeriod) ? curPeriod : P.periods[0];
     const d = document.createElement('dialog'); d.className = 'dlg';
-    const f = n => n == null ? '–' : String(n).replace('.', ',');
     d.innerHTML = `<form id="apf"><h2>Appréciation · ${esc(name)}</h2>
-      <p class="mute">Moyenne des cours ${f(g.averages.courses)} · Quiz final ${f(g.averages.exam)} · CTF ${f(g.averages.ctf)} · <b>Moyenne générale ${f(g.averages.general)}</b></p>
-      <div class="field"><label for="apt">Appréciation (apparaît sur le relevé)</label><textarea id="apt" rows="5" maxlength="1200">${esc(g.appreciation || '')}</textarea></div>
+      <p class="mute">Cours ${f20(g.averages.courses)} · Devoirs ${f20(g.averages.homework)} · Quiz final ${f20(g.averages.exam)} · CTF ${f20(g.averages.ctf)} · <b>Moyenne générale ${f20(g.averages.general)}</b></p>
+      ${UI().sel('app', 'period', P.periods.map(p => `<option ${p === period ? 'selected' : ''}>${esc(p)}${byP[p] ? ' ✓' : ''}</option>`).join(''), 'Période')}
+      <div class="field"><label for="apt">Appréciation (apparaît sur le bulletin de cette période)</label><textarea id="apt" rows="5" maxlength="1500">${esc(byP[period] || '')}</textarea></div>
+      ${g.comments.length ? `<details class="hw-ans"><summary>Autres périodes</summary><div>${g.comments.map(c => `<p><b>${esc(c.period)}</b> : ${esc(c.text)}</p>`).join('')}</div></details>` : ''}
       <div class="err" id="aperr" role="alert"></div>
       <div class="dlg-act"><button type="button" class="btn secondary sm" id="apx">Annuler</button><button class="btn sm">Enregistrer</button></div></form>`;
     document.body.appendChild(d); d.showModal();
     const close = () => { d.close(); d.remove(); };
     d.querySelector('#apx').onclick = close;
+    d.querySelector('#app').onchange = e => { period = e.target.value.replace(/ ✓$/, ''); d.querySelector('#apt').value = byP[period] || ''; };
     d.querySelector('#apf').onsubmit = async e => {
       e.preventDefault();
-      try { await api('/api/appreciations/' + id, 'PUT', { text: d.querySelector('#apt').value }); close(); UI().toast('Appréciation enregistrée.'); }
+      try { await api('/api/reports', 'POST', { student_id: id, period, comment: d.querySelector('#apt').value }); close(); UI().toast(`Appréciation enregistrée (${period}).`); }
       catch (x) { if (!x.handled) d.querySelector('#aperr').textContent = x.message; }
     };
   }
@@ -151,15 +188,39 @@
 
 
   /* ═════════ Éditeur de cours de l'établissement ═════════ */
+  // Visibilité des cours par classe (comme dans Moodle) : un cours masqué disparaît pour les élèves de la classe.
+  let visClass = null;
+  async function visibilityCard(box) {
+    const classes = await api('/api/classes');
+    if (!classes.length) { box.innerHTML = ''; return; }
+    if (!classes.some(c => c.id === visClass)) visClass = classes[0].id;
+    const mods = await api('/api/modules?class_id=' + visClass);
+    const hidden = mods.filter(m => !m.visible).length;
+    const cats = [...new Set(mods.map(m => m.category))];
+    box.innerHTML = `<section class="card"><div class="toolbar"><div><h2>Visibilité des cours</h2><p class="mute">Masquez un cours pour qu'il disparaisse chez les élèves de la classe (liste, quiz final, devoirs). Les résultats déjà obtenus sont conservés.</p></div>
+        <div class="field" style="margin:0;min-width:200px">${UI().sel('vc', 'class', classes.map(c => `<option value="${c.id}" ${c.id === visClass ? 'selected' : ''}>${esc(c.name)}</option>`).join(''), 'Classe')}</div></div>
+      <p class="note">${mods.length - hidden} cours visible${mods.length - hidden > 1 ? 's' : ''} · ${hidden} masqué${hidden > 1 ? 's' : ''}</p>
+      ${cats.map(cat => `<h3 class="sec-t">${esc(cat)}</h3><ul class="vis-list">${mods.filter(m => m.category === cat).map(m => `<li class="${m.visible ? '' : 'off'}">
+        <span>${esc(m.title)}${m.custom ? ' <span class="tag">Établissement</span>' : ''}</span>
+        <button type="button" class="vis-btn" data-vis="${m.id}" aria-pressed="${m.visible}" aria-label="${m.visible ? 'Masquer' : 'Afficher'} « ${esc(m.title)} »">${icon(m.visible ? 'eye' : 'eye-off', 16, 2)} ${m.visible ? 'Visible' : 'Masqué'}</button></li>`).join('')}</ul>`).join('')}</section>`;
+    box.querySelector('#vc').onchange = e => { visClass = +e.target.value; visibilityCard(box); };
+    box.querySelectorAll('[data-vis]').forEach(b => b.onclick = async () => {
+      const visible = b.getAttribute('aria-pressed') !== 'true';
+      try { await api(`/api/modules/${b.dataset.vis}/visibility`, 'PATCH', { visible, class_id: visClass }); UI().toast(visible ? 'Cours affiché pour la classe.' : 'Cours masqué pour la classe.'); visibilityCard(box); }
+      catch (x) { if (!x.handled) UI().toast(x.message); }
+    });
+  }
+
   async function coursesPane(pane) {
     const list = await api('/api/courses');
-    pane.innerHTML = `<div class="toolbar"><div><h2>Cours de l'établissement</h2><p class="mute">Créez vos propres cours : ils s'ajoutent au parcours de vos élèves, avec suivi, notes et devoirs.</p></div>
+    pane.innerHTML = `<div id="visbox"></div><div class="toolbar"><div><h2>Cours de l'établissement</h2><p class="mute">Créez vos propres cours : ils s'ajoutent au parcours de vos élèves, avec suivi, notes et devoirs.</p></div>
         <button class="btn" id="newc">${icon('plus', 16, 2.2)} Nouveau cours</button></div>
       ${list.length ? `<section class="card"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Cours</th><th>Auteur</th><th>Questions</th><th>Terminé par</th><th>État</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>
         ${list.map(c => `<tr><td><b>${esc(c.title)}</b><br><small class="mute">${esc(c.category)} · ${c.duration} min</small></td><td>${esc(c.author || '–')}</td><td>${c.questions}</td><td>${c.done} élève${c.done > 1 ? 's' : ''}</td>
           <td><span class="badge ${c.published ? 'done' : ''}">${c.published ? 'Publié' : 'Brouillon'}</span></td>
           <td class="right nowrap">${c.editable ? `<button class="btn secondary sm" data-edit="${c.id}">Modifier</button> <button class="btn secondary sm" data-delc="${c.id}" aria-label="Supprimer ${esc(c.title)}">${icon('trash-2', 15)}</button>` : '<span class="mute">Lecture seule</span>'}</td></tr>`).join('')}</tbody></table></div></section>`
         : '<div class="empty">Aucun cours pour le moment. Les cours que vous créez apparaissent ici, puis chez vos élèves une fois publiés.</div>'}`;
+    visibilityCard(pane.querySelector('#visbox')).catch(() => {});
     pane.querySelector('#newc').onclick = () => editor(pane, null);
     pane.querySelectorAll('[data-edit]').forEach(b => b.onclick = async () => editor(pane, await api('/api/courses/' + b.dataset.edit)));
     pane.querySelectorAll('[data-delc]').forEach(b => b.onclick = async () => {

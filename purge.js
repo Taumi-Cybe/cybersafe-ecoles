@@ -31,12 +31,15 @@ function deleteSchool(db, schoolId) {
   const sid = Number(schoolId);
   const users = 'SELECT id FROM users WHERE school_id=?', mods = 'SELECT id FROM modules WHERE school_id=?';
   db.transaction(() => {
+    db.prepare(`DELETE FROM assignment_grades WHERE assignment_id IN (SELECT id FROM assignments WHERE school_id=?) OR user_id IN (${users})`).run(sid, sid);
+    db.prepare(`DELETE FROM class_modules WHERE class_id IN (SELECT id FROM classes WHERE school_id=?) OR module_id IN (${mods})`).run(sid, sid);
+    db.prepare(`DELETE FROM exercise_responses WHERE user_id IN (${users}) OR module_id IN (${mods})`).run(sid, sid);
     db.prepare(`DELETE FROM submissions WHERE assignment_id IN (SELECT id FROM assignments WHERE school_id=?) OR user_id IN (${users})`).run(sid, sid);
     db.prepare('DELETE FROM assignments WHERE school_id=?').run(sid);
     db.prepare(`DELETE FROM progress WHERE user_id IN (${users}) OR module_id IN (${mods})`).run(sid, sid);
     db.prepare(`DELETE FROM questions WHERE module_id IN (${mods})`).run(sid);
     db.prepare('DELETE FROM modules WHERE school_id=?').run(sid);
-    for (const t of ['ctf_state', 'exams', 'appreciations', 'password_resets']) db.prepare(`DELETE FROM ${t} WHERE user_id IN (${users})`).run(sid);
+    for (const t of ['ctf_state', 'exams', 'appreciations', 'password_resets', 'report_comments', 'grades_history']) db.prepare(`DELETE FROM ${t} WHERE user_id IN (${users})`).run(sid);
     db.prepare('DELETE FROM users WHERE school_id=?').run(sid);
     db.prepare('DELETE FROM classes WHERE school_id=?').run(sid);
     db.prepare('UPDATE orders SET contact_email=NULL WHERE school_id=?').run(sid);

@@ -103,7 +103,7 @@
     function showStep() {
       stopSpeak();
       const s = m.steps[pos];
-      const K = s.kind === 'intro' ? 'Introduction' : s.kind === 'exercises' ? 'Exercices corrigés' : s.kind ? 'Défi interactif' : 'Cours';
+      const K = s.kind === 'intro' ? 'Introduction' : s.kind === 'exercises' ? 'Exercices' : s.kind ? 'Défi interactif' : 'Cours';
       const chal = s.kind && s.kind !== 'intro' && s.kind !== 'exercises';
       frame(`<div class="lcard ${chal ? 'is-chal' : ''} ${s.kind === 'exercises' ? 'is-ex' : ''}"><span class="kicker">${K} · page ${pos + 1} sur ${S}</span>
         <div class="bigicon" aria-hidden="true">${icon(EMOJI_ICON[s.icon] || 'lightbulb', iconSize() + 6, 1.6)}</div>
@@ -112,7 +112,7 @@
         <div class="nav"><button class="sbtn sec" id="prev" ${pos === 0 ? 'disabled' : ''}>${icon('arrow-left', 18, 2)} Précédent</button>
         <button class="sbtn" id="next">${pos === S - 1 ? 'Passer au quiz' : 'Suivant'} ${icon('arrow-right', 18, 2)}</button></div>`);
       wireTools(() => `${s.title}. ${plain(s.text)} ${s.tip ? plain(s.tip) : ''}`);
-      if (s.kind && window.Play) Play.challenge(s, $('#chal'));
+      if (s.kind && window.Play) Play.challenge({ ...s, module_id: m.id }, $('#chal'));
       $('#prev').onclick = () => { pos--; showStep(); };
       $('#next').onclick = () => { pos++; pos < S ? showStep() : showQuestion(); };
       focusTitle();

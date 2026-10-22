@@ -280,7 +280,7 @@ tr.ans td{padding-top:0}.answer{background:var(--bg);border-radius:8px;padding:1
 .ex-in{max-width:340px;background:#fff}
 .ex-ch{display:grid;gap:6px}.ex-ch label{display:flex;gap:8px;align-items:flex-start;background:#fff;border:1px solid var(--line);border-radius:8px;padding:8px 12px;cursor:pointer}.ex-ch input{width:auto;height:auto;margin-top:5px}
 .ex-act{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-.ex-r{display:inline-flex;gap:4px;align-items:center;font:600 .85rem var(--font)}.ex-r.ok{color:var(--ok)}.ex-r.ko{color:var(--bad)}
+.ex-r{display:inline-flex;gap:4px;align-items:center;font:600 .85rem var(--font)}.ex-r.ok{color:#0b6b4c}.ex-r.ko{color:var(--bad)}
 .ex-sol{background:#fff;border-left:3px solid var(--accent);border-radius:0 10px 10px 0;padding:10px 14px;font-size:.93em}
 .ex-sol>b{display:block;color:var(--accent);font-size:.8em;text-transform:uppercase;letter-spacing:.05em;margin-bottom:4px}.ex-sol p{margin:0 0 .5em}.ex-sol p:last-child{margin:0}
 
@@ -301,3 +301,32 @@ tr.ans td{padding-top:0}.answer{background:var(--bg);border-radius:8px;padding:1
 .ed-pub{display:flex;gap:10px;align-items:center;cursor:pointer}.ed-pub input{width:18px;height:18px;accent-color:var(--accent)}
 .lcard .custom-tag,.c-cat.custom{color:var(--ok)}
 .link-btn{background:none;border:0;color:var(--accent);font:500 .88rem var(--font);cursor:pointer;margin-top:12px;padding:4px 0;text-decoration:underline;text-underline-offset:3px}
+
+/* Exercices : questions ouvertes et études de cas */
+.ex-k{display:inline-flex;align-items:center;gap:6px;font:600 .75rem var(--font);letter-spacing:.04em;text-transform:uppercase;color:var(--accent)}
+.ex-case{background:#fff;border:1px solid var(--line);border-radius:10px;padding:10px 14px;font-size:.94em}.ex-case p{margin:0 0 .5em}.ex-case p:last-child{margin:0}
+.ex-ta{background:#fff}
+
+/* Devoirs notés, bulletin, évolution */
+.hw-grade{display:flex;gap:14px;align-items:flex-start;background:var(--ok-soft);border-radius:12px;padding:12px 14px}
+.hw-score{display:flex;align-items:baseline;gap:3px;white-space:nowrap}.hw-score b{font:700 1.5rem var(--font)}.hw-score span{color:var(--mute);font-size:.9rem}
+.hw-grade .kicker{display:block;margin-bottom:2px}.hw-grade p{margin:0}
+.hw-ans summary{cursor:pointer;font:600 .9rem var(--font)}.hw-ans>div{margin-top:6px;background:var(--bg);border-radius:10px;padding:10px 14px}
+.evo{width:100%;height:auto;max-height:220px;display:block}.evo-g{stroke:var(--line);stroke-width:1}.evo-t{font:12px var(--font);fill:var(--mute)}
+.evo-l{fill:none;stroke:var(--accent);stroke-width:2.5;stroke-linejoin:round;stroke-linecap:round}.evo-p{fill:#fff;stroke:var(--accent);stroke-width:2}
+.appr-list{display:grid;gap:10px}.appr{background:var(--bg);border-radius:12px;padding:12px 16px}.appr p{margin:4px 0 0}
+.pdf-pick{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.mini-sel{height:38px;width:auto;font-size:.9rem;padding:0 10px}
+.avg-row{grid-template-columns:repeat(auto-fit,minmax(130px,1fr))}
+
+/* Personnel : visibilité des cours, correction des devoirs */
+.vis-list{list-style:none;margin:0 0 6px;padding:0;display:grid;gap:6px}
+.vis-list li{display:flex;justify-content:space-between;align-items:center;gap:12px;border:1px solid var(--line);border-radius:10px;padding:8px 12px;background:#fff}
+.vis-list li.off{background:var(--bg)}.vis-list li.off>span{color:var(--mute);text-decoration:line-through}
+.vis-btn{display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:0 12px;border-radius:99px;border:1px solid var(--line-strong);background:#fff;font:600 .85rem var(--font);color:#0b6b4c;cursor:pointer;white-space:nowrap}
+.vis-btn[aria-pressed="false"]{color:var(--mute);background:var(--bg)}.vis-btn:hover{border-color:var(--ink)}
+.dlg-wide{max-width:760px;width:calc(100% - 32px)}
+.grade-list{display:grid;gap:12px;max-height:60vh;overflow:auto;padding-right:4px}
+.grade-row{border:1px solid var(--line);border-radius:12px;padding:12px 14px;display:grid;gap:8px}
+.gr-h{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.gr-f{display:flex;gap:12px;flex-wrap:wrap}.gr-f .field{margin:0}.gr-f .field:first-child{width:110px}.gr-f .grow{flex:1;min-width:220px}
+.gr-a{display:flex;gap:8px;justify-content:flex-end;align-items:center;flex-wrap:wrap}.gr-a .err{margin-right:auto}
+.avg.main b small{color:#fff4ec;opacity:1}

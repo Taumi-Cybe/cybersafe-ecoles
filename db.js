@@ -68,6 +68,31 @@ CREATE TABLE IF NOT EXISTS orders (
   created_at TEXT NOT NULL, paid_at TEXT, invoiced_at TEXT, period_start TEXT, period_end TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_orders_school ON orders(school_id, status);
+-- Visibilité d'un cours pour une classe (style Moodle) : absence de ligne = visible.
+CREATE TABLE IF NOT EXISTS class_modules (
+  class_id INTEGER NOT NULL REFERENCES classes(id), module_id INTEGER NOT NULL REFERENCES modules(id),
+  visible INTEGER NOT NULL DEFAULT 1, updated_by INTEGER, updated_at TEXT, PRIMARY KEY(class_id, module_id)
+);
+-- Note et commentaire de l'enseignant sur un devoir.
+CREATE TABLE IF NOT EXISTS assignment_grades (
+  assignment_id INTEGER NOT NULL REFERENCES assignments(id), user_id INTEGER NOT NULL REFERENCES users(id),
+  score REAL NOT NULL, feedback TEXT, grader_id INTEGER, graded_at TEXT NOT NULL, PRIMARY KEY(assignment_id, user_id)
+);
+-- Appréciations du bulletin, une par élève et par période (trimestre, semestre ou année).
+CREATE TABLE IF NOT EXISTS report_comments (
+  user_id INTEGER NOT NULL REFERENCES users(id), period TEXT NOT NULL, text TEXT NOT NULL,
+  author_id INTEGER, updated_at TEXT NOT NULL, PRIMARY KEY(user_id, period)
+);
+-- Réponses des élèves aux exercices sous chaque cours.
+CREATE TABLE IF NOT EXISTS exercise_responses (
+  user_id INTEGER NOT NULL REFERENCES users(id), module_id INTEGER NOT NULL REFERENCES modules(id), idx INTEGER NOT NULL,
+  answer TEXT NOT NULL, correct INTEGER, updated_at TEXT NOT NULL, PRIMARY KEY(user_id, module_id, idx)
+);
+-- Évolution des moyennes (un point par élève et par jour).
+CREATE TABLE IF NOT EXISTS grades_history (
+  user_id INTEGER NOT NULL REFERENCES users(id), day TEXT NOT NULL, general REAL, courses REAL, homework REAL,
+  PRIMARY KEY(user_id, day)
+);
 CREATE INDEX IF NOT EXISTS idx_assign_class ON assignments(class_id, due_at);
 CREATE INDEX IF NOT EXISTS idx_users_school ON users(school_id, role);
 CREATE INDEX IF NOT EXISTS idx_users_class ON users(class_id);
@@ -82,7 +107,8 @@ const MIGRATIONS = [
   ['schools', 'stripe_customer_id', 'TEXT'], ['schools', 'stripe_subscription_id', 'TEXT'], ['schools', 'billing_event_at', 'INTEGER'],
   ['schools', 'created_at', 'TEXT'], ['modules', 'category', "TEXT NOT NULL DEFAULT 'Sensibilisation'"], ['modules', 'duration', 'INTEGER NOT NULL DEFAULT 15'],
   ['schools', 'type', "TEXT NOT NULL DEFAULT 'lycee'"], ['modules', 'school_id', 'INTEGER'], ['modules', 'author_id', 'INTEGER'], ['modules', 'published', 'INTEGER NOT NULL DEFAULT 1'], ['modules', 'updated_at', 'TEXT'], ['schools', 'director_name', 'TEXT'], ['schools', 'director_title', 'TEXT'], ['schools', 'signature', 'TEXT'], ['schools', 'city', 'TEXT'], ['schools', 'school_year', 'TEXT'], ['orders', 'service_code', 'TEXT'],
-  ['schools', 'trial_limit', 'INTEGER'], ['schools', 'owner_note', 'TEXT'], ['schools', 'deleted_at', 'TEXT'], ['schools', 'purge_warned_for', 'TEXT']
+  ['schools', 'trial_limit', 'INTEGER'], ['schools', 'owner_note', 'TEXT'], ['schools', 'deleted_at', 'TEXT'], ['schools', 'purge_warned_for', 'TEXT'],
+  ['users', 'must_change_password', 'INTEGER NOT NULL DEFAULT 0'], ['assignments', 'max_score', 'REAL NOT NULL DEFAULT 20'], ['schools', 'period_scheme', 'TEXT']
 ];
 
 function open(file) {
@@ -98,6 +124,11 @@ function open(file) {
   // Les niveaux « primaire » et « collège » n'existent plus : les anciennes classes passent en lycée.
   raw.prepare("UPDATE classes SET level='lycee' WHERE level NOT IN ('lycee','superieur')").run();
   // Établissements créés avant le choix du type : on déduit le type de leurs classes (majoritairement supérieur → supérieur).
+  // Anciennes appréciations (une par élève) → appréciations par période, période « Année ».
+  if (!raw.prepare("SELECT 1 FROM meta WHERE key='report_comments_v1'").get()) {
+    raw.exec(`INSERT OR IGNORE INTO report_comments (user_id,period,text,author_id,updated_at) SELECT user_id,'Année',text,author_id,COALESCE(updated_at,CURRENT_TIMESTAMP) FROM appreciations`);
+    raw.exec("INSERT INTO meta (key,value) VALUES ('report_comments_v1','1')");
+  }
   if (!raw.prepare("SELECT 1 FROM meta WHERE key='types_v1'").get()) {
     raw.exec(`UPDATE schools SET type='superieur' WHERE id IN (SELECT school_id FROM classes GROUP BY school_id HAVING SUM(level='superieur') > SUM(level='lycee'))`);
     raw.exec("INSERT INTO meta (key,value) VALUES ('types_v1','1')");
@@ -140,6 +171,8 @@ function syncContent(db, modules = require('./content')) {
     for (const { id } of db.prepare('SELECT id FROM modules WHERE school_id IS NULL').all()) {   // les cours des établissements ne sont jamais touchés
       if (keep.has(id)) continue;
       db.prepare('DELETE FROM progress WHERE module_id=?').run(id);
+      db.prepare('DELETE FROM class_modules WHERE module_id=?').run(id);
+      db.prepare('DELETE FROM exercise_responses WHERE module_id=?').run(id);
       db.prepare('DELETE FROM questions WHERE module_id=?').run(id);
       db.prepare('DELETE FROM modules WHERE id=?').run(id);
     }

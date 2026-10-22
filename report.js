@@ -9,6 +9,21 @@ const on20 = (s, t) => t ? Math.round(200 * s / t) / 10 : null;
 const mean = xs => { const v = xs.filter(x => x != null); return v.length ? Math.round(10 * v.reduce((a, b) => a + b, 0) / v.length) / 10 : null; };
 const schoolYear = (d = new Date()) => { const y = d.getFullYear(); return d.getMonth() >= 7 ? `${y}-${y + 1}` : `${y - 1}-${y}`; };
 
+// Périodes du bulletin : trimestres (lycée) ou semestres (supérieur) par défaut, réglable par l'établissement.
+const SCHEMES = { trimestres: ['Trimestre 1', 'Trimestre 2', 'Trimestre 3'], semestres: ['Semestre 1', 'Semestre 2'] };
+const periodsFor = school => [...(SCHEMES[school?.period_scheme] || (school?.type === 'superieur' ? SCHEMES.semestres : SCHEMES.trimestres)), 'Année'];
+
+// Modules masqués pour une classe (visibilité réglée par l'enseignant ou la direction).
+const hiddenFor = (db, classId) => new Set(classId ? db.prepare('SELECT module_id FROM class_modules WHERE class_id=? AND visible=0').all(classId).map(r => r.module_id) : []);
+
+// Note d'un devoir, ramenée sur 20 pour les moyennes.
+function assignmentGrade(db, a, uid) {
+  const g = db.prepare('SELECT score,feedback,graded_at FROM assignment_grades WHERE assignment_id=? AND user_id=?').get(a.id, uid);
+  if (!g) return null;
+  const max = a.max_score || 20;
+  return { score: g.score, max_score: max, on20: Math.round(200 * g.score / max) / 10, feedback: g.feedback || '', graded_at: g.graded_at };
+}
+
 // Statut d'un devoir pour un élève : fait (et quand), à faire, en retard.
 function assignmentStatus(db, a, uid) {
   let doneAt = null;
@@ -28,9 +43,13 @@ function grades(db, uid) {
   const u = db.prepare(`SELECT u.id,u.name,u.email,u.school_id,u.class_id,c.name class_name,c.level FROM users u LEFT JOIN classes c ON c.id=u.class_id WHERE u.id=? AND u.role='student'`).get(uid);
   if (!u) return null;
   const school = db.prepare('SELECT name,city,director_name,director_title,signature,school_year FROM schools WHERE id=?').get(u.school_id);
+  const hidden = hiddenFor(db, u.class_id);
   const mods = u.level ? db.prepare(`SELECT m.id,m.title,m.category,p.score,p.total,p.updated_at FROM modules m LEFT JOIN progress p ON p.module_id=m.id AND p.user_id=?
-    WHERE m.level=? AND (m.school_id IS NULL OR (m.school_id=? AND m.published=1)) ORDER BY m.position`).all(uid, u.level, u.school_id) : [];
-  const courses = mods.map(m => ({ id: m.id, title: m.title, category: m.category, score: m.score ?? null, total: m.total ?? null, note: m.total ? on20(m.score, m.total) : null }));
+    WHERE m.level=? AND (m.school_id IS NULL OR (m.school_id=? AND m.published=1)) ORDER BY m.position`).all(uid, u.level, u.school_id)
+    .filter(m => !hidden.has(m.id) || m.total != null) : [];   // un cours masqué n'apparaît que s'il a déjà été fait
+  const exr = new Map(db.prepare('SELECT module_id, COUNT(*) n, SUM(correct=1) ok FROM exercise_responses WHERE user_id=? GROUP BY module_id').all(uid).map(r => [r.module_id, r]));
+  const courses = mods.map(m => ({ id: m.id, title: m.title, category: m.category, score: m.score ?? null, total: m.total ?? null, note: m.total ? on20(m.score, m.total) : null,
+    exercises: exr.get(m.id)?.n || 0 }));
   const ex = db.prepare('SELECT best,total,attempts FROM exams WHERE user_id=?').get(uid);
   const list = ctf.CHALLENGES.filter(c => c.level === u.level), max = list.reduce((a, c) => a + c.points, 0);
   const st = db.prepare('SELECT COUNT(*) n, COALESCE(SUM(points),0) p FROM ctf_state WHERE user_id=? AND solved_at IS NOT NULL').get(uid);
@@ -40,17 +59,34 @@ function grades(db, uid) {
   const ctfRes = { points: st.p, max, solved: st.n, count: list.length, note: (st.n || tried) && max ? on20(st.p, max) : null };
   const assigns = u.class_id ? db.prepare('SELECT * FROM assignments WHERE class_id=? ORDER BY due_at').all(u.class_id) : [];
   const stats = assigns.map(a => assignmentStatus(db, a, uid));
-  const appr = db.prepare('SELECT text, updated_at FROM appreciations WHERE user_id=?').get(uid);
+  const graded = assigns.map(a => ({ a, g: assignmentGrade(db, a, uid) })).filter(x => x.g);
+  const homeworkAvg = mean(graded.map(x => x.g.on20));
+  const comments = db.prepare('SELECT period, text, updated_at FROM report_comments WHERE user_id=?').all(uid);
+  const periods = periodsFor(db.prepare('SELECT type, period_scheme FROM schools WHERE id=?').get(u.school_id));
+  comments.sort((x, y) => periods.indexOf(x.period) - periods.indexOf(y.period));
+  const history = db.prepare('SELECT day, general, courses, homework FROM grades_history WHERE user_id=? ORDER BY day DESC LIMIT 90').all(uid).reverse();
   return {
     student: { id: u.id, name: u.name, login: u.email, class_name: u.class_name, level: u.level, level_name: LEVEL_NAME[u.level] || '' },
     school: { name: school.name, city: school.city || '', director_name: school.director_name || '', director_title: school.director_title || 'Le chef d\'établissement',
       school_year: school.school_year || schoolYear(), signature: school.signature || null },
     courses, exam, ctf: ctfRes,
-    averages: { courses: coursesAvg, exam: exam ? exam.note : null, ctf: ctfRes.note, general: mean([coursesAvg, exam ? exam.note : null, ctfRes.note]) },
+    homework: graded.map(({ a, g }) => ({ id: a.id, title: a.title, due_at: a.due_at, ...g })),
+    averages: { courses: coursesAvg, homework: homeworkAvg, exam: exam ? exam.note : null, ctf: ctfRes.note, general: mean([coursesAvg, homeworkAvg, exam ? exam.note : null, ctfRes.note]) },
     progress: { done: courses.filter(c => c.total).length, total: courses.length },
     assignments: { done: stats.filter(s => s.done).length, total: stats.length, late: stats.filter(s => s.status === 'late' || s.status === 'late_done').length },
-    appreciation: appr ? appr.text : ''
+    periods, comments, history,
+    // Appréciation affichée par défaut : la dernière période renseignée.
+    appreciation: comments.length ? comments[comments.length - 1].text : '', appreciation_period: comments.length ? comments[comments.length - 1].period : ''
   };
+}
+
+// Enregistre le point du jour dans l'évolution des moyennes (appelé après chaque nouvelle note).
+function recordHistory(db, uid) {
+  const g = grades(db, uid); if (!g) return;
+  const day = new Date().toISOString().slice(0, 10);
+  db.prepare(`INSERT INTO grades_history (user_id,day,general,courses,homework) VALUES (?,?,?,?,?)
+    ON CONFLICT(user_id,day) DO UPDATE SET general=excluded.general, courses=excluded.courses, homework=excluded.homework`)
+    .run(uid, day, g.averages.general, g.averages.courses, g.averages.homework);
 }
 
 /* ───── PDF ───── */
@@ -92,6 +128,7 @@ function page(doc, g) {
   y += 4;
   row('Quiz final du niveau', 'Évaluation', g.exam ? `${g.exam.best}/${g.exam.total}` : 'Non passé', g.averages.exam, true);
   row('Défis CTF', 'Pratique', `${g.ctf.points}/${g.ctf.max} pts`, g.averages.ctf, true);
+  if (g.homework.length) row(`Devoirs notés (${g.homework.length})`, 'Travail personnel', '', g.averages.homework, true);
   // Synthèse
   y += 10;
   const box = (lab, val, x, w, strong) => {
@@ -99,14 +136,14 @@ function page(doc, g) {
     doc.font('R').fontSize(8).fillColor(strong ? '#ffe3cf' : MUTE).text(lab, x + 10, y + 9, { width: w - 20 });
     doc.font('B').fontSize(17).fillColor(strong ? '#ffffff' : INK).text(val, x + 10, y + 22, { width: w - 20 });
   };
-  const bw = (W - 30) / 4;
-  box('Moyenne des cours', fmt(g.averages.courses), L, bw); box('Quiz final', fmt(g.averages.exam), L + bw + 10, bw);
-  box('Défis CTF', fmt(g.averages.ctf), L + 2 * (bw + 10), bw); box('Moyenne générale', fmt(g.averages.general) + (g.averages.general == null ? '' : ' / 20'), L + 3 * (bw + 10), bw, true);
+  const bw = (W - 40) / 5;
+  box('Cours', fmt(g.averages.courses), L, bw); box('Devoirs', fmt(g.averages.homework), L + bw + 10, bw); box('Quiz final', fmt(g.averages.exam), L + 2 * (bw + 10), bw);
+  box('Défis CTF', fmt(g.averages.ctf), L + 3 * (bw + 10), bw); box('Moyenne générale', fmt(g.averages.general) + (g.averages.general == null ? '' : ' / 20'), L + 4 * (bw + 10), bw, true);
   y += 62;
   doc.font('R').fontSize(8.5).fillColor(MUTE).text(`Cours terminés : ${g.progress.done}/${g.progress.total}   ·   Devoirs rendus : ${g.assignments.done}/${g.assignments.total}${g.assignments.late ? ` (dont ${g.assignments.late} en retard)` : ''}`, L, y);
   y += 18;
   // Appréciation
-  doc.font('B').fontSize(9).fillColor(INK).text('Appréciation', L, y); y += 14;
+  doc.font('B').fontSize(9).fillColor(INK).text('Appréciation' + (g.appreciation_period ? ` · ${g.appreciation_period}` : ''), L, y); y += 14;
   const ah = Math.max(46, doc.font('R').fontSize(9.5).heightOfString(g.appreciation || '–', { width: W - 20 }) + 20);
   doc.roundedRect(L, y, W, ah, 8).strokeColor(LINE).lineWidth(1).stroke();
   doc.fillColor(g.appreciation ? INK : MUTE).text(g.appreciation || 'Aucune appréciation saisie.', L + 10, y + 10, { width: W - 20 });
@@ -123,12 +160,18 @@ function page(doc, g) {
   doc.font('R').fontSize(9.5).fillColor(INK).text(g.school.director_name || '', sx, sy + 64, { width: sw });
   // Pied de page (écrit dans la marge basse : on la libère pour éviter une page blanche)
   const mb = doc.page.margins.bottom; doc.page.margins.bottom = 0;
-  doc.font('R').fontSize(7).fillColor(MUTE).text('Document édité par CyberSafe Écoles à partir des résultats enregistrés sur la plateforme. Notes ramenées sur 20 ; moyenne générale = moyenne des cours, du quiz final et des défis CTF disponibles.',
+  doc.font('R').fontSize(7).fillColor(MUTE).text('Document édité par CyberSafe Écoles à partir des résultats enregistrés sur la plateforme. Notes ramenées sur 20 ; moyenne générale = moyenne des cours, des devoirs notés, du quiz final et des défis CTF disponibles.',
     L, doc.page.height - 44, { width: W, align: 'center', lineBreak: true });
   doc.page.margins.bottom = mb;
 }
 
 // Génère un PDF (un élève par page) et l'envoie dans la réponse HTTP.
+// period : période dont l'appréciation figure sur le bulletin (par défaut, la dernière renseignée).
+function withPeriod(g, period) {
+  if (!period || !g) return g;
+  const c = g.comments.find(x => x.period === period);
+  return { ...g, appreciation: c ? c.text : '', appreciation_period: period };
+}
 function sendPdf(res, list, filename) {
   const doc = new PDFDocument({ size: 'A4', margin: 50, info: { Title: 'Relevé de notes', Author: 'CyberSafe Écoles' } });
   doc.registerFont('R', path.join(FONT, 'lexend-latin-400-normal.woff'));
@@ -142,4 +185,4 @@ function sendPdf(res, list, filename) {
 }
 const fileSlug = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'eleve';
 
-module.exports = { grades, assignmentStatus, sendPdf, fileSlug, schoolYear };
+module.exports = { grades, assignmentStatus, assignmentGrade, recordHistory, hiddenFor, periodsFor, withPeriod, sendPdf, fileSlug, schoolYear };

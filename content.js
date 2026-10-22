@@ -245,10 +245,20 @@ module.exports = [
 // Modules de sensibilisation ci-dessus + cours d'apprentissage (lycée) et cours universitaires (supérieur).
 // Un cours peut décrire : intro + objectives + prerequisites (→ page d'introduction), des steps (avec « schema »),
 // et des exercises (→ page d'exercices corrigés avant le quiz).
+// Ajoute les compléments (content-extra/) : pages de cours avant les défis interactifs, exercices à la suite.
+const EXTRA = require('./content-extra');
+function enrich(m) {
+  const x = EXTRA[m.title]; if (!x) return m;
+  const steps = [...m.steps], firstChallenge = steps.findIndex(s => s.kind);
+  if (x.steps) steps.splice(firstChallenge < 0 ? steps.length : firstChallenge, 0, ...x.steps);
+  const pages = steps.filter(s => !s.kind).length;   // environ 3 minutes par page de cours
+  return { ...m, steps, exercises: [...(m.exercises || []), ...(x.exercises || [])], duration: Math.max(m.duration || 15, pages * 3) };
+}
 function build(m) {
+  m = enrich(m);
   const steps = [...m.steps];
   if (m.objectives || m.intro) steps.unshift({ kind: 'intro', icon: '🎯', title: 'Introduction', text: m.intro || m.summary, objectives: m.objectives || [], prerequisites: m.prerequisites || [], plan: m.steps.map(x => x.title) });
-  if (m.exercises && m.exercises.length) steps.push({ kind: 'exercises', icon: '🧪', title: 'Exercices corrigés', text: 'Entraîne-toi avant le quiz. Ces exercices ne sont pas notés : vérifie tes réponses et lis les corrections.', items: m.exercises });
+  if (m.exercises && m.exercises.length) steps.push({ kind: 'exercises', icon: '🧪', title: 'Exercices', text: 'Entraîne-toi avant le quiz : questions à réponse courte, QCM, questions ouvertes et études de cas. Ces exercices ne sont pas notés ; tes réponses sont enregistrées et la correction s\'affiche après chaque réponse.', items: m.exercises });
   return { level: m.level, title: m.title, summary: m.summary, icon: m.icon, category: m.category || 'Sensibilisation', duration: m.duration || 15, steps, questions: m.questions };
 }
 const sensib = module.exports.map(m => ({ ...m, category: 'Sensibilisation', duration: m.duration || 15 }));

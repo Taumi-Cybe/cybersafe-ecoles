@@ -43,6 +43,7 @@ async function api(url,method='GET',body){
   const e=Object.assign(new Error(d.error||'Une erreur est survenue.'),{status:r.status,code:d.code,data:d});
   if(r.status===401&&me&&url!=='/api/login'){me=null;e.handled=true;render();}
   else if(r.status===402&&d.code==='subscription_required'){e.handled=true;Admin.gateScreen(d);}
+  else if(r.status===403&&d.code==='password_change_required'&&me){e.handled=true;me.must_change_password=true;render();}
   throw e;
 }
 addEventListener('unhandledrejection',ev=>{if(ev.reason&&ev.reason.handled)ev.preventDefault()});
@@ -65,6 +66,7 @@ function render(){
   scrollTo(0,0);nav();Student.clear();
   if(globeCtl){globeCtl.destroy();globeCtl=null}
   if(!me)return landing();
+  if(me.must_change_password)return Account.firstPassword(app,render);
   const view={admin:()=>Admin.adminView('follow'),teacher:()=>Admin.teacherView(),student:()=>Campus.home('home')}[me.role];
   Promise.resolve().then(view).catch(e=>{
     if(e.handled)return;
