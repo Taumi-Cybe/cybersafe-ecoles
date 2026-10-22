@@ -1,0 +1,36 @@
+CyberSafe Écoles — Licence propriétaire
+
+Copyright © 2026 [TITULAIRE DES DROITS : nom et prénom, ou raison sociale]. Tous droits réservés.
+
+Le présent logiciel, son code source et son code compilé, ainsi que l'ensemble des
+contenus qui l'accompagnent (cours, quiz, exercices, défis, schémas, textes, images,
+graphismes, documentation, nom et logo « CyberSafe Écoles ») sont la propriété
+exclusive du titulaire des droits mentionné ci-dessus. Ils sont protégés par le
+Code de la propriété intellectuelle et par les conventions internationales sur le
+droit d'auteur.
+
+Aucune licence, aucun droit d'utilisation, de reproduction, de modification ou de
+distribution n'est accordé par la simple mise à disposition de ce dépôt ou de ses
+fichiers. En particulier, sauf autorisation écrite préalable du titulaire, il est
+interdit de :
+
+  1. copier, reproduire, modifier, adapter, traduire tout ou partie du logiciel ou
+     de ses contenus ;
+  2. les distribuer, publier, vendre, louer, prêter ou les mettre à disposition de
+     tiers, gratuitement ou non, y compris sous forme de service en ligne ;
+  3. décompiler, désassembler ou tenter d'en reconstituer le code source, hors des
+     cas expressément permis par l'article L.122-6-1 du Code de la propriété
+     intellectuelle ;
+  4. supprimer ou modifier les mentions de droits d'auteur et de propriété.
+
+Les établissements abonnés utilisent la plateforme dans le cadre du droit
+d'utilisation défini à l'article 6 des Conditions générales de vente
+(page /legal.html#cgv-licence de la plateforme).
+
+Les bibliothèques tierces utilisées par le logiciel restent soumises à leurs
+propres licences (voir le dossier node_modules et public/vendor).
+
+Toute utilisation non autorisée constitue une contrefaçon sanctionnée par les
+articles L.335-2 et suivants du Code de la propriété intellectuelle.
+
+Contact : [adresse e-mail de contact]

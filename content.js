@@ -261,10 +261,60 @@ function build(m) {
   if (m.exercises && m.exercises.length) steps.push({ kind: 'exercises', icon: '🧪', title: 'Exercices', text: 'Entraîne-toi avant le quiz : questions à réponse courte, QCM, questions ouvertes et études de cas. Ces exercices ne sont pas notés ; tes réponses sont enregistrées et la correction s\'affiche après chaque réponse.', items: m.exercises });
   return { level: m.level, title: m.title, summary: m.summary, icon: m.icon, category: m.category || 'Sensibilisation', duration: m.duration || 15, steps, questions: m.questions };
 }
+// Regroupe plusieurs cours en un seul, sans rien perdre : une introduction commune, les pages et défis de chaque partie
+// à la suite, tous les exercices, toutes les questions. « formerly » permet à la synchronisation de rattacher
+// les progrès, devoirs et documents des anciens cours au cours regroupé.
+function merge(spec, parts) {
+  const steps = [], exercises = [], prerequisites = new Set(), merged = new Set(parts.map(p => p.title));
+  for (const p of parts) {
+    for (const st of p.steps) {
+      if (st.kind === 'intro') { st.prerequisites.forEach(x => merged.has(x) || /^aucun$/i.test(x) || prerequisites.add(x)); continue; }
+      if (st.kind === 'exercises') { exercises.push(...st.items); continue; }
+      steps.push(st);
+    }
+  }
+  const intro = { kind: 'intro', icon: '🎯', title: 'Introduction', text: spec.intro, objectives: spec.objectives,
+    prerequisites: prerequisites.size ? [...prerequisites] : ['Aucun'], plan: steps.map(x => x.title) };
+  const ex = { kind: 'exercises', icon: '🧪', title: 'Exercices', text: parts.find(p => p.steps.some(x => x.kind === 'exercises')).steps.find(x => x.kind === 'exercises').text, items: exercises };
+  return { level: parts[0].level, title: spec.title, summary: spec.summary, icon: spec.icon, category: spec.category,
+    duration: parts.reduce((a, p) => a + p.duration, 0), steps: [intro, ...steps, ex], questions: parts.flatMap(p => p.questions), formerly: parts.map(p => p.title) };
+}
+// Lycée : 10 cours. Les 7 thèmes du programme de SNT + la programmation, et deux grands cours de cybersécurité
+// qui reprennent les 6 modules de sensibilisation.
+function lycee(list) {
+  const t = Object.fromEntries(list.map(m => [m.title, m])), pick = (...titles) => titles.map(x => { if (!t[x]) throw new Error('Cours introuvable : ' + x); return t[x]; });
+  return [
+    merge({ title: 'Internet et les réseaux\u00a0: du câble au cloud', icon: '🌍', category: 'Réseaux',
+      summary: 'Comment circulent les données, qui fait tourner Internet (serveurs, centres de données) et ce qu\'est le cloud.',
+      intro: "Chaque message, chaque vidéo, chaque recherche voyage à travers des réseaux, jusqu'à des serveurs installés dans des centres de données, et de plus en plus vers le « cloud ». Ce cours suit ce trajet de bout en bout : comment les données sont découpées et acheminées, quelles machines les stockent et les traitent, et ce que change le cloud pour les utilisateurs comme pour la planète.",
+      objectives: ["Expliquer comment les données circulent sur **Internet** (paquets, adresses IP, routage, DNS)", "Décrire le rôle des **serveurs** et des **centres de données**", "Définir le **cloud** et ses grands types de services", "Mesurer les enjeux de **sécurité** et d'**environnement** de ces infrastructures"] },
+      pick('Internet et les réseaux : comment ça marche ?', 'Infrastructure : serveurs et centres de données', 'Le cloud computing')),
+    t['Le Web : pages, liens et moteurs de recherche'],
+    merge({ title: 'Programmer\u00a0: des langages aux premiers pas en Python', icon: '🐍', category: 'Programmation',
+      summary: 'À quoi servent les langages de programmation, comment ils se distinguent, puis premiers programmes en Python.',
+      intro: "Tous les logiciels que tu utilises ont été écrits dans un langage de programmation. Ce cours explique d'abord ce qu'est un langage, pourquoi il en existe autant et comment un programme est exécuté, puis te fait écrire tes premiers programmes en Python : variables, conditions, boucles et fonctions.",
+      objectives: ["Expliquer ce qu'est un **langage de programmation** et comment un programme est exécuté", "Comparer quelques **langages** et leurs usages", "Écrire un programme **Python** avec variables, conditions et boucles", "Découper un problème en **fonctions**"] },
+      pick('Les langages de programmation', 'Premiers pas en programmation Python')),
+    t['Les données et leur traitement'],
+    t['Les réseaux sociaux : modèles et algorithmes'],
+    t['Localisation, cartographie et vie privée'],
+    t['La photographie numérique'],
+    t['Objets connectés et informatique embarquée'],
+    merge({ title: 'Protéger ses comptes et ses appareils', icon: '🔐', category: 'Sensibilisation',
+      summary: 'Mots de passe solides, double authentification, Wi-Fi public, malwares et téléchargements.',
+      intro: "Tes comptes (messagerie, réseaux sociaux, ENT, jeux) et tes appareils contiennent une grande partie de ta vie. Ce cours rassemble les réflexes essentiels pour les protéger : des mots de passe vraiment solides, la double authentification, et la prudence avec les Wi-Fi publics, les logiciels malveillants et les téléchargements.",
+      objectives: ["Créer et gérer des **mots de passe solides** et uniques", "Activer la **double authentification** et savoir quoi faire si un compte est piraté", "Utiliser un **Wi-Fi public** sans s'exposer", "Reconnaître et éviter les **logiciels malveillants**"] },
+      pick('Mots de passe solides', 'Comptes protégés : la double authentification', 'Wi-Fi public, malwares et téléchargements')),
+    merge({ title: 'Vie privée et comportement en ligne', icon: '🧬', category: 'Sensibilisation',
+      summary: 'Données personnelles et RGPD, arnaques, deepfakes et infox, cyberharcèlement et droit à l\'image.',
+      intro: "En ligne, tes données ont de la valeur, les informations ne sont pas toutes fiables et les comportements ont des conséquences bien réelles. Ce cours t'apprend à protéger tes données personnelles et à connaître tes droits, à repérer arnaques, deepfakes et fausses informations, et à réagir face au cyberharcèlement.",
+      objectives: ["Protéger ses **données personnelles** et connaître ses droits (**RGPD**)", "Repérer les **arnaques**, les **deepfakes** et les **infox**", "Réagir face au **cyberharcèlement**, pour soi ou pour un autre", "Respecter le **droit à l'image** des autres"] },
+      pick('Données personnelles et RGPD', 'Arnaques, deepfakes et infox', 'Cyberharcèlement et droit à l\'image'))
+  ];
+}
 const sensib = module.exports.map(m => ({ ...m, category: 'Sensibilisation', duration: m.duration || 15 }));
 module.exports = [
-  ...require('./courses-lycee'), ...sensib.filter(m => m.level === 'lycee'),
-  ...require('./courses-superieur'), ...sensib.filter(m => m.level === 'superieur'),
-  // Deuxième série du supérieur : toujours EN FIN de liste (la synchronisation repère les modules par position).
-  ...require('./courses-superieur-2'), ...require('./courses-superieur-3')
-].map(build);
+  ...lycee([...require('./courses-lycee'), ...sensib.filter(m => m.level === 'lycee')].map(build)),
+  ...[...require('./courses-superieur'), ...sensib.filter(m => m.level === 'superieur'),
+    ...require('./courses-superieur-2'), ...require('./courses-superieur-3')].map(build)
+];

@@ -164,28 +164,36 @@ function open(file) {
 }
 
 // Synchronise les cours (content.js) avec la base SANS effacer les résultats des élèves :
-// un module est mis à jour en place (même niveau, même position). Ne fait rien si le contenu n'a pas changé.
+// un module est mis à jour en place (retrouvé par son titre). Ne fait rien si le contenu n'a pas changé.
 function syncContent(db, modules = require('./content')) {
   const sig = crypto.createHash('sha1').update(JSON.stringify(modules)).digest('hex');
   const cur = db.prepare("SELECT value FROM meta WHERE key='content_sig'").get();
   if (cur && cur.value === sig) return false;
   db.transaction(() => {
-    const keep = new Set(), pos = {};
-    const find = db.prepare('SELECT id FROM modules WHERE level=? AND position=? AND school_id IS NULL');
-    const upd = db.prepare('UPDATE modules SET title=?, summary=?, icon=?, content=?, category=?, duration=? WHERE id=?');
+    // Un cours de la plateforme est retrouvé par son titre (ou l'un de ses anciens titres s'il regroupe d'anciens cours),
+    // à défaut par sa position s'il a seulement été renommé. Ajouter, retirer ou réordonner des cours ne mélange
+    // donc jamais les résultats d'un cours avec ceux d'un autre.
+    const rows = db.prepare('SELECT id, level, title, position FROM modules WHERE school_id IS NULL').all();
+    const byTitle = new Map(rows.map(r => [r.level + '\u0000' + r.title, r]));
+    const named = new Set(modules.flatMap(m => [m.title, ...(m.formerly || [])].map(t => m.level + '\u0000' + t)));
+    const claimed = new Set(), keep = new Set(), pos = {};
+    const upd = db.prepare('UPDATE modules SET title=?, summary=?, icon=?, content=?, category=?, duration=?, position=? WHERE id=?');
     const ins = db.prepare('INSERT INTO modules (level,title,summary,icon,content,position,category,duration) VALUES (?,?,?,?,?,?,?,?)');
     const delQ = db.prepare('DELETE FROM questions WHERE module_id=?');
     const insQ = db.prepare('INSERT INTO questions (module_id,text,options,answer,explanation) VALUES (?,?,?,?,?)');
     for (const m of modules) {
       pos[m.level] = (pos[m.level] || 0) + 1;
-      const row = find.get(m.level, pos[m.level]);
+      const found = [m.title, ...(m.formerly || [])].map(t => byTitle.get(m.level + '\u0000' + t)).filter(r => r && !claimed.has(r.id));
+      let target = found[0];
+      if (!target) target = rows.find(r => r.level === m.level && r.position === pos[m.level] && !claimed.has(r.id) && !named.has(r.level + '\u0000' + r.title));
       let id;
-      if (row) { id = row.id; upd.run(m.title, m.summary, m.icon, JSON.stringify(m.steps), m.category || 'Sensibilisation', m.duration || 15, id); delQ.run(id); }
+      if (target) { id = target.id; claimed.add(id); upd.run(m.title, m.summary, m.icon, JSON.stringify(m.steps), m.category || 'Sensibilisation', m.duration || 15, pos[m.level], id); delQ.run(id); }
       else id = Number(ins.run(m.level, m.title, m.summary, m.icon, JSON.stringify(m.steps), pos[m.level], m.category || 'Sensibilisation', m.duration || 15).lastInsertRowid);
       keep.add(id);
+      for (const old of found.slice(1)) { claimed.add(old.id); mergeModuleInto(db, old.id, id); }
       m.questions.forEach(x => insQ.run(id, x[0], JSON.stringify(x[1]), x[2], x[3]));
     }
-    for (const { id } of db.prepare('SELECT id FROM modules WHERE school_id IS NULL').all()) {   // les cours des établissements ne sont jamais touchés
+    for (const { id } of rows) {   // les cours des établissements ne sont jamais touchés
       if (keep.has(id)) continue;
       db.prepare('DELETE FROM progress WHERE module_id=?').run(id);
       db.prepare('DELETE FROM class_modules WHERE module_id=?').run(id);
@@ -197,6 +205,24 @@ function syncContent(db, modules = require('./content')) {
     db.prepare("INSERT INTO meta (key,value) VALUES ('content_sig',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(sig);
   })();
   return true;
+}
+
+// Un ancien cours regroupé dans un autre : son meilleur résultat, les devoirs qui le visent et les PDF ajoutés
+// par les enseignants passent au cours regroupé ; un cours masqué pour une classe le reste.
+function mergeModuleInto(db, from, to) {
+  for (const p of db.prepare('SELECT * FROM progress WHERE module_id=?').all(from)) {
+    const t = db.prepare('SELECT * FROM progress WHERE user_id=? AND module_id=?').get(p.user_id, to);
+    if (!t) db.prepare('UPDATE progress SET module_id=? WHERE id=?').run(to, p.id);
+    else {
+      if (p.score / (p.total || 1) > t.score / (t.total || 1)) db.prepare('UPDATE progress SET score=?, total=?, updated_at=? WHERE id=?').run(p.score, p.total, p.updated_at, t.id);
+      db.prepare('DELETE FROM progress WHERE id=?').run(p.id);
+    }
+  }
+  db.prepare("UPDATE assignments SET ref=? WHERE kind='module' AND ref=?").run(String(to), String(from));
+  db.prepare('INSERT OR IGNORE INTO course_files (module_id, file_id) SELECT ?, file_id FROM course_files WHERE module_id=?').run(to, from);
+  db.prepare('INSERT OR IGNORE INTO class_modules (class_id, module_id, visible) SELECT class_id, ?, visible FROM class_modules WHERE module_id=? AND visible=0').run(to, from);
+  for (const t of ['course_files', 'class_modules', 'exercise_responses', 'questions']) db.prepare(`DELETE FROM ${t} WHERE module_id=?`).run(from);
+  db.prepare('DELETE FROM modules WHERE id=?').run(from);
 }
 
 // Sauvegardes : une copie par jour, les 7 dernières sont conservées.

@@ -231,3 +231,7 @@ a.btn{text-decoration:none}
 .danger-zone{border-color:#f1c4cc}.danger-zone h2{color:var(--bad)}
 .t-checks{border:1px solid var(--line);border-radius:10px;padding:10px 14px;margin:0 0 14px;display:grid;gap:6px;max-height:220px;overflow:auto}
 .t-checks legend{font:600 .9rem var(--font);padding:0 4px}.t-checks label{display:flex;gap:8px;align-items:center;cursor:pointer}.t-checks input{width:auto;height:auto}
+
+/* Pied de page de l'espace connecté : droits d'auteur et pages légales */
+.app-foot{max-width:1100px;margin:40px auto 0;padding:18px 20px 28px;border-top:1px solid var(--line);display:flex;justify-content:space-between;gap:10px 18px;flex-wrap:wrap;color:var(--mute);font-size:.82rem}
+.app-foot-links{display:flex;gap:16px;flex-wrap:wrap}.app-foot a{color:inherit;text-decoration:underline;text-underline-offset:3px}

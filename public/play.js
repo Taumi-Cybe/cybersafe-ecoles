@@ -11,7 +11,7 @@
   /* ═════════ Document PDF déposé par l'enseignant ═════════
      Lecteur intégré du navigateur ; sur téléphone, où il est souvent absent, les boutons d'ouverture et de téléchargement prennent le relais. */
   function pdf(s, el) {
-    const url = '/api/files/' + Number(s.file_id);
+    const url = (window.fileUrl || (id => '/api/files/' + id))(Number(s.file_id));   // la démo hors ligne fournit sa propre adresse
     el.innerHTML = `<div class="pdf-box"><iframe src="${url}" title="${esc(s.name || s.title)}" loading="lazy"></iframe></div>
       <div class="pdf-act"><a class="sbtn sec" href="${url}" target="_blank" rel="noopener">${icon('eye', 18, 2)} Ouvrir en plein écran</a>
       <a class="sbtn sec" href="${url}?download=1" download>${icon('download', 18, 2)} Télécharger</a><span class="mute">${esc(s.name || '')}</span></div>`;

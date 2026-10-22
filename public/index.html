@@ -26,6 +26,7 @@
 <body>
 <header class="top"><div class="top-in"><div class="brand" id="brand"></div><div id="nav"></div></div></header>
 <main id="app"></main>
+<footer class="app-foot" id="appfoot" hidden><span id="acopy">© 2026 CyberSafe Écoles. Tous droits réservés.</span><span class="app-foot-links"><a href="/legal.html#mentions">Mentions légales</a><a href="/legal.html#cgv">CGV</a><a href="/legal.html#confidentialite">Confidentialité</a></span></footer>
 <script>
 const $=s=>document.querySelector(s), app=$('#app');
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -49,6 +50,7 @@ async function api(url,method='GET',body){
 addEventListener('unhandledrejection',ev=>{if(ev.reason&&ev.reason.handled)ev.preventDefault()});
 
 async function init(){
+  fetch('/api/legal').then(r=>r.ok?r.json():null).then(L=>{if(L)$('#acopy').textContent=`© ${L.copyrightYears||2026} ${L.copyright||'CyberSafe Écoles'}. Tous droits réservés.`}).catch(()=>{});
   try{me=await api('/api/me')}catch{me=null}
   if(me&&me.role==='admin'&&new URLSearchParams(location.search).has('billing')){nav();await Admin.stripeReturn().catch(()=>{});return}
   render();
@@ -64,6 +66,7 @@ function nav(){
 }
 function render(){
   scrollTo(0,0);nav();Student.clear();
+  $('#appfoot').hidden=!me;
   if(globeCtl){globeCtl.destroy();globeCtl=null}
   if(!me)return landing();
   if(me.must_change_password)return Account.firstPassword(app,render);
