@@ -2,7 +2,7 @@
 (function () {
   const U = () => Student.ui;
   const $ = s => app.querySelector(s), $$ = s => [...app.querySelectorAll(s)];
-  const TABS = [['home', 'Accueil', 'house'], ['courses', 'Cours', 'graduation-cap'], ['homework', 'Devoirs', 'clock'], ['grades', 'Bulletin', 'chart-column'], ['play', 'Défis', 'flag'], ['docs', 'Documentation', 'scroll-text']];
+  const TABS = [['home', 'Accueil', 'house'], ['courses', 'Cours', 'graduation-cap'], ['homework', 'Devoirs', 'clock'], ['grades', 'Bulletin', 'chart-column'], ['play', 'Défis', 'flag'], ['labs', 'TP', 'flask-conical'], ['docs', 'Documentation', 'scroll-text']];
   const DAY = 864e5;
   const fmtNote = n => n == null ? '–' : String(n).replace('.', ',');
   const fullDate = d => new Date(d).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
@@ -13,7 +13,7 @@
     return n === 0 ? 'aujourd\'hui' : n === 1 ? 'demain' : n === -1 ? 'hier' : n > 1 ? `dans ${n} jours` : `il y a ${-n} jours`;
   }
   const STATUS = { todo: ['À faire', ''], late: ['En retard', 'late'], done: ['Rendu', 'done'], late_done: ['Rendu en retard', 'done'] };
-  const KIND = { module: ['Cours à terminer', 'graduation-cap'], exam: ['Quiz final', 'check'], ctf: ['Défi CTF', 'flag'], text: ['Réponse écrite', 'scroll-text'] };
+  const KIND = { module: ['Cours à terminer', 'graduation-cap'], exam: ['Quiz final', 'check'], ctf: ['Défi CTF', 'flag'], lab: ['Travaux pratiques', 'flask-conical'], text: ['Réponse écrite', 'scroll-text'] };
 
   let tab = 'home', mods = null;
 
@@ -32,7 +32,7 @@
   }
   async function show() {
     const pane = $('#cpane'); pane.innerHTML = '<div class="loading" aria-busy="true"></div>';
-    try { await ({ home: homePane, courses: coursesPane, homework: homeworkPane, grades: gradesPane, play: playPane, docs: docsPane })[tab](pane); }
+    try { await ({ home: homePane, courses: coursesPane, homework: homeworkPane, grades: gradesPane, play: playPane, labs: p => Labs.studentPane(p), docs: docsPane })[tab](pane); }
     catch (x) { if (!x.handled) pane.innerHTML = `<div class="empty">${esc(x.message)}</div>`; }
   }
 
@@ -127,6 +127,7 @@
         <a class="btn sm" href="/api/report/me.pdf" download id="pdf">${icon('download', 16, 2)} Télécharger (PDF)</a></div></div>
       <div class="avg-row"><div class="avg"><span>Cours</span><b>${fmtNote(g.averages.courses)}</b></div><div class="avg"><span>Devoirs</span><b>${fmtNote(g.averages.homework)}</b></div>
         <div class="avg"><span>Quiz final</span><b>${fmtNote(g.averages.exam)}</b></div><div class="avg"><span>Défis CTF</span><b>${fmtNote(g.averages.ctf)}</b></div>
+        ${g.labs && g.labs.count ? `<div class="avg"><span>Travaux pratiques</span><b>${fmtNote(g.averages.labs)}</b></div>` : ''}
         <div class="avg main"><span>Moyenne générale</span><b>${fmtNote(g.averages.general)}${g.averages.general == null ? '' : '<small> / 20</small>'}</b></div></div>
       <section class="card"><h2>${icon('trending-up', 20, 2)} Mon évolution</h2>${evolutionSVG(g.history)}</section>
       <section class="card"><h2>Appréciations</h2>${g.comments.length ? `<div class="appr-list">${g.comments.map(c => `<div class="appr"><span class="kicker">${esc(c.period)}</span><p>${esc(c.text)}</p></div>`).join('')}</div>` : '<p class="mute">Aucune appréciation pour le moment.</p>'}</section>
@@ -135,8 +136,9 @@
       <section class="card"><h2>Cours et évaluations</h2><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Cours</th><th>Domaine</th><th>Résultat</th><th class="num">Note / 20</th></tr></thead><tbody>
         ${g.courses.map(c => row(c.title, c.category, c.total ? `${c.score} / ${c.total}` : '<span class="mute">Non fait</span>', c.note)).join('')}
         ${row('Quiz final du niveau', 'Évaluation', g.exam ? `${g.exam.best} / ${g.exam.total}` : '<span class="mute">Non passé</span>', g.averages.exam, 'strong')}
-        ${row('Défis CTF', 'Pratique', `${g.ctf.points} / ${g.ctf.max} pts`, g.averages.ctf, 'strong')}</tbody></table></div>
-        <p class="note">Devoirs rendus : ${g.assignments.done} / ${g.assignments.total}${g.assignments.late ? ` (dont ${g.assignments.late} en retard)` : ''}. Moyenne générale = moyenne des cours, des devoirs notés, du quiz final et des défis CTF disponibles.</p></section>`;
+        ${row('Défis CTF', 'Pratique', `${g.ctf.points} / ${g.ctf.max} pts`, g.averages.ctf, 'strong')}
+        ${g.labs && g.labs.count ? row('Travaux pratiques', 'Pratique', `${g.labs.done} / ${g.labs.count} TP`, g.averages.labs, 'strong') : ''}</tbody></table></div>
+        <p class="note">Devoirs rendus : ${g.assignments.done} / ${g.assignments.total}${g.assignments.late ? ` (dont ${g.assignments.late} en retard)` : ''}. Moyenne générale = moyenne des cours, des devoirs notés, du quiz final, des défis CTF et des travaux pratiques disponibles.</p></section>`;
     const per = $('#per'), pdf = $('#pdf');
     const sync = () => { if (per) pdf.href = '/api/report/me.pdf?period=' + encodeURIComponent(per.value); };
     if (per) { per.onchange = sync; sync(); }

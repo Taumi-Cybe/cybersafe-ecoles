@@ -2,7 +2,7 @@
 (function () {
   const UI = () => Admin.ui;
   const DAY = 864e5;
-  const KIND = { module: 'Cours à terminer', exam: 'Quiz final', ctf: 'Défi CTF', text: 'Réponse écrite' };
+  const KIND = { module: 'Cours à terminer', exam: 'Quiz final', ctf: 'Défi CTF', lab: 'Travaux pratiques', text: 'Réponse écrite' };
   const STATUS = { todo: ['À faire', ''], late: ['En retard', 'late'], done: ['Rendu', 'done'], late_done: ['Rendu en retard', 'done'] };
   const dt = d => new Date(d).toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' }) + ' ' + new Date(d).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
   const localInput = d => { const x = new Date(d.getTime() - d.getTimezoneOffset() * 60000); return x.toISOString().slice(0, 16); };
@@ -40,17 +40,18 @@
     let autoTitle = true; ht.oninput = () => { autoTitle = !ht.value; };
     const refresh = async () => {
       const level = hc.selectedOptions[0].dataset.level, k = hk.value, cid = hc.value;
-      pane.querySelector('#hrefw').hidden = !(k === 'module' || k === 'ctf');
+      pane.querySelector('#hrefw').hidden = !(k === 'module' || k === 'ctf' || k === 'lab');
       if (k === 'module') { cache.m = cache.m || {}; cache.m[cid] = cache.m[cid] || (await api('/api/modules?class_id=' + cid)).filter(m => m.visible !== false); hr.innerHTML = cache.m[cid].map(m => `<option value="${m.id}">${esc(m.category)} · ${esc(m.title)}</option>`).join(''); }
       if (k === 'ctf') { cache.c = cache.c || {}; cache.c[level] = cache.c[level] || (await api('/api/ctf?level=' + level)).challenges; hr.innerHTML = cache.c[level].map(c => `<option value="${c.id}">${esc(c.category)} · ${esc(c.title)} (${c.points} pts)</option>`).join(''); }
-      if (autoTitle) ht.value = k === 'module' || k === 'ctf' ? (hr.selectedOptions[0]?.textContent.split(' · ').slice(1).join(' · ').replace(/ \(\d+ pts\)$/, '') || '') : k === 'exam' ? 'Quiz final du niveau' : '';
+      if (k === 'lab') { cache.l = cache.l || {}; cache.l[level] = cache.l[level] || (await api('/api/labs?level=' + level)).labs; hr.innerHTML = cache.l[level].map(l => `<option value="${l.id}">${esc(l.category)} · ${esc(l.title)}</option>`).join(''); }
+      if (autoTitle) ht.value = k === 'module' || k === 'ctf' || k === 'lab' ? (hr.selectedOptions[0]?.textContent.split(' · ').slice(1).join(' · ').replace(/ \(\d+ pts\)$/, '') || '') : k === 'exam' ? 'Quiz final du niveau' : '';
     };
     hc.onchange = refresh; hk.onchange = refresh; hr.onchange = () => { if (autoTitle || !ht.value) { autoTitle = true; refresh(); } };
     await refresh();
     f.onsubmit = async e => {
       e.preventDefault(); pane.querySelector('#herr').textContent = '';
       const d = Object.fromEntries(new FormData(f)); d.due_at = new Date(d.due_at).toISOString();
-      if (!(hk.value === 'module' || hk.value === 'ctf')) delete d.ref;
+      if (!(hk.value === 'module' || hk.value === 'ctf' || hk.value === 'lab')) delete d.ref;
       try { await api('/api/assignments', 'POST', d); UI().toast('Devoir donné à la classe.'); homeworkPane(pane); }
       catch (x) { if (!x.handled) pane.querySelector('#herr').textContent = x.message; }
     };
@@ -130,7 +131,7 @@
     let period = P.periods.includes(curPeriod) ? curPeriod : P.periods[0];
     const d = document.createElement('dialog'); d.className = 'dlg';
     d.innerHTML = `<form id="apf"><h2>Appréciation · ${esc(name)}</h2>
-      <p class="mute">Cours ${f20(g.averages.courses)} · Devoirs ${f20(g.averages.homework)} · Quiz final ${f20(g.averages.exam)} · CTF ${f20(g.averages.ctf)} · <b>Moyenne générale ${f20(g.averages.general)}</b></p>
+      <p class="mute">Cours ${f20(g.averages.courses)} · Devoirs ${f20(g.averages.homework)} · Quiz final ${f20(g.averages.exam)} · CTF ${f20(g.averages.ctf)}${g.labs && g.labs.count ? ` · TP ${f20(g.averages.labs)}` : ""} · <b>Moyenne générale ${f20(g.averages.general)}</b></p>
       ${UI().sel('app', 'period', P.periods.map(p => `<option ${p === period ? 'selected' : ''}>${esc(p)}${byP[p] ? ' ✓' : ''}</option>`).join(''), 'Période')}
       <div class="field"><label for="apt">Appréciation (apparaît sur le bulletin de cette période)</label><textarea id="apt" rows="5" maxlength="1500">${esc(byP[period] || '')}</textarea></div>
       ${g.comments.length ? `<details class="hw-ans"><summary>Autres périodes</summary><div>${g.comments.map(c => `<p><b>${esc(c.period)}</b> : ${esc(c.text)}</p>`).join('')}</div></details>` : ''}

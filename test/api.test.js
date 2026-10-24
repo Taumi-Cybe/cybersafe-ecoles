@@ -410,7 +410,7 @@ test('défis CTF : niveau, indices, drapeau, points, rang, jamais de solution en
     const mk = async n => { const u = (await admin.post('/api/users', { role: 'student', name: n, email: n.toLowerCase(), class_id: cls.id })).data; const c = ctx.client(); await c.post('/api/login', { email: n.toLowerCase(), password: u.password }); return c; };
     const a = await mk('Alice'), b = await mk('Bruno');
     const list = (await a.get('/api/ctf')).data;
-    assert.equal(list.level, 'lycee'); assert.equal(list.challenges.length, 6); assert.ok(list.challenges.every(c => c.level === 'lycee'));
+    assert.equal(list.level, 'lycee'); assert.equal(list.challenges.length, 8); assert.ok(list.challenges.every(c => c.level === 'lycee'));
     const raw = JSON.stringify(list); assert.ok(!raw.includes('veni_vidi') && !raw.includes('check'), 'aucun drapeau dans la réponse');
     assert.equal((await a.post('/api/ctf/s-hash/flag', { flag: 'CS{soleil2024}' })).status, 404, 'défi d\'un autre niveau');
     assert.deepEqual((await a.post('/api/ctf/l-cesar/flag', { flag: 'CS{mauvais}' })).data, { correct: false });
@@ -422,11 +422,11 @@ test('défis CTF : niveau, indices, drapeau, points, rang, jamais de solution en
     assert.equal((await b.get('/api/ctf')).data.rank, 2);
     assert.equal((await a.get('/api/dashboard')).status, 403);
     const dash = (await admin.get('/api/dashboard')).data[0].students.find(x => x.name === 'Alice'); assert.equal(dash.ctf, 90);
-    const preview = (await admin.get('/api/ctf?level=superieur')).data; assert.equal(preview.level, 'lycee', 'le personnel ne voit que le parcours de son établissement'); assert.equal(preview.challenges.length, 6);
+    const preview = (await admin.get('/api/ctf?level=superieur')).data; assert.equal(preview.level, 'lycee', 'le personnel ne voit que le parcours de son établissement'); assert.equal(preview.challenges.length, 8);
     assert.equal((await admin.post('/api/ctf/l-cesar/flag', { flag: 'x' })).status, 403, 'seuls les élèves soumettent');
     for (let i = 0; i < 30; i++) await b.post('/api/ctf/l-logs/flag', { flag: 'x' + i });
     assert.equal((await b.post('/api/ctf/l-logs/flag', { flag: 'y' })).status, 429, 'limitation des tentatives');
-    const all = require('../ctf').CHALLENGES; assert.equal(all.filter(c => c.level === 'superieur').length, 6);
+    const all = require('../ctf').CHALLENGES; assert.equal(all.filter(c => c.level === 'superieur').length, 9);
   } finally { ctx.close(); }
 });
 
@@ -1145,5 +1145,52 @@ test('cours PDF : quota de l\'établissement et effacement avec l\'établissemen
     assert.equal(del.status, 200);
     assert.ok(!fs.existsSync(dir), 'PDF effacés avec l\'établissement');
     assert.equal(ctx.db.prepare('SELECT COUNT(*) n FROM files WHERE school_id=?').get(L.schoolId).n, 0);
+  } finally { ctx.close(); }
+});
+
+test('TP : énoncé et données pour l\'élève, réponses et corrigé réservés aux enseignants', async () => {
+  const ctx = boot(); const labs = require('../labs');
+  try {
+    const { admin, schoolId } = await school(ctx, 'tp', 'superieur');
+    ctx.db.prepare("UPDATE schools SET status='active', plan='ecole', period_end=? WHERE id=?").run(new Date(Date.now() + 1e10).toISOString(), schoolId);
+    const teacher = (await admin.post('/api/users', { role: 'teacher', name: 'Prof Réseau', email: 'prof' })).data;
+    const cls = (await admin.post('/api/classes', { name: 'BTS SIO 1', level: 'superieur', teacher_id: teacher.id })).data;
+    const stu = (await admin.post('/api/users', { role: 'student', name: 'Sacha Él', email: 'sacha', class_id: cls.id })).data;
+
+    const sc = ctx.client(); await sc.post('/api/login', { login: 'sacha', password: stu.password });
+    const list = (await sc.get('/api/labs')).data;
+    assert.equal(list.level, 'superieur');
+    assert.ok(list.labs.length >= 4, 'TP du supérieur listés');
+    const ws = list.labs.find(l => l.id === 'tp-s-wireshark');
+    assert.ok(ws.files.some(f => f.src === '/labs/tp-wireshark-intranet.pcap'), 'données téléchargeables');
+    // l'élève ne doit JAMAIS voir la bonne réponse ni le corrigé
+    assert.ok(ws.questions.every(q => !('answer' in q) && !('solution' in q)), 'aucune réponse côté élève');
+    assert.ok(!('correction' in ws), 'aucun corrigé côté élève');
+
+    // l'élève répond (3 bonnes, 2 fausses) et voit seulement son score
+    const sub = (await sc.post('/api/labs/tp-s-wireshark/submit', { answers: { 0: '203.0.113.42', 1: 8, 2: 'User-Agent', 3: 1, 4: 1 } })).data;
+    assert.equal(sub.total, 5); assert.equal(sub.score, 3);
+    assert.ok(sub.results.every(r => !('answer' in r)), 'la correction ne renvoie pas les bonnes réponses');
+
+    // l'enseignant voit réponses, corrigé et la copie de l'élève
+    const tc = ctx.client(); await tc.post('/api/login', { login: 'prof', password: teacher.password });
+    const tdetail = (await tc.get('/api/labs/tp-s-wireshark')).data;
+    assert.ok(tdetail.correction && tdetail.questions[0].answer === '203.0.113.42', 'corrigé visible pour l\'enseignant');
+    const subs = (await tc.get('/api/labs/tp-s-wireshark/submissions?class_id=' + cls.id)).data;
+    const mine = subs.submissions.find(s => s.id === stu.id);
+    assert.ok(mine.done && mine.score === 3 && mine.answers, 'copie de l\'élève visible pour l\'enseignant');
+
+    // un TP lycée n'apparaît pas au supérieur
+    assert.equal((await sc.get('/api/labs/tp-l-motdepasse')).status, 404);
+
+    // le TP compte dans le bulletin (catégorie Travaux pratiques)
+    const rep = (await sc.get('/api/reports/me')).data;
+    assert.ok(rep.labs && rep.labs.done === 1 && rep.averages.labs != null, 'moyenne TP dans le bulletin');
+
+    // un TP peut être donné en devoir
+    const hw = await tc.post('/api/assignments', { class_id: cls.id, kind: 'lab', ref: 'tp-s-wireshark', title: 'TP Wireshark', due_at: new Date(Date.now() + 7 * 864e5).toISOString(), max_score: 20 });
+    assert.equal(hw.status, 200);
+    const mine2 = (await sc.get('/api/assignments')).data.find(a => a.kind === 'lab');
+    assert.ok(mine2 && mine2.done, 'le TP déjà rendu est marqué fait dans le devoir');
   } finally { ctx.close(); }
 });

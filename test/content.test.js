@@ -11,7 +11,8 @@ const SCHEMA = {
   zones: s => Array.isArray(s.zones) && s.zones.every(z => z.t && Array.isArray(z.items)),
   table: s => Array.isArray(s.head) && Array.isArray(s.rows) && s.rows.every(r => r.length === s.head.length),
   tree: s => s.root && typeof s.root === 'object' && s.root.t,
-  cycle: s => Array.isArray(s.nodes) && s.nodes.length >= 3
+  cycle: s => Array.isArray(s.nodes) && s.nodes.length >= 3,
+  img: s => typeof s.src === 'string' && /\.svg$/.test(s.src) && typeof (s.alt || s.caption) === 'string'
 };
 const KINDS = ['num', 'text', 'choice', 'open', 'case'];
 
@@ -109,5 +110,37 @@ test('titres de pages uniques dans un module', () => {
   for (const m of content) {
     const t = m.steps.map(s => s.title);
     assert.equal(new Set(t).size, t.length, m.title + ' : titres de pages en double');
+  }
+});
+
+test('les illustrations (schema img) pointent vers des figures existantes', () => {
+  const fs = require('fs'), path = require('path');
+  let n = 0;
+  for (const m of content) for (const s of m.steps) if (s.schema && s.schema.type === 'img') {
+    n++;
+    assert.ok(/^\/figures\/[a-z0-9-]+\.svg$/.test(s.schema.src), `${m.title} : src d'image inattendu ${s.schema.src}`);
+    assert.ok(fs.existsSync(path.join(__dirname, '..', 'public', s.schema.src)), `figure manquante : ${s.schema.src} (lancez npm run assets)`);
+    assert.ok((s.schema.alt || s.schema.caption), `${m.title} : image sans texte alternatif`);
+  }
+  assert.ok(n >= 8, 'au moins 8 pages illustrées attendues');
+});
+
+test('TP (labs) : définis, défensifs, corrigés non vides, questions auto-corrigeables', () => {
+  const labs = require('../labs');
+  assert.ok(labs.LABS.length >= 6);
+  for (const l of labs.LABS) {
+    assert.ok(['lycee', 'superieur'].includes(l.level));
+    assert.ok(l.title && l.intro && l.tool && l.steps.length >= 3, l.id + ' : TP incomplet');
+    assert.ok(l.correction && l.correction.length > 40, l.id + ' : corrigé manquant');
+    for (const q of l.questions) {
+      assert.ok(['num', 'text', 'choice'].includes(q.kind), l.id + ' : type de question invalide');
+      assert.ok(q.solution, l.id + ' : solution manquante');
+      // la bonne réponse se corrige bien elle-même
+      const good = q.kind === 'choice' ? q.answer : q.answer;
+      assert.ok(labs.checkAnswer(q, good), l.id + ' : la réponse attendue ne valide pas');
+    }
+    // la vue élève ne contient jamais la correction ni les réponses
+    const sv = labs.publicView(l, false);
+    assert.ok(!('correction' in sv) && sv.questions.every(q => !('answer' in q) && !('solution' in q)), l.id + ' : fuite de correction côté élève');
   }
 });

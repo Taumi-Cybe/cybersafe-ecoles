@@ -1,0 +1,112 @@
+// Travaux pratiques (TP) : affichage côté élève (énoncé, données, questions) et côté enseignant (corrigé, copies).
+// Les réponses attendues et le corrigé ne sont JAMAIS dans la réponse de l'API pour un élève (voir server.js / labs.js).
+(function () {
+  const U = () => (window.Student && Student.ui) || (window.Admin && Admin.ui);
+  const md = s => (U() && U().md ? U().md(s) : esc(String(s || '')));
+  const toast = m => U() && U().toast && U().toast(m);
+  const fig = f => window.Play ? Play.schema({ type: 'img', src: f.src, caption: f.caption, alt: f.caption }) : '';
+  const files = l => (l.files && l.files.length) ? `<div class="tp-files"><b>${icon('download', 15)} Données du TP</b>${l.files.map(f =>
+    `<a class="tp-file" href="${esc(f.src)}" download><span>${icon('download', 16)} ${esc(f.name)}</span><small>${esc(f.desc || '')}</small></a>`).join('')}</div>` : '';
+  const meta = l => `<div class="tp-meta"><span class="tp-tool">${icon('wrench', 14)} ${esc(l.tool)}</span><span>${icon('clock', 14)} ~${l.duration} min</span><span class="tag">${esc(l.category)}</span></div>`;
+
+  function statement(l) {
+    return `${meta(l)}<p class="tp-sum">${esc(l.summary)}</p>
+      <div class="tp-body">${md(l.intro)}</div>
+      ${l.material && l.material.length ? `<div class="tp-box"><b>${icon('wrench', 15)} Matériel</b><ul>${l.material.map(m => `<li>${md(m).replace(/^<p>|<\/p>$/g, '')}</li>`).join('')}</ul></div>` : ''}
+      ${files(l)}
+      ${(l.figures || []).map(fig).join('')}
+      <div class="tp-steps"><b>${icon('scroll-text', 15)} Déroulé du TP</b><ol>${l.steps.map(s => `<li>${md(s).replace(/^<p>|<\/p>$/g, '')}</li>`).join('')}</ol></div>
+      ${l.deliverable ? `<div class="tp-box tp-deliv"><b>${icon('flag', 15)} À rendre</b><div>${md(l.deliverable)}</div></div>` : ''}`;
+  }
+
+  /* ═══════════ Élève ═══════════ */
+  async function studentPane(pane) {
+    const { labs } = await api('/api/labs');
+    if (!labs || !labs.length) { pane.innerHTML = '<div class="empty">Aucun TP pour ton niveau pour le moment.</div>'; return; }
+    pane.innerHTML = `<p class="pane-intro">Des travaux pratiques sur de vrais outils (Wireshark, Packet Tracer, machines virtuelles…). Tu télécharges les données, tu réalises le TP, puis tu réponds aux questions. <b>Le corrigé n'est visible que par tes enseignants.</b></p>
+      <div class="tp-grid">${labs.map(l => `<button class="tp-card" data-tp="${l.id}">
+        <span class="tp-tool">${icon('wrench', 14)} ${esc(l.tool)}</span>
+        <h3>${esc(l.title)}</h3><p>${esc(l.summary)}</p>
+        <span class="tp-foot">${l.done ? `<span class="done-pill">${icon('check', 14)} Fait · ${l.score}/${l.questions.length}</span>` : `<span class="mute">${l.questions.length} questions · ~${l.duration} min</span>`}${icon('arrow-right', 16)}</span>
+      </button>`).join('')}</div>`;
+    pane.querySelectorAll('[data-tp]').forEach(b => b.onclick = () => openStudent(pane, b.dataset.tp));
+  }
+  async function openStudent(pane, id) {
+    const l = await api('/api/labs/' + id);
+    scrollTo(0, 0);
+    const answered = l.answered || {};
+    pane.innerHTML = `<button class="btn secondary sm" id="tpback">${icon('arrow-left', 16)} Tous les TP</button>
+      <article class="tp-detail"><h2>${esc(l.title)}</h2>${statement(l)}
+      <form id="tpf" class="tp-quiz"><h3>${icon('scroll-text', 16)} Questions</h3>
+        ${l.questions.map((q, i) => questionField(q, i, answered[i])).join('')}
+        <div class="err" id="tperr" role="alert"></div>
+        <div id="tpresult">${l.done ? resultHTML(l) : ''}</div>
+        <button class="btn" type="submit">${l.done ? 'Renvoyer mes réponses' : 'Valider mes réponses'}</button>
+      </form></article>`;
+    pane.querySelector('#tpback').onclick = () => studentPane(pane);
+    const f = pane.querySelector('#tpf');
+    f.onsubmit = async e => {
+      e.preventDefault(); pane.querySelector('#tperr').textContent = '';
+      const answers = {};
+      l.questions.forEach((q, i) => { const el = f.querySelector(`[name="q${i}"]:checked`) || f.querySelector(`[name="q${i}"]`); if (el && el.value !== '') answers[i] = el.type === 'radio' ? Number(el.value) : el.value; });
+      if (Object.keys(answers).length < l.questions.length) { pane.querySelector('#tperr').textContent = 'Réponds à toutes les questions avant de valider.'; return; }
+      try {
+        const r = await api('/api/labs/' + id + '/submit', 'POST', { answers });
+        l.done = true; l.score = r.score; l.results = r.results;
+        f.querySelectorAll('.tp-q').forEach((el, i) => { el.classList.remove('q-ok', 'q-ko'); el.classList.add(r.results[i].correct ? 'q-ok' : 'q-ko'); });
+        pane.querySelector('#tpresult').innerHTML = resultHTML(l);
+        if (r.score === r.total && U() && U().confetti && !U().reduceMotion()) U().confetti();
+        toast('Réponses enregistrées.');
+        pane.querySelector('#tpresult').scrollIntoView({ behavior: U() && U().reduceMotion() ? 'auto' : 'smooth', block: 'center' });
+      } catch (x) { if (!x.handled) pane.querySelector('#tperr').textContent = x.message; }
+    };
+  }
+  function questionField(q, i, prev) {
+    const body = q.kind === 'choice'
+      ? `<div class="tp-opts">${q.options.map((o, k) => `<label><input type="radio" name="q${i}" value="${k}" ${Number(prev) === k ? 'checked' : ''}><span>${esc(o)}</span></label>`).join('')}</div>`
+      : q.kind === 'num'
+        ? `<input class="tp-in" name="q${i}" type="number" step="any" value="${prev != null ? esc(String(prev)) : ''}" placeholder="Réponse (nombre)">`
+        : `<input class="tp-in" name="q${i}" type="text" value="${prev != null ? esc(String(prev)) : ''}" placeholder="Réponse courte">`;
+    return `<div class="tp-q" id="tpq${i}"><p class="tp-qq"><b>${i + 1}.</b> ${esc(q.q)}</p>${body}<span class="tp-verdict" id="tpv${i}"></span></div>`;
+  }
+  function resultHTML(l) {
+    const note = Math.round(200 * l.score / (l.results ? l.results.length : l.questions.length)) / 10;
+    const res = l.results || [];
+    setTimeout(() => res.forEach((r, i) => { const v = document.getElementById('tpv' + i); if (v) v.innerHTML = r.correct ? `<span class="v-ok">${icon('check', 14)} Juste</span>` : `<span class="v-ko">${icon('x', 14)} À revoir</span>`; }), 0);
+    return `<div class="tp-done"><div class="tp-score"><b>${String(note).replace('.', ',')}</b><span>/ 20</span></div>
+      <div><b>${l.score} / ${res.length || l.questions.length} bonnes réponses.</b><p class="mute">Le corrigé détaillé est réservé à tes enseignants. Reprends les questions « À revoir » dans le TP.</p></div></div>`;
+  }
+
+  /* ═══════════ Enseignant / direction ═══════════ */
+  async function teacherPane(pane, classesLoader) {
+    const [{ labs }, classes] = await Promise.all([api('/api/labs'), (classesLoader ? classesLoader() : api('/api/classes'))]);
+    if (!labs || !labs.length) { pane.innerHTML = '<div class="empty">Aucun TP pour ce niveau.</div>'; return; }
+    pane.innerHTML = `<p class="pane-intro">Les travaux pratiques proposés aux élèves, avec le <b>corrigé</b> et les <b>réponses attendues</b> (visibles ici uniquement). Vous pouvez donner un TP en devoir depuis l'onglet Devoirs, et suivre les copies de chaque classe.</p>
+      <div class="tp-tlist">${labs.map(l => `<details class="tp-tcard"><summary><span class="tp-tool">${icon('wrench', 14)} ${esc(l.tool)}</span><b>${esc(l.title)}</b><span class="tag">${esc(l.category)}</span></summary>
+        <div class="tp-tbody">
+          ${statement(l)}
+          <div class="tp-corr"><h4>${icon('scroll-text', 15)} Réponses attendues</h4><ol>${l.questions.map(q => `<li><b>${esc(q.q)}</b><br>${answerLine(q)}${q.solution ? `<div class="tp-sol">${md(q.solution)}</div>` : ''}</li>`).join('')}</ol></div>
+          ${l.correction ? `<div class="tp-corr tp-global"><h4>${icon('scroll-text', 15)} Corrigé</h4><div>${md(l.correction)}</div></div>` : ''}
+          <div class="tp-subs"><h4>${icon('users', 15)} Copies des élèves</h4>
+            <div class="tp-subctrl">${classes && classes.length ? `<select data-cls="${l.id}">${classes.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select>` : ''}<button class="btn secondary sm" data-subs="${l.id}">Afficher les copies</button></div>
+            <div class="tp-subres" id="subs-${l.id}"></div></div>
+        </div></details>`).join('')}</div>`;
+    pane.querySelectorAll('[data-subs]').forEach(b => b.onclick = async () => {
+      const id = b.dataset.subs, sel = pane.querySelector(`[data-cls="${id}"]`), cid = sel ? sel.value : '';
+      const box = pane.querySelector('#subs-' + id); box.innerHTML = '<div class="loading" aria-busy="true"></div>';
+      try {
+        const { submissions } = await api('/api/labs/' + id + '/submissions' + (cid ? '?class_id=' + cid : ''));
+        box.innerHTML = submissions.length ? `<table class="tbl"><thead><tr><th>Élève</th><th>État</th><th>Score</th><th>Rendu le</th></tr></thead><tbody>${submissions.map(s =>
+          `<tr><td>${esc(s.name)}</td><td>${s.done ? `<span class="done-pill sm">${icon('check', 13)} Fait</span>` : '<span class="mute">—</span>'}</td><td>${s.done ? `${s.score}/${s.total}` : '–'}</td><td class="mute">${s.submitted_at ? new Date(s.submitted_at).toLocaleDateString('fr-FR') : '–'}</td></tr>`).join('')}</tbody></table>`
+          : '<div class="empty">Aucun élève dans cette classe.</div>';
+      } catch (x) { if (!x.handled) box.innerHTML = `<div class="empty">${esc(x.message)}</div>`; }
+    });
+  }
+  function answerLine(q) {
+    if (q.kind === 'choice') return `<span class="ans-ok">Bonne réponse : ${esc(q.options[q.answer])}</span>`;
+    const acc = (q.accept && q.accept.length) ? ` <span class="mute">(ou : ${q.accept.map(esc).join(', ')})</span>` : '';
+    return `<span class="ans-ok">Réponse attendue : ${esc(String(q.answer))}</span>${acc}`;
+  }
+
+  window.Labs = { studentPane, teacherPane };
+})();
