@@ -82,7 +82,7 @@
 
   /* ── Espace établissement ── */
   let tab = 'follow';
-  const TABS = [['follow', 'Suivi'], ['classes', 'Classes'], ['accounts', 'Comptes'], ['courses', 'Cours'], ['homework', 'Devoirs'], ['reports', 'Bulletins'], ['billing', 'Facturation']];
+  const TABS = [['follow', 'Suivi'], ['classes', 'Classes'], ['accounts', 'Comptes'], ['courses', 'Cours'], ['homework', 'Devoirs'], ['labs', 'TP'], ['reports', 'Bulletins'], ['billing', 'Facturation']];
 
   async function adminView(want, notice) {
     if (want) tab = want;
@@ -93,7 +93,7 @@
       ${banner(bill)}${notice ? `<div class="notice warn" role="alert">${esc(notice)}</div>` : ''}<div id="pane" class="stack"></div></div>`;
     app.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => adminView(b.dataset.tab));
     const pane = $('#pane');
-    ({ follow: followPane, classes: classesPane, accounts: accountsPane, courses: p => Staff.coursesPane(p), homework: p => Staff.homeworkPane(p), reports: p => Staff.reportsPane(p, true), billing: billingPane })[tab](pane, bill);
+    ({ follow: followPane, classes: classesPane, accounts: accountsPane, courses: p => Staff.coursesPane(p), homework: p => Staff.homeworkPane(p), labs: p => Labs.teacherPane(p, () => api('/api/classes')), reports: p => Staff.reportsPane(p, true), billing: billingPane })[tab](pane, bill);
   }
 
   function banner(b) {
@@ -340,13 +340,14 @@
   let ttab = 'follow';
   async function teacherView(want) {
     if (want) ttab = want;
-    const T = [['follow', 'Suivi'], ['courses', 'Mes cours'], ['homework', 'Devoirs'], ['reports', 'Bulletins']];
+    const T = [['follow', 'Suivi'], ['courses', 'Mes cours'], ['homework', 'Devoirs'], ['labs', 'TP'], ['reports', 'Bulletins']];
     app.innerHTML = `<div class="container stack"><div class="page-title"><h1>Espace enseignant</h1><p class="mute">Suivez vos classes, donnez des devoirs, rédigez les appréciations.</p></div>
       <div class="atabs" role="tablist">${T.map(([k, v]) => `<button role="tab" data-tt="${k}" aria-selected="${k === ttab}">${v}</button>`).join('')}</div><div id="pane" class="stack"></div></div>`;
     app.querySelectorAll('[data-tt]').forEach(b => b.onclick = () => teacherView(b.dataset.tt));
     const pane = $('#pane');
     if (ttab === 'homework') return Staff.homeworkPane(pane);
     if (ttab === 'courses') return Staff.coursesPane(pane);
+    if (ttab === 'labs') return Labs.teacherPane(pane, () => api('/api/classes'));
     if (ttab === 'reports') return Staff.reportsPane(pane, false);
     const d = await api('/api/dashboard');
     if (!d.length) { pane.innerHTML = Staff.NO_CLASS(); return; }

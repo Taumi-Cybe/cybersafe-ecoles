@@ -1,0 +1,4 @@
+Donnée interceptée dans le trafic sortant d'un poste.
+Elle a été encodée deux fois pour passer les filtres. Décode-la (sans rien installer : outil CyberChef en ligne, ou la boîte à outils des défis).
+
+NDU3ODY2Njk2Yzc0NzI2MTc0Njk2ZjZlMjA2NDY1NzQ2NTYzNzQ2NTY1MjAzYTIwNjM2ZjZkNzA3NDY1M2Q3Mzc2NjMyZDczNjE3NTc2NjU2NzYxNzI2NDY1MjA2ODZmNzQ2NTNkMzEzOTMyMmUzMDJlMzIyZTM3MzcyMDQzNTM3YjZhNmY3NTcyNmU2MTZjNWY2MTVmNzM3NTcyNzY2NTY5NmM2YzY1NzI3ZA==

@@ -73,6 +73,18 @@ const CHALLENGES = [
     hints: ['Repère les lignes ECHEC et regarde les heures.', 'Une même adresse essaie plusieurs comptes (admin, root, direction…) en quelques secondes.'],
     check: flag('203.0.113.57'),
     lesson: 'Les journaux (logs) révèlent les attaques : beaucoup d\'échecs en peu de temps sur des comptes sensibles = tentative de force brute.' },
+  { id: 'l-binaire', level: 'lycee', category: 'Encodage', points: 50, title: 'Un, zéro, un, zéro…',
+    description: 'Un ami t\'envoie un mot « codé par l\'ordinateur ». Chaque groupe de 8 chiffres est un caractère en **binaire** (code ASCII). Décode le mot. Le drapeau est ce mot en minuscules : CS{...}.',
+    kind: 'text', data: Buffer.from('cyber', 'utf8').toString().split('').map(c => c.charCodeAt(0).toString(2).padStart(8, '0')).join(' '),
+    hints: ['Chaque groupe de 8 bits est un nombre : convertis-le en décimal.', 'Ce nombre est un code ASCII : 99 = « c », 121 = « y »…'],
+    check: flag('cyber'),
+    lesson: 'Le binaire n\'est pas un secret : c\'est juste une autre écriture des nombres. Des outils comme la boîte à outils des défis le convertissent en un clic.' },
+  { id: 'l-entete', level: 'lycee', category: 'Phishing', points: 75, title: 'Qui envoie vraiment ?',
+    description: 'Ce courriel se présente comme venant de ton lycée. Regarde les informations techniques ci-dessous. Le drapeau est le **domaine réel de l\'expéditeur** (après le @ de « Return-Path »), par exemple CS{exemple.fr}.',
+    kind: 'logs', data: 'De (affiché) : Vie scolaire <vie-scolaire@lycee-jean-moulin.fr>\nReturn-Path : <envoi@notif-scolaire-xz.ru>\nSPF : FAIL (expéditeur non autorisé)\nDKIM : none\nObjet : Votre dossier d\'inscription est bloqué\nLien : https://lycee-jean-moulin.fr.securite-eleves.ru/connexion',
+    hints: ['Le nom affiché peut être écrit librement : regarde plutôt le « Return-Path ».', 'Le domaine réel est après le @ : notif-scolaire-xz.ru'],
+    check: flag('notif-scolaire-xz.ru'),
+    lesson: 'Le nom affiché d\'un expéditeur se falsifie facilement. Le Return-Path et les contrôles SPF/DKIM révèlent le véritable envoyeur : ici, un domaine étranger sans rapport.' },
 
   /* ───────── SUPÉRIEUR ───────── */
   { id: 's-rot', level: 'superieur', category: 'Crypto', points: 75, title: 'César, clé inconnue',
@@ -111,7 +123,25 @@ const CHALLENGES = [
     kind: 'text', data: `Empreinte : ${sha256('soleil2024')}\n\nListe : ${HASH_WORDS.join(', ')}`,
     hints: ['Calcule l\'empreinte SHA-256 de chaque mot avec l\'outil « SHA-256 » et compare.', 'Compare les premiers caractères : c\'est plus rapide.'],
     check: flag('soleil2024'),
-    lesson: 'Sans « sel » et sans algorithme lent (Argon2, scrypt, bcrypt), un mot de passe courant se retrouve instantanément à partir de son empreinte.' }
+    lesson: 'Sans « sel » et sans algorithme lent (Argon2, scrypt, bcrypt), un mot de passe courant se retrouve instantanément à partir de son empreinte.' },
+  { id: 's-vigenere', level: 'superieur', category: 'Cryptographie', points: 100, title: 'Vigenère : la clé est dans la note',
+    description: 'Un message a été chiffré par **Vigenère** avec la clé **CLE**. Déchiffre-le (outil CyberChef « Vigenère Decode » ou la boîte à outils). Le drapeau est dans le texte clair : CS{...}.',
+    kind: 'text', data: (() => { const key = 'CLE', t = 'Rapport interne. Drapeau : CS{vigenere_clef_courte}'; let j = 0; return t.replace(/[a-z]/gi, c => { const up = c === c.toUpperCase(), base = up ? 65 : 97, k = key[j++ % key.length].toUpperCase().charCodeAt(0) - 65; return String.fromCharCode((c.toLowerCase().charCodeAt(0) - 97 + k) % 26 + base); }); })(),
+    hints: ['Vigenère décale chaque lettre selon une lettre de la clé, répétée : C=+2, L=+11, E=+4.', 'Avec CyberChef : opération « Vigenère Decode », clé CLE.'],
+    check: flag('vigenere_clef_courte'),
+    lesson: 'Vigenère résiste mieux que César, mais une clé courte et réutilisée se casse par analyse de fréquences. La vraie sécurité vient de clés longues et aléatoires.' },
+  { id: 's-dns', level: 'superieur', category: 'Logs', points: 125, title: 'Des requêtes DNS trop bavardes',
+    description: 'Extrait d\'un journal **DNS** (fictif). Un poste envoie des requêtes anormales : un même domaine revient avec des sous-domaines qui changent à chaque fois — un signe classique d\'**exfiltration par DNS**. Le drapeau est ce **domaine** (les deux derniers niveaux), par exemple CS{exemple.com}.',
+    kind: 'logs', data: ['12:01:03  A      www.universite-exemple.fr', '12:01:05  A      maj.windows.com', '12:01:07  A      a7f3k2.tunnel-data.xyz', '12:01:07  A      b1c9d4.tunnel-data.xyz', '12:01:08  A      e5f2a8.tunnel-data.xyz', '12:01:09  A      cdn.universite-exemple.fr', '12:01:09  A      9d2e1f.tunnel-data.xyz', '12:01:10  A      7c4b6a.tunnel-data.xyz', '12:01:11  AAAA   mail.universite-exemple.fr'].join('\n'),
+    hints: ['Cherche le domaine qui revient le plus souvent en très peu de temps.', 'Le sous-domaine (devant le domaine) change à chaque requête : il transporte des données codées.'],
+    check: flag('tunnel-data.xyz'),
+    lesson: 'L\'exfiltration par DNS cache des données dans les sous-domaines. On la repère par le volume et l\'entropie des requêtes ; on s\'en protège en filtrant le DNS et en journalisant les résolutions.' },
+  { id: 's-integrite', level: 'superieur', category: 'Crypto', points: 100, title: 'Le fichier qui a changé',
+    description: 'Après une mise à jour, on vérifie l\'**intégrité** des fichiers avec leur empreinte **SHA-256**. On te donne l\'empreinte **de référence** du fichier sain et les empreintes actuelles. Quel fichier a été modifié ? Le drapeau est son nom : CS{nom.ext}.',
+    kind: 'logs', data: (() => { const ref = sha256('login-page-v2'); const alt = sha256('login-page-v2-modifie'); return `Référence (fichier sain) : index.php = ${sha256('index-v2')}\n\nEmpreintes actuelles :\n  style.css   = ${sha256('style-v2')}\n  index.php   = ${alt}\n  logo.svg    = ${sha256('logo-v2')}\n\n(Référence de index.php rappelée ci-dessus)\nindex.php (référence) = ${ref}`; })(),
+    hints: ['Compare, pour chaque fichier, son empreinte actuelle à sa référence.', 'Seul index.php est fourni avec sa référence : son empreinte actuelle diffère-t-elle ?'],
+    check: input => /^index\.php$/i.test(inner(input)) || /^cs\{index\.php\}$/i.test(String(input).trim().toLowerCase()),
+    lesson: 'Une empreinte change entièrement dès qu\'un octet change : comparer les empreintes détecte toute altération. C\'est le principe des contrôles d\'intégrité (et des signatures de mises à jour).' }
 ];
 
 const byId = new Map(CHALLENGES.map(c => [c.id, c]));

@@ -3,6 +3,7 @@
 const path = require('path');
 const PDFDocument = require('pdfkit');
 const ctf = require('./ctf');
+const labs = require('./labs');
 
 const LEVEL_NAME = { lycee: 'Lycée', superieur: 'Université / Supérieur' };
 const on20 = (s, t) => t ? Math.round(200 * s / t) / 10 : null;
@@ -30,6 +31,7 @@ function assignmentStatus(db, a, uid) {
   if (a.kind === 'module') doneAt = db.prepare('SELECT updated_at d FROM progress WHERE user_id=? AND module_id=?').get(uid, Number(a.ref))?.d;
   else if (a.kind === 'exam') doneAt = db.prepare('SELECT updated_at d FROM exams WHERE user_id=?').get(uid)?.d;
   else if (a.kind === 'ctf') doneAt = db.prepare('SELECT solved_at d FROM ctf_state WHERE user_id=? AND challenge_id=? AND solved_at IS NOT NULL').get(uid, a.ref)?.d;
+  else if (a.kind === 'lab') doneAt = db.prepare('SELECT submitted_at d FROM lab_state WHERE user_id=? AND lab_id=?').get(uid, a.ref)?.d;
   else if (a.kind === 'text') doneAt = db.prepare('SELECT submitted_at d FROM submissions WHERE assignment_id=? AND user_id=?').get(a.id, uid)?.d;
   // SQLite écrit « AAAA-MM-JJ HH:MM:SS » en UTC : on normalise en ISO.
   if (doneAt && !doneAt.includes('T')) doneAt = doneAt.replace(' ', 'T') + 'Z';
@@ -57,6 +59,9 @@ function grades(db, uid) {
   const coursesAvg = mean(courses.map(c => c.note));
   const exam = ex ? { best: ex.best, total: ex.total, attempts: ex.attempts, note: on20(ex.best, ex.total) } : null;
   const ctfRes = { points: st.p, max, solved: st.n, count: list.length, note: (st.n || tried) && max ? on20(st.p, max) : null };
+  const labList = labs.LABS.filter(l => l.level === u.level);
+  const labDone = db.prepare('SELECT COALESCE(SUM(score),0) s, COALESCE(SUM(total),0) t, COUNT(*) n FROM lab_state WHERE user_id=? AND lab_id IN (' + labList.map(() => '?').join(',') + ')').get(uid, ...labList.map(l => l.id));
+  const labsRes = { done: labDone.n, count: labList.length, score: labDone.s, total: labDone.t, note: labDone.t ? on20(labDone.s, labDone.t) : null };
   const assigns = u.class_id ? db.prepare('SELECT * FROM assignments WHERE class_id=? ORDER BY due_at').all(u.class_id) : [];
   const stats = assigns.map(a => assignmentStatus(db, a, uid));
   const graded = assigns.map(a => ({ a, g: assignmentGrade(db, a, uid) })).filter(x => x.g);
@@ -69,9 +74,9 @@ function grades(db, uid) {
     student: { id: u.id, name: u.name, login: u.email, class_name: u.class_name, level: u.level, level_name: LEVEL_NAME[u.level] || '' },
     school: { name: school.name, city: school.city || '', director_name: school.director_name || '', director_title: school.director_title || 'Le chef d\'établissement',
       school_year: school.school_year || schoolYear(), signature: school.signature || null },
-    courses, exam, ctf: ctfRes,
+    courses, exam, ctf: ctfRes, labs: labsRes,
     homework: graded.map(({ a, g }) => ({ id: a.id, title: a.title, due_at: a.due_at, ...g })),
-    averages: { courses: coursesAvg, homework: homeworkAvg, exam: exam ? exam.note : null, ctf: ctfRes.note, general: mean([coursesAvg, homeworkAvg, exam ? exam.note : null, ctfRes.note]) },
+    averages: { courses: coursesAvg, homework: homeworkAvg, exam: exam ? exam.note : null, ctf: ctfRes.note, labs: labsRes.note, general: mean([coursesAvg, homeworkAvg, exam ? exam.note : null, ctfRes.note, labsRes.note]) },
     progress: { done: courses.filter(c => c.total).length, total: courses.length },
     assignments: { done: stats.filter(s => s.done).length, total: stats.length, late: stats.filter(s => s.status === 'late' || s.status === 'late_done').length },
     periods, comments, history,
@@ -128,6 +133,7 @@ function page(doc, g) {
   y += 4;
   row('Quiz final du niveau', 'Évaluation', g.exam ? `${g.exam.best}/${g.exam.total}` : 'Non passé', g.averages.exam, true);
   row('Défis CTF', 'Pratique', `${g.ctf.points}/${g.ctf.max} pts`, g.averages.ctf, true);
+  if (g.labs && g.labs.count) row('Travaux pratiques', 'Pratique', `${g.labs.done}/${g.labs.count} TP`, g.averages.labs, true);
   if (g.homework.length) row(`Devoirs notés (${g.homework.length})`, 'Travail personnel', '', g.averages.homework, true);
   // Synthèse
   y += 10;
@@ -136,9 +142,11 @@ function page(doc, g) {
     doc.font('R').fontSize(8).fillColor(strong ? '#ffe3cf' : MUTE).text(lab, x + 10, y + 9, { width: w - 20 });
     doc.font('B').fontSize(17).fillColor(strong ? '#ffffff' : INK).text(val, x + 10, y + 22, { width: w - 20 });
   };
-  const bw = (W - 40) / 5;
-  box('Cours', fmt(g.averages.courses), L, bw); box('Devoirs', fmt(g.averages.homework), L + bw + 10, bw); box('Quiz final', fmt(g.averages.exam), L + 2 * (bw + 10), bw);
-  box('Défis CTF', fmt(g.averages.ctf), L + 3 * (bw + 10), bw); box('Moyenne générale', fmt(g.averages.general) + (g.averages.general == null ? '' : ' / 20'), L + 4 * (bw + 10), bw, true);
+  const cells = [['Cours', fmt(g.averages.courses)], ['Devoirs', fmt(g.averages.homework)], ['Quiz final', fmt(g.averages.exam)], ['Défis CTF', fmt(g.averages.ctf)]];
+  if (g.labs && g.labs.count) cells.push(['Trav. pratiques', fmt(g.averages.labs)]);
+  cells.push(['Moyenne générale', fmt(g.averages.general) + (g.averages.general == null ? '' : ' / 20'), true]);
+  const bw = (W - 10 * (cells.length - 1)) / cells.length;
+  cells.forEach((c, i) => box(c[0], c[1], L + i * (bw + 10), bw, c[2]));
   y += 62;
   doc.font('R').fontSize(8.5).fillColor(MUTE).text(`Cours terminés : ${g.progress.done}/${g.progress.total}   ·   Devoirs rendus : ${g.assignments.done}/${g.assignments.total}${g.assignments.late ? ` (dont ${g.assignments.late} en retard)` : ''}`, L, y);
   y += 18;

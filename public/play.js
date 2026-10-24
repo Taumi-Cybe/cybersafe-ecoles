@@ -151,6 +151,9 @@
       body = `<div class="sc-tree"><ul>${node(sp.root)}</ul></div>`;
     } else if (sp.type === 'cycle') {
       body = `<ol class="sc-cycle">${sp.nodes.map(T).map((n, i) => `<li class="${n.hl ? 'hl' : ''}"><span>${i + 1}</span><b>${inl(n.t)}</b>${n.s ? `<small>${inl(n.s)}</small>` : ''}</li>`).join('')}</ol>`;
+    } else if (sp.type === 'img') {
+      const src = /^(https?:|data:|\/)/.test(sp.src) ? sp.src : (window.FIG_BASE || '') + sp.src;
+      body = `<div class="sc-img"><img src="${esc(src)}" alt="${esc(sp.alt || sp.title || '')}" loading="lazy" decoding="async"></div>`;
     }
     return `<figure class="schema">${sp.title ? `<div class="sc-title">${icon('layers', 15, 2)} ${inl(sp.title)}</div>` : ''}${body}${cap(sp.caption)}</figure>`;
   }

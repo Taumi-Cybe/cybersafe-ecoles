@@ -9,6 +9,7 @@ const plans = require('./plans');
 const { createBilling } = require('./billing');
 const { hashPassword, verifyPassword, genPassword } = require('./auth');
 const ctf = require('./ctf');
+const labs = require('./labs');
 const report = require('./report');
 const { createMailer } = require('./mailer');
 const { company, publicInfo } = require('./company');
@@ -535,7 +536,9 @@ function createApp(opts = {}) {
     const exam = db.prepare('SELECT best,total,attempts FROM exams WHERE user_id=?').get(req.user.id) || null;
     const list = ctf.CHALLENGES.filter(c => c.level === level);
     const solved = db.prepare('SELECT COUNT(*) n, COALESCE(SUM(points),0) p FROM ctf_state WHERE user_id=? AND solved_at IS NOT NULL').get(req.user.id);
-    res.json({ exam, ctf: { points: solved.p, solved: solved.n, count: list.length, max: list.reduce((a, c) => a + c.points, 0) } });
+    const labList = labs.LABS.filter(l => l.level === level);
+    const labDone = db.prepare('SELECT COUNT(*) n FROM lab_state WHERE user_id=? AND lab_id IN (' + labList.map(() => '?').join(',') + ')').get(req.user.id, ...labList.map(l => l.id));
+    res.json({ exam, ctf: { points: solved.p, solved: solved.n, count: list.length, max: list.reduce((a, c) => a + c.points, 0) }, labs: { done: labDone.n, count: labList.length } });
   });
 
   /* ───── Quiz final du niveau (questions tirées au hasard, jeton signé pour empêcher la triche) ───── */
@@ -611,6 +614,59 @@ function createApp(opts = {}) {
     res.json({ correct: true, points: pts, lesson: c.lesson });
   });
 
+  /* ───── Travaux pratiques (TP) sur de vrais outils ─────
+     Élève : énoncé, données et questions SANS réponses ; il soumet et voit son score, jamais le corrigé.
+     Enseignant / direction : énoncé complet, réponses attendues et corrigé ; copies des élèves par classe. */
+  const labState = uid => new Map(db.prepare('SELECT lab_id,answers,score,total,submitted_at FROM lab_state WHERE user_id=?').all(uid).map(r => [r.lab_id, r]));
+  app.get('/api/labs', auth(), gate, (req, res) => {
+    const student = req.user.role === 'student';
+    const level = student ? levelOf(req.user.id) : req.school.type;
+    if (!level) return res.json({ level: null, labs: [] });
+    const st = student ? labState(req.user.id) : null;
+    const list = labs.LABS.filter(l => l.level === level).map(l => {
+      const v = labs.publicView(l, !student);
+      if (student) { const r = st.get(l.id); v.done = !!r; v.score = r ? r.score : null; v.answered = r ? JSON.parse(r.answers) : null; }
+      return v;
+    });
+    res.json({ level, labs: list });
+  });
+  const ownLab = (req, res) => {
+    const l = labs.byId.get(String(req.params.id));
+    const level = req.user.role === 'student' ? levelOf(req.user.id) : req.school.type;
+    if (!l || l.level !== level) { res.status(404).json({ error: 'TP introuvable.' }); return null; }
+    return l;
+  };
+  app.get('/api/labs/:id', auth(), gate, (req, res) => {
+    const l = ownLab(req, res); if (!l) return;
+    const teacher = req.user.role !== 'student';
+    const v = labs.publicView(l, teacher);
+    if (!teacher) { const r = labState(req.user.id).get(l.id); if (r) { v.done = true; v.score = r.score; v.answered = JSON.parse(r.answers); } }
+    res.json(v);
+  });
+  app.post('/api/labs/:id/submit', auth(['student']), gate, (req, res) => {
+    const l = ownLab(req, res); if (!l) return;
+    const answers = req.body?.answers; if (answers == null || typeof answers !== 'object') return res.status(400).json({ error: 'Réponses manquantes.' });
+    const g = labs.grade(l, answers);
+    db.prepare(`INSERT INTO lab_state (user_id,lab_id,answers,score,total,submitted_at) VALUES (?,?,?,?,?,?)
+      ON CONFLICT(user_id,lab_id) DO UPDATE SET answers=excluded.answers, score=excluded.score, total=excluded.total, submitted_at=excluded.submitted_at`)
+      .run(req.user.id, l.id, JSON.stringify(answers), g.score, g.total, new Date().toISOString());
+    report.recordHistory(db, req.user.id);
+    res.json({ score: g.score, total: g.total, results: g.results });   // results = juste/faux par question, jamais la bonne réponse
+  });
+  // Enseignant / direction : copies d'une classe pour un TP (score, date, réponses de chaque élève).
+  app.get('/api/labs/:id/submissions', auth(['admin', 'teacher']), gate, (req, res) => {
+    const l = ownLab(req, res); if (!l) return;
+    const cid = Number(req.query.class_id) || null;
+    const cls = db.prepare(`SELECT id FROM classes c WHERE c.school_id=? AND c.level=? AND (?='admin' OR ${TEACHES('c')})${cid ? ' AND c.id=?' : ''}`)
+      .all(...[req.user.school_id, l.level, req.user.role, req.user.id, ...(cid ? [cid] : [])]).map(c => c.id);
+    if (!cls.length) return res.json({ lab_id: l.id, submissions: [] });
+    const ph = cls.map(() => '?').join(',');
+    const rows = db.prepare(`SELECT u.id,u.name,u.class_id,s.answers,s.score,s.total,s.submitted_at
+      FROM users u LEFT JOIN lab_state s ON s.user_id=u.id AND s.lab_id=?
+      WHERE u.role='student' AND u.class_id IN (${ph}) ORDER BY u.name`).all(l.id, ...cls);
+    res.json({ lab_id: l.id, submissions: rows.map(r => ({ id: r.id, name: r.name, class_id: r.class_id, done: !!r.submitted_at, score: r.score, total: r.total, submitted_at: r.submitted_at, answers: r.answers ? JSON.parse(r.answers) : null })) });
+  });
+
   /* ───── Établissement : coordonnées, direction et signature (relevés de notes) ───── */
   app.get('/api/school', auth(['admin']), (req, res) => {
     const s = db.prepare('SELECT name,city,director_name,director_title,school_year,signature,type,period_scheme FROM schools WHERE id=?').get(req.user.school_id);
@@ -675,10 +731,10 @@ function createApp(opts = {}) {
   });
 
   /* ───── Devoirs ───── */
-  const KINDS = ['module', 'exam', 'ctf', 'text'];
+  const KINDS = ['module', 'exam', 'ctf', 'lab', 'text'];
   const assignmentOut = a => ({ id: a.id, class_id: a.class_id, class_name: a.class_name, title: a.title, instructions: a.instructions || '', kind: a.kind, ref: a.ref, due_at: a.due_at, created_at: a.created_at,
     max_score: a.max_score || 20,
-    ref_title: a.kind === 'module' ? (db.prepare('SELECT title FROM modules WHERE id=?').get(Number(a.ref))?.title || '') : a.kind === 'ctf' ? (ctf.byId.get(a.ref)?.title || '') : '' });
+    ref_title: a.kind === 'module' ? (db.prepare('SELECT title FROM modules WHERE id=?').get(Number(a.ref))?.title || '') : a.kind === 'ctf' ? (ctf.byId.get(a.ref)?.title || '') : a.kind === 'lab' ? (labs.byId.get(a.ref)?.title || '') : '' });
   const answerOf = (a, uid) => a.kind === 'text' ? (db.prepare('SELECT text FROM submissions WHERE assignment_id=? AND user_id=?').get(a.id, uid)?.text || '') : undefined;
   const studentView = (a, uid) => ({ ...assignmentOut(a), ...report.assignmentStatus(db, a, uid), answer: answerOf(a, uid), grade: report.assignmentGrade(db, a, uid) });
   const myAssignment = (req, id) => db.prepare('SELECT a.*, c.name class_name FROM assignments a JOIN classes c ON c.id=a.class_id WHERE a.id=? AND a.class_id=?').get(Number(id), classOf(req.user.id) || -1);
@@ -711,6 +767,7 @@ function createApp(opts = {}) {
       ref = String(m.id);
     }
     if (kind === 'ctf') { const x = ctf.byId.get(String(b.ref)); if (!x || x.level !== c.level) return res.status(400).json({ error: 'Défi inconnu pour le niveau de cette classe.' }); ref = x.id; }
+    if (kind === 'lab') { const x = labs.byId.get(String(b.ref)); if (!x || x.level !== c.level) return res.status(400).json({ error: 'TP inconnu pour le niveau de cette classe.' }); ref = x.id; }
     const id = Number(db.prepare('INSERT INTO assignments (school_id,class_id,author_id,title,instructions,kind,ref,due_at,max_score) VALUES (?,?,?,?,?,?,?,?,?)')
       .run(req.user.school_id, c.id, req.user.id, title, text(b.instructions, 4000), kind, ref, new Date(due).toISOString(), max).lastInsertRowid);
     res.json({ id });
