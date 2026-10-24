@@ -13,7 +13,7 @@
     return n === 0 ? 'aujourd\'hui' : n === 1 ? 'demain' : n === -1 ? 'hier' : n > 1 ? `dans ${n} jours` : `il y a ${-n} jours`;
   }
   const STATUS = { todo: ['À faire', ''], late: ['En retard', 'late'], done: ['Rendu', 'done'], late_done: ['Rendu en retard', 'done'] };
-  const KIND = { module: ['Cours à terminer', 'graduation-cap'], exam: ['Quiz final', 'check'], ctf: ['Défi CTF', 'flag'], lab: ['Travaux pratiques', 'flask-conical'], text: ['Réponse écrite', 'scroll-text'] };
+  const KIND = { module: ['Cours à terminer', 'graduation-cap'], exam: ['Quiz final', 'check'], ctf: ['Défi CTF', 'flag'], lab: ['Travaux pratiques', 'flask-conical'], text: ['Réponse écrite', 'scroll-text'], file: ['Travail à rendre', 'file-text'] };
 
   let tab = 'home', mods = null;
 
@@ -59,47 +59,102 @@
   function go(t) { tab = t; $$('.ctabs button').forEach(x => x.setAttribute('aria-selected', x.dataset.tab === t)); show(); }
 
   /* ── Cours ── */
-  let catFilter = 'Tous';
+  // Les cours sont rangés dans quelques « grands modules » (dossiers), pour ne pas avoir une longue liste en vrac.
+  const GROUPS = {
+    lycee: { 'Réseaux': 'Culture numérique', 'Web': 'Culture numérique', 'Données': 'Culture numérique', 'Réseaux sociaux': 'Culture numérique', 'Localisation': 'Culture numérique', 'Photo numérique': 'Culture numérique', 'Objets connectés': 'Culture numérique', 'Programmation': 'Programmation', 'Sensibilisation': 'Cybersécurité au quotidien' },
+    superieur: { 'Réseaux': 'Réseaux et systèmes', 'Infrastructure': 'Réseaux et systèmes', 'Systèmes': 'Réseaux et systèmes', 'Cloud': 'Réseaux et systèmes', 'Programmation': 'Développement et données', 'Données': 'Développement et données', 'Développement web': 'Développement et données', 'Cryptographie': 'Sécurité', 'Sécurité web': 'Sécurité', 'Opérations': 'Sécurité', 'Gouvernance': 'Gouvernance et méthodes', 'Méthodes et outils': 'Gouvernance et méthodes', 'Sensibilisation': 'Cybersécurité et hygiène' }
+  };
+  const groupOf = (level, cat) => (GROUPS[level] || {})[cat] || cat;
+  const DOMAIN_ICON = { 'Culture numérique': 'globe', 'Programmation': 'code', 'Cybersécurité au quotidien': 'shield-check', 'Réseaux et systèmes': 'network', 'Développement et données': 'code', 'Sécurité': 'lock', 'Gouvernance et méthodes': 'graduation-cap', 'Cybersécurité et hygiène': 'shield-check' };
+  const courseCard = m => { const n = m.progress ? U().stars(m.progress.score, m.progress.total) : 0, note = m.progress ? Math.round(200 * m.progress.score / m.progress.total) / 10 : null;
+    return `<button class="course ${m.progress ? 'done' : ''}" data-id="${m.id}"><span class="c-top"><span class="c-cat">${esc(m.category)}</span><span class="c-dur">${icon('clock', 14, 2)} ${m.duration} min</span></span>
+      <span class="c-ic">${icon(EMOJI_ICON[m.icon] || 'shield-check', 24, 1.8)}</span><h3>${esc(m.title)}</h3><p>${esc(m.summary)}</p>
+      <span class="c-foot">${m.progress ? `<span class="stars">${U().starsHTML(n, 16)}</span><b>${fmtNote(note)} / 20</b>` : `<span class="go">Commencer ${icon('arrow-right', 16, 2)}</span>`}</span></button>`; };
+  // Cours rangés par domaine, dans des dossiers dépliables (plus clair qu'une longue liste).
   async function coursesPane(pane) {
-    const cats = ['Tous', ...new Set(mods.map(m => m.category))];
-    if (!cats.includes(catFilter)) catFilter = 'Tous';
-    const list = mods.filter(m => catFilter === 'Tous' || m.category === catFilter);
-    const done = mods.filter(m => m.progress).length;
-    pane.innerHTML = `<div class="toolbar"><h2>Mes cours <small class="mute">${done} / ${mods.length} terminés</small></h2></div>
-      <div class="chips-f" role="group" aria-label="Filtrer par domaine">${cats.map(c => `<button class="chip-f ${c === catFilter ? 'on' : ''}" data-c="${esc(c)}">${esc(c)}</button>`).join('')}</div>
-      <div class="course-grid">${list.map(m => { const n = m.progress ? U().stars(m.progress.score, m.progress.total) : 0, note = m.progress ? Math.round(200 * m.progress.score / m.progress.total) / 10 : null;
-        return `<button class="course ${m.progress ? 'done' : ''}" data-id="${m.id}"><span class="c-top"><span class="c-cat">${esc(m.category)}</span><span class="c-dur">${icon('clock', 14, 2)} ${m.duration} min</span></span>
-        <span class="c-ic">${icon(EMOJI_ICON[m.icon] || 'shield-check', 24, 1.8)}</span><h3>${esc(m.title)}</h3><p>${esc(m.summary)}</p>
-        <span class="c-foot">${m.progress ? `<span class="stars">${U().starsHTML(n, 16)}</span><b>${fmtNote(note)} / 20</b>` : `<span class="go">Commencer ${icon('arrow-right', 16, 2)}</span>`}</span></button>`; }).join('')}</div>`;
-    $$('.chip-f').forEach(b => b.onclick = () => { catFilter = b.dataset.c; coursesPane(pane); });
+    const level = mods[0] ? mods[0].level : 'lycee', byCat = new Map();
+    mods.forEach(m => { const g = groupOf(level, m.category); if (!byCat.has(g)) byCat.set(g, []); byCat.get(g).push(m); });
+    const doneTotal = mods.filter(m => m.progress).length;
+    const folders = [...byCat.entries()].map(([cat, list], idx) => {
+      const d = list.filter(m => m.progress).length, pct = Math.round(100 * d / list.length);
+      const open = idx === 0 || (d > 0 && d < list.length) ? 'open' : '';   // ouvre le 1er et ceux en cours
+      return `<details class="cfolder" ${open}><summary>
+          <span class="cf-ic">${icon(DOMAIN_ICON[cat] || 'graduation-cap', 20, 1.9)}</span>
+          <span class="cf-t"><b>${esc(cat)}</b><small>${list.length} cours · ${d}/${list.length} terminés</small></span>
+          <span class="cf-meter" aria-hidden="true"><i style="width:${pct}%"></i></span>
+          <span class="cf-caret">${icon('chevron-down', 18, 2)}</span></summary>
+        <div class="course-grid">${list.map(courseCard).join('')}</div></details>`;
+    }).join('');
+    pane.innerHTML = `<div class="toolbar"><h2>Mes cours <small class="mute">${doneTotal} / ${mods.length} terminés</small></h2>
+        <button class="btn secondary sm" id="cexp">Tout déplier</button></div>
+      <div class="cfolders">${folders}</div>`;
+    const exp = $('#cexp'); exp.onclick = () => { const all = $$('.cfolder'), anyClosed = all.some(x => !x.open); all.forEach(x => x.open = anyClosed); exp.textContent = anyClosed ? 'Tout replier' : 'Tout déplier'; };
     $$('.course').forEach(b => b.onclick = () => Student.lesson(+b.dataset.id));
   }
 
   /* ── Devoirs ── */
+  const fmtSize = n => n < 1024 ? n + ' o' : n < 1048576 ? Math.round(n / 1024) + ' Ko' : (n / 1048576).toFixed(1).replace('.', ',') + ' Mo';
+  const ACTIVITY = { module: 'Ouvrir le cours', exam: 'Passer le quiz final', ctf: 'Ouvrir le défi', lab: 'Faire le TP' };
+  // Dépôt d'un fichier rendu (PDF, archive, image…) : upload puis renvoi du file_id.
+  async function uploadRendu(id, file) {
+    const r = await fetch(`/api/assignments/${id}/upload`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'X-File-Name': encodeURIComponent(file.name) }, body: file });
+    const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || 'Dépôt impossible.'); return d;
+  }
   async function homeworkPane(pane) {
     const hw = await api('/api/assignments');
-    const todo = hw.filter(a => !a.done).sort((a, b) => a.due_at.localeCompare(b.due_at)), done = hw.filter(a => a.done).sort((a, b) => b.due_at.localeCompare(a.due_at));
-    const item = a => `<article class="hw ${a.status}" id="hw${a.id}"><div class="hw-h"><span class="hw-k">${icon(KIND[a.kind][1], 16, 2)} ${KIND[a.kind][0]}</span><span class="badge ${STATUS[a.status][1]}">${STATUS[a.status][0]}</span></div>
+    const todo = hw.filter(a => !a.done && !a.submitted).sort((a, b) => a.due_at.localeCompare(b.due_at));
+    const done = hw.filter(a => a.done || a.submitted).sort((a, b) => b.due_at.localeCompare(a.due_at));
+    const fileLink = (a, f) => `<a class="rendu-file" href="/api/assignments/${a.id}/file/${me.id}" download>${icon('file-text', 16, 2)} ${esc(f.name)} <small>${fmtSize(f.size)}</small></a>`;
+    const rendu = a => {
+      // Ce qui a déjà été rendu : définitif (tentative unique).
+      if (a.submitted || (a.kind === 'text' && a.answer && a.done)) {
+        return `<div class="hw-rendu ok"><span class="kicker">${icon('check', 14, 2)} Ton travail est rendu ${a.done_at ? '· ' + shortDate(a.done_at) : ''}</span>
+          ${a.file ? fileLink(a, a.file) : ''}${a.answer ? `<details class="hw-ans"><summary>Ma réponse écrite</summary><div>${U().md(a.answer)}</div></details>` : ''}
+          <p class="note">${icon('lock', 13, 2)} Une seule tentative : ton rendu est définitif.</p></div>`;
+      }
+      if (a.closed) return `<div class="hw-rendu closed">${icon('lock', 16, 2)} <b>Date limite dépassée.</b> Tu ne peux plus rendre ce devoir.</div>`;
+      // Formulaire de rendu : réponse écrite (devoir texte) et/ou dépôt de fichier.
+      const needFile = a.kind !== 'text';
+      return `<form class="hw-f" data-id="${a.id}" data-kind="${a.kind}">
+        ${a.kind === 'text' ? `<label class="sr-only" for="ta${a.id}">Ta réponse</label><textarea id="ta${a.id}" rows="4" maxlength="8000" placeholder="Ta réponse…">${esc(a.answer || '')}</textarea>` : ''}
+        <label class="hw-drop"><input type="file" accept=".pdf,.zip,.rar,.7z,.docx,.odt,.png,.jpg,.jpeg,.txt,.csv,.pcap,.pcapng" hidden>
+          <span class="drop-ic">${icon('file-text', 22, 1.8)}</span><span class="drop-t"><b>Déposer un fichier</b> — ${needFile ? 'ton travail (PDF, ZIP, RAR, image…)' : 'pièce jointe facultative'}</span><span class="drop-name mute"></span></label>
+        <p class="note">${icon('lock', 13, 2)} Une seule tentative : vérifie bien avant de rendre. Formats : PDF, ZIP, RAR, 7z, DOCX, image, texte — 20 Mo max.</p>
+        <div class="ch-foot"><span class="err" role="alert"></span><button class="btn sm">${icon('check', 16, 2)} Rendre mon travail</button></div></form>`;
+    };
+    const item = a => `<article class="hw ${a.closed && !a.submitted && !a.done ? 'closed' : a.status}" id="hw${a.id}"><div class="hw-h"><span class="hw-k">${icon(KIND[a.kind][1], 16, 2)} ${KIND[a.kind][0]}</span>
+        ${a.closed && !(a.submitted || a.done) ? `<span class="badge late">${icon('lock', 13, 2)} Fermé</span>` : `<span class="badge ${STATUS[a.status][1]}">${STATUS[a.status][0]}</span>`}</div>
       <h3>${esc(a.title)}</h3>${a.ref_title && a.ref_title !== a.title ? `<p class="hw-ref">${esc(a.ref_title)}</p>` : ''}${a.instructions ? `<div class="hw-i">${U().md(a.instructions)}</div>` : ''}
-      <p class="hw-due">${icon('clock', 15, 2)} À rendre ${a.done ? '' : `<b>${rel(a.due_at)}</b> · `}${fullDate(a.due_at)}${a.done ? ` · rendu le ${shortDate(a.done_at)}` : ''} · noté sur ${fmtNote(a.max_score)}</p>
+      <p class="hw-due ${a.closed && !(a.submitted || a.done) ? 'over' : ''}">${icon('clock', 15, 2)} À rendre avant le <b>${fullDate(a.due_at)}</b>${a.done || a.submitted ? '' : ` · ${rel(a.due_at)}`} · noté sur ${fmtNote(a.max_score)}</p>
       ${a.grade ? `<div class="hw-grade"><div class="hw-score"><b>${fmtNote(a.grade.score)}</b><span>/ ${fmtNote(a.grade.max_score)}</span></div><div>${a.grade.feedback ? `<span class="kicker">Commentaire de l'enseignant</span><div>${U().md(a.grade.feedback)}</div>` : '<span class="mute">Noté, sans commentaire.</span>'}</div></div>` : ''}
-      ${a.kind === 'text' && a.grade ? `<details class="hw-ans"><summary>Ma réponse</summary><div>${U().md(a.answer || '')}</div></details>`
-      : a.kind === 'text' ? `<form class="hw-f" data-id="${a.id}"><label class="sr-only" for="ta${a.id}">Ta réponse</label><textarea id="ta${a.id}" rows="4" maxlength="8000" placeholder="Ta réponse…">${esc(a.answer || '')}</textarea>
-        <div class="ch-foot"><span class="err" id="er${a.id}" role="alert"></span><button class="btn sm">${a.done ? 'Modifier ma réponse' : 'Rendre'}</button></div></form>`
-      : a.done ? '' : `<button class="btn sm" data-act="${a.kind}" data-ref="${esc(a.ref || '')}">${a.kind === 'module' ? 'Ouvrir le cours' : a.kind === 'exam' ? 'Passer le quiz final' : 'Ouvrir le défi'} ${icon('arrow-right', 16, 2)}</button>`}</article>`;
+      ${ACTIVITY[a.kind] && !a.done ? `<button class="btn sm act-btn" data-act="${a.kind}" data-ref="${esc(a.ref || '')}">${ACTIVITY[a.kind]} ${icon('arrow-right', 16, 2)}</button>` : ''}
+      ${ACTIVITY[a.kind] && a.done ? `<p class="hw-act-done">${icon('check', 15, 2)} Activité terminée.</p>` : ''}
+      ${rendu(a)}</article>`;
     pane.innerHTML = `<div class="toolbar"><h2>Devoirs</h2></div>${hw.length ? '' : '<div class="empty">Aucun devoir pour le moment.</div>'}
       ${todo.length ? `<h3 class="sec-t">À faire (${todo.length})</h3><div class="hw-list">${todo.map(item).join('')}</div>` : ''}
       ${done.length ? `<h3 class="sec-t">Rendus (${done.length})</h3><div class="hw-list">${done.map(item).join('')}</div>` : ''}`;
-    $$('[data-act]').forEach(b => b.onclick = () => {
+    $$('.act-btn').forEach(b => b.onclick = () => {
       const k = b.dataset.act;
       if (k === 'module') Student.lesson(+b.dataset.ref);
       else if (k === 'exam') Play.exam(() => home('homework'));
+      else if (k === 'lab') go('labs');
       else { go('play'); setTimeout(() => openCtf(b.dataset.ref), 50); }
     });
+    $$('.hw-drop input').forEach(inp => inp.onchange = () => { const n = inp.closest('.hw-drop').querySelector('.drop-name'); n.textContent = inp.files[0] ? inp.files[0].name : ''; });
     $$('.hw-f').forEach(f => f.onsubmit = async e => {
-      e.preventDefault(); const id = f.dataset.id;
-      try { await api(`/api/assignments/${id}/submit`, 'POST', { text: f.querySelector('textarea').value }); homeworkPane(pane); }
-      catch (x) { if (!x.handled) $('#er' + id).textContent = x.message; }
+      e.preventDefault(); const id = f.dataset.id, kind = f.dataset.kind, err = f.querySelector('.err'), btn = f.querySelector('button');
+      const file = f.querySelector('input[type=file]').files[0], ta = f.querySelector('textarea');
+      err.textContent = '';
+      if (kind !== 'text' && !file) { err.textContent = 'Choisis le fichier de ton travail.'; return; }
+      if (kind === 'text' && !file && !(ta && ta.value.trim())) { err.textContent = 'Écris ta réponse ou dépose un fichier.'; return; }
+      if (!confirm('Tu ne peux rendre ce devoir qu\'une seule fois. Après validation, tu ne pourras plus le modifier.\n\nRendre définitivement ?')) return;
+      btn.disabled = true; btn.textContent = 'Envoi…';
+      try {
+        let fileId;
+        if (file) fileId = (await uploadRendu(id, file)).file_id;
+        await api(`/api/assignments/${id}/submit`, 'POST', { text: ta ? ta.value : undefined, file_id: fileId });
+        homeworkPane(pane);
+      } catch (x) { if (!x.handled) err.textContent = x.message; btn.disabled = false; btn.textContent = 'Rendre mon travail'; }
     });
   }
 

@@ -9,9 +9,9 @@
   }
   function forgot(prefill = '') {
     const d = dialog(`<form id="fg"><h2>Mot de passe oublié</h2>
-      <p class="mute">Indiquez l'adresse e-mail de votre compte : vous recevrez un lien pour choisir un nouveau mot de passe.</p>
+      <p class="mute">Indiquez l'adresse e-mail de votre compte (ou votre e-mail de récupération) : vous recevrez un lien pour choisir un nouveau mot de passe.</p>
       <div class="field"><label for="fge">Adresse e-mail</label><input id="fge" type="email" autocomplete="email" required value="${E(/@/.test(prefill) ? prefill : '')}"></div>
-      <p class="note">Élèves sans adresse e-mail : demandez un nouveau mot de passe à votre établissement.</p>
+      <p class="note">Élève sans e-mail de récupération : connectez-vous puis ajoutez-en un dans « Mot de passe », ou demandez à un enseignant de réinitialiser votre mot de passe.</p>
       <div class="err" id="fgerr" role="alert"></div>
       <div class="dlg-act"><button type="button" class="btn secondary sm" data-close>Annuler</button><button class="btn sm">Envoyer le lien</button></div></form>`);
     d.querySelector('[data-close]').onclick = () => d.close();

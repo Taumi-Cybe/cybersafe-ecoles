@@ -57,7 +57,7 @@ CREATE TABLE IF NOT EXISTS assignments (
 );
 CREATE TABLE IF NOT EXISTS submissions (
   assignment_id INTEGER NOT NULL REFERENCES assignments(id), user_id INTEGER NOT NULL REFERENCES users(id),
-  text TEXT NOT NULL, submitted_at TEXT NOT NULL, PRIMARY KEY(assignment_id, user_id)
+  text TEXT NOT NULL DEFAULT '', file_id INTEGER REFERENCES files(id), submitted_at TEXT NOT NULL, PRIMARY KEY(assignment_id, user_id)
 );
 CREATE TABLE IF NOT EXISTS password_resets (
   token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), expires_at TEXT NOT NULL, used INTEGER NOT NULL DEFAULT 0
@@ -128,7 +128,9 @@ const MIGRATIONS = [
   ['schools', 'created_at', 'TEXT'], ['modules', 'category', "TEXT NOT NULL DEFAULT 'Sensibilisation'"], ['modules', 'duration', 'INTEGER NOT NULL DEFAULT 15'],
   ['schools', 'type', "TEXT NOT NULL DEFAULT 'lycee'"], ['modules', 'school_id', 'INTEGER'], ['modules', 'author_id', 'INTEGER'], ['modules', 'published', 'INTEGER NOT NULL DEFAULT 1'], ['modules', 'updated_at', 'TEXT'], ['schools', 'director_name', 'TEXT'], ['schools', 'director_title', 'TEXT'], ['schools', 'signature', 'TEXT'], ['schools', 'city', 'TEXT'], ['schools', 'school_year', 'TEXT'], ['orders', 'service_code', 'TEXT'],
   ['schools', 'trial_limit', 'INTEGER'], ['schools', 'owner_note', 'TEXT'], ['schools', 'deleted_at', 'TEXT'], ['schools', 'purge_warned_for', 'TEXT'],
-  ['users', 'must_change_password', 'INTEGER NOT NULL DEFAULT 0'], ['assignments', 'max_score', 'REAL NOT NULL DEFAULT 20'], ['schools', 'period_scheme', 'TEXT']
+  ['users', 'must_change_password', 'INTEGER NOT NULL DEFAULT 0'], ['assignments', 'max_score', 'REAL NOT NULL DEFAULT 20'], ['schools', 'period_scheme', 'TEXT'],
+  ['submissions', 'file_id', 'INTEGER'], ['submissions', 'text', "TEXT NOT NULL DEFAULT ''"], ['users', 'recovery_email', 'TEXT'],
+  ['files', 'kind', "TEXT NOT NULL DEFAULT 'course'"]
 ];
 
 function open(file) {

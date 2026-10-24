@@ -33,6 +33,7 @@ function assignmentStatus(db, a, uid) {
   else if (a.kind === 'ctf') doneAt = db.prepare('SELECT solved_at d FROM ctf_state WHERE user_id=? AND challenge_id=? AND solved_at IS NOT NULL').get(uid, a.ref)?.d;
   else if (a.kind === 'lab') doneAt = db.prepare('SELECT submitted_at d FROM lab_state WHERE user_id=? AND lab_id=?').get(uid, a.ref)?.d;
   else if (a.kind === 'text') doneAt = db.prepare('SELECT submitted_at d FROM submissions WHERE assignment_id=? AND user_id=?').get(a.id, uid)?.d;
+  else if (a.kind === 'file') doneAt = db.prepare('SELECT submitted_at d FROM submissions WHERE assignment_id=? AND user_id=? AND file_id IS NOT NULL').get(a.id, uid)?.d;
   // SQLite écrit « AAAA-MM-JJ HH:MM:SS » en UTC : on normalise en ISO.
   if (doneAt && !doneAt.includes('T')) doneAt = doneAt.replace(' ', 'T') + 'Z';
   const due = Date.parse(a.due_at), now = Date.now();

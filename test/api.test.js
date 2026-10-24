@@ -38,7 +38,15 @@ function boot(extra = {}) {
       if (!keepFirstLogin && url === '/api/login' && r.ok && data?.must_change_password) db.prepare('UPDATE users SET must_change_password=0 WHERE id=?').run(data.id);
       return { status: r.status, data, headers: r.headers };
     };
-    return { get: u => call('GET', u), post: (u, b = {}) => call('POST', u, b), patch: (u, b = {}) => call('PATCH', u, b), del: u => call('DELETE', u), put: (u, b = {}) => call('PUT', u, b), cookie: () => cookie, clear: () => { cookie = ''; } };
+    const raw = async (method, url, body, headers = {}) => {
+      const r = await fetch(base + url, { method, headers: { ...(cookie ? { Cookie: cookie } : {}), ...headers }, body });
+      const sc = r.headers.get('set-cookie'); if (sc) cookie = sc.split(';')[0];
+      const ct = r.headers.get('content-type') || '';
+      if (ct.includes('json')) { let data = null; try { data = await r.json(); } catch {} return { status: r.status, data, headers: r.headers }; }
+      const buf = Buffer.from(await r.arrayBuffer()); return { status: r.status, length: buf.length, body: buf, headers: r.headers };
+    };
+    return { get: u => call('GET', u), post: (u, b = {}) => call('POST', u, b), patch: (u, b = {}) => call('PATCH', u, b), del: u => call('DELETE', u), put: (u, b = {}) => call('PUT', u, b),
+      postRaw: (u, buf, headers) => raw('POST', u, buf, headers), getRaw: u => raw('GET', u), cookie: () => cookie, clear: () => { cookie = ''; } };
   }
   async function webhook(event, { secret = WHSEC, sign = true } = {}) {
     const payload = JSON.stringify(event);
@@ -997,7 +1005,8 @@ test('devoirs : barème, notation avec commentaire, verrouillage, réouverture, 
     assert.equal(g.status, 200); assert.equal(g.data.grade.on20, 15);
     const seen = (await L.s.get('/api/assignments')).data[0];
     assert.equal(seen.grade.score, 7.5); assert.equal(seen.grade.feedback, 'Bonne structure, sources à citer.');
-    assert.equal((await L.s.post(`/api/assignments/${a.id}/submit`, { text: 'modif' })).status, 409, 'verrouillé une fois noté');
+    // tentative unique : l'élève ne peut pas renvoyer sa réponse
+    assert.equal((await L.s.post(`/api/assignments/${a.id}/submit`, { text: 'modif' })).status, 409, 'une seule tentative');
     const rep = (await L.s.get('/api/reports/me')).data;
     assert.equal(rep.averages.homework, 15); assert.equal(rep.averages.general, 15);
     assert.equal(rep.homework[0].feedback, 'Bonne structure, sources à citer.');
@@ -1005,9 +1014,9 @@ test('devoirs : barème, notation avec commentaire, verrouillage, réouverture, 
     assert.equal((await L.t.get('/api/assignments')).data[0].graded, 1);
     const dash = (await L.t.get('/api/dashboard')).data[0];
     assert.equal(dash.students[0].average, 15); assert.equal(dash.students[0].homework, 15); assert.equal(dash.average, 15);
-    // réouverture
+    // réouverture de la note par l'enseignant : la moyenne redevient vide, mais l'élève reste verrouillé (tentative unique)
     assert.equal((await L.t.del(`/api/assignments/${a.id}/grade/${L.studentId}`)).status, 200);
-    assert.equal((await L.s.post(`/api/assignments/${a.id}/submit`, { text: 'Version corrigée' })).status, 200);
+    assert.equal((await L.s.post(`/api/assignments/${a.id}/submit`, { text: 'Version corrigée' })).status, 409, 'toujours une seule tentative après réouverture');
     assert.equal((await L.s.get('/api/reports/me')).data.averages.homework, null);
   } finally { ctx.close(); }
 });
@@ -1192,5 +1201,62 @@ test('TP : énoncé et données pour l\'élève, réponses et corrigé réservé
     assert.equal(hw.status, 200);
     const mine2 = (await sc.get('/api/assignments')).data.find(a => a.kind === 'lab');
     assert.ok(mine2 && mine2.done, 'le TP déjà rendu est marqué fait dans le devoir');
+  } finally { ctx.close(); }
+});
+
+test('rendu : date limite bloquante, tentative unique, dépôt de fichier, mot de passe par l\'enseignant', async () => {
+  const ctx = boot(); const PDF = Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.alloc(200, 32)]);
+  try {
+    const { admin, schoolId } = await school(ctx, 'rd', 'superieur');
+    ctx.db.prepare("UPDATE schools SET status='active', plan='ecole', period_end=? WHERE id=?").run(new Date(Date.now() + 1e10).toISOString(), schoolId);
+    const teacher = (await admin.post('/api/users', { role: 'teacher', name: 'Prof', email: 'prof' })).data;
+    const cls = (await admin.post('/api/classes', { name: 'BTS 1', level: 'superieur', teacher_id: teacher.id })).data;
+    const stu = (await admin.post('/api/users', { role: 'student', name: 'Eve', email: 'eve', class_id: cls.id })).data;
+    const sc = ctx.client(); await sc.post('/api/login', { email: 'eve', password: stu.password });
+    const tc = ctx.client(); await tc.post('/api/login', { email: 'prof', password: teacher.password });
+    const future = new Date(Date.now() + 7 * 864e5).toISOString(), past = new Date(Date.now() - 864e5).toISOString();
+
+    // --- date limite dépassée : plus de rendu possible ---
+    const late = (await tc.post('/api/assignments', { class_id: cls.id, kind: 'text', title: 'Devoir échu', due_at: past })).data;
+    assert.equal((await sc.post(`/api/assignments/${late.id}/submit`, { text: 'trop tard' })).status, 403, 'date limite dépassée');
+    assert.ok((await sc.get('/api/assignments')).data.find(a => a.id === late.id).closed, 'devoir marqué fermé');
+
+    // --- devoir texte : une seule tentative ---
+    const dt = (await tc.post('/api/assignments', { class_id: cls.id, kind: 'text', title: 'Analyse', due_at: future })).data;
+    assert.equal((await sc.post(`/api/assignments/${dt.id}/submit`, { text: 'Ma réponse' })).status, 200);
+    assert.equal((await sc.post(`/api/assignments/${dt.id}/submit`, { text: 'encore' })).status, 409, 'une seule tentative');
+
+    // --- devoir « fichier à rendre » : dépôt PDF, une seule tentative, visible par l'enseignant ---
+    const df = (await tc.post('/api/assignments', { class_id: cls.id, kind: 'file', title: 'Rapport de TP', due_at: future })).data;
+    assert.equal((await sc.post(`/api/assignments/${df.id}/submit`, {})).status, 400, 'fichier obligatoire');
+    const up = await sc.postRaw(`/api/assignments/${df.id}/upload`, PDF, { 'Content-Type': 'application/pdf', 'x-file-name': 'rapport.pdf' });
+    assert.equal(up.status, 200); assert.ok(up.data.file_id);
+    assert.equal((await sc.post(`/api/assignments/${df.id}/submit`, { file_id: up.data.file_id })).status, 200);
+    // une 2e tentative (upload ou submit) est refusée
+    assert.equal((await sc.postRaw(`/api/assignments/${df.id}/upload`, PDF, { 'Content-Type': 'application/pdf', 'x-file-name': 'bis.pdf' })).status, 409);
+    // l'enseignant voit le fichier rendu et peut le télécharger
+    const detail = (await tc.get(`/api/assignments/${df.id}`)).data;
+    const mine = detail.students.find(s => s.id === stu.id);
+    assert.ok(mine.done && mine.file && mine.file.name === 'rapport.pdf', 'fichier rendu visible par l\'enseignant');
+    const dl = await tc.getRaw(`/api/assignments/${df.id}/file/${stu.id}`);
+    assert.equal(dl.status, 200); assert.ok(dl.length >= PDF.length - 1);
+    // un format interdit est refusé (sur un devoir encore ouvert, non rendu)
+    const dbad = (await tc.post('/api/assignments', { class_id: cls.id, kind: 'file', title: 'Autre', due_at: future })).data;
+    assert.equal((await sc.postRaw(`/api/assignments/${dbad.id}/upload`, Buffer.from('MZ...'), { 'Content-Type': 'application/octet-stream', 'x-file-name': 'virus.exe' })).status, 415);
+
+    // --- l'enseignant réinitialise le mot de passe d'un élève de sa classe ---
+    const rp = await tc.post(`/api/users/${stu.id}/reset-password`);
+    assert.equal(rp.status, 200); assert.ok(rp.data.password && rp.data.login === 'eve');
+    // mais pas un élève d'une autre classe
+    const cls2 = (await admin.post('/api/classes', { name: 'BTS 2', level: 'superieur' })).data;
+    const stu2 = (await admin.post('/api/users', { role: 'student', name: 'Zoe', email: 'zoe', class_id: cls2.id })).data;
+    assert.equal((await tc.post(`/api/users/${stu2.id}/reset-password`)).status, 403, 'pas les élèves d\'une autre classe');
+
+    // --- e-mail de récupération + mot de passe oublié ---
+    assert.equal((await sc.post('/api/login', { email: 'eve', password: rp.data.password })).status, 200);
+    assert.equal((await sc.put('/api/me/recovery-email', { email: 'eve.perso@exemple.fr' })).status, 200);
+    assert.equal((await sc.get('/api/me')).data.recovery_email, 'eve.perso@exemple.fr');
+    assert.equal((await ctx.client().post('/api/password/forgot', { email: 'eve.perso@exemple.fr' })).status, 200);
+    assert.ok(ctx.db.prepare('SELECT 1 FROM password_resets WHERE user_id=?').get(stu.id), 'jeton de réinitialisation créé pour l\'élève');
   } finally { ctx.close(); }
 });

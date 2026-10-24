@@ -2,7 +2,7 @@
 (function () {
   const UI = () => Admin.ui;
   const DAY = 864e5;
-  const KIND = { module: 'Cours à terminer', exam: 'Quiz final', ctf: 'Défi CTF', lab: 'Travaux pratiques', text: 'Réponse écrite' };
+  const KIND = { module: 'Cours à terminer', exam: 'Quiz final', ctf: 'Défi CTF', lab: 'Travaux pratiques', text: 'Réponse écrite', file: 'Travail à rendre (fichier)' };
   const STATUS = { todo: ['À faire', ''], late: ['En retard', 'late'], done: ['Rendu', 'done'], late_done: ['Rendu en retard', 'done'] };
   const dt = d => new Date(d).toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' }) + ' ' + new Date(d).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
   const localInput = d => { const x = new Date(d.getTime() - d.getTimezoneOffset() * 60000); return x.toISOString().slice(0, 16); };
@@ -70,7 +70,8 @@
         <p class="mute">${KIND[a.kind]}${a.ref_title ? ' · ' + esc(a.ref_title) : ''} · ${esc(a.class_name)} · à rendre le ${dt(a.due_at)} · noté sur ${f20(a.max_score)}</p>
         <div class="grade-list">${a.students.map(s => `<form class="grade-row" data-sid="${s.id}"><div class="gr-h"><b>${esc(s.name)}</b><span class="badge ${STATUS[s.status][1]}">${STATUS[s.status][0]}</span>${s.done_at ? `<small class="mute">${dt(s.done_at)}</small>` : ''}
             ${s.grade ? `<span class="pill good">${f20(s.grade.score)} / ${f20(s.grade.max_score)}</span>` : ''}</div>
-          ${a.kind === 'text' ? (s.answer ? `<div class="answer">${esc(s.answer)}</div>` : '<p class="mute">Pas de réponse rendue.</p>') : ''}
+          ${s.answer ? `<div class="answer">${esc(s.answer)}</div>` : ''}
+          ${s.file ? `<a class="rendu-file" href="/api/assignments/${a.id}/file/${s.id}" download>${icon('file-text', 16, 2)} ${esc(s.file.name)} <small>à télécharger</small></a>` : (a.kind === 'text' && !s.answer ? '<p class="mute">Pas de réponse rendue.</p>' : a.kind === 'file' && !s.file ? '<p class="mute">Aucun fichier rendu.</p>' : '')}
           <div class="gr-f"><div class="field"><label for="gs${s.id}">Note / ${f20(a.max_score)}</label><input id="gs${s.id}" name="score" inputmode="decimal" value="${s.grade ? f20(s.grade.score) : ''}" required></div>
             <div class="field grow"><label for="gf${s.id}">Commentaire <span class="mute">(visible par l'élève)</span></label><textarea id="gf${s.id}" name="feedback" rows="2" maxlength="4000">${esc(s.grade?.feedback || '')}</textarea></div></div>
           <div class="gr-a"><span class="err" role="alert"></span>${s.grade ? `<button type="button" class="mini-btn" data-reopen="${s.id}">Rouvrir (retirer la note)</button>` : ''}<button class="btn sm">${s.grade ? 'Mettre à jour' : 'Noter'}</button></div></form>`).join('') || '<p class="mute">Aucun élève dans cette classe.</p>'}</div>

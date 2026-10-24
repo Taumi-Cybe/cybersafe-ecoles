@@ -419,3 +419,41 @@ tr.ans td{padding-top:0}.answer{background:var(--bg);border-radius:8px;padding:1
 .tp-subs{margin-top:16px}.tp-subs h4{display:flex;align-items:center;gap:7px;font-size:.95rem}
 .tp-subctrl{display:flex;gap:10px;align-items:center;margin:10px 0;flex-wrap:wrap}
 .tp-subctrl select{border:1px solid var(--line-strong);border-radius:8px;padding:8px 12px;font:inherit;background:#fff}
+
+/* ═════════ Rendu de devoir (fichier, date limite, tentative unique) ═════════ */
+.hw.closed{opacity:.92}
+.hw-due.over{color:var(--bad)}
+.hw-act-done{display:flex;align-items:center;gap:6px;color:var(--ok);font-size:.9em;margin:4px 0}
+.hw-rendu{margin-top:12px;border-top:1px dashed var(--line);padding-top:12px}
+.hw-rendu.ok{background:var(--ok-soft);border:1px solid #bfe5d6;border-radius:12px;padding:12px 14px}
+.hw-rendu.ok .kicker{display:flex;align-items:center;gap:6px;color:#0b6b4c}
+.hw-rendu.closed{display:flex;align-items:center;gap:8px;background:var(--bad-soft);border:1px solid #f3c6cf;border-radius:12px;padding:12px 14px;color:var(--bad);font-size:.95em}
+.hw-rendu .note{display:flex;align-items:center;gap:6px;font-size:.84em;color:var(--mute);margin-top:8px}
+.rendu-file{display:inline-flex;align-items:center;gap:8px;margin-top:8px;padding:9px 13px;background:#fff;border:1px solid var(--line-strong);border-radius:10px;text-decoration:none;color:var(--ink);font-weight:600;font-size:.92em}
+.rendu-file:hover{border-color:var(--accent);background:var(--accent-soft)}
+.rendu-file small{color:var(--mute);font-weight:400}
+.hw-drop{display:flex;align-items:center;gap:12px;padding:14px 16px;border:2px dashed var(--line-strong);border-radius:12px;cursor:pointer;background:var(--bg);transition:border-color .15s,background .15s;margin:8px 0}
+.hw-drop:hover,.hw-drop:focus-within{border-color:var(--accent);background:var(--accent-soft)}
+.hw-drop .drop-ic{color:var(--accent);display:flex}
+.hw-drop .drop-t{font-size:.92em;line-height:1.35}
+.hw-drop .drop-name{display:block;font-size:.85em;margin-top:2px}
+.hw-drop .drop-name:not(:empty){color:var(--accent);font-weight:600}
+
+/* ═════════ Dossiers de cours par domaine ═════════ */
+.cfolders{display:flex;flex-direction:column;gap:12px}
+.cfolder{background:#fff;border:1px solid var(--line);border-radius:var(--radius);overflow:hidden}
+.cfolder>summary{display:flex;align-items:center;gap:14px;padding:16px 18px;cursor:pointer;list-style:none}
+.cfolder>summary::-webkit-details-marker{display:none}
+.cfolder>summary:hover{background:var(--bg)}
+.cfolder>summary:focus-visible{outline:3px solid var(--accent);outline-offset:-3px}
+.cf-ic{display:grid;place-items:center;width:44px;height:44px;flex:none;border-radius:12px;background:var(--accent-soft);color:var(--accent)}
+.cf-t{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.cf-t b{font-size:1.05rem;letter-spacing:-.01em}
+.cf-t small{color:var(--mute);font-size:.84em}
+.cf-meter{flex:none;width:120px;height:7px;border-radius:999px;background:var(--line);overflow:hidden}
+.cf-meter i{display:block;height:100%;background:var(--accent);border-radius:999px}
+.cf-caret{flex:none;color:var(--mute);transition:transform .2s}
+.cfolder[open]>summary .cf-caret{transform:rotate(180deg)}
+.cfolder[open]>summary{border-bottom:1px solid var(--line);background:var(--bg)}
+.cfolder .course-grid{padding:16px;display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:14px}
+@media (max-width:560px){.cf-meter{width:64px}.cfolder .course-grid{grid-template-columns:1fr}}

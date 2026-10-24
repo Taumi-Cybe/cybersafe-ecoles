@@ -37,14 +37,16 @@
     const answered = l.answered || {};
     pane.innerHTML = `<button class="btn secondary sm" id="tpback">${icon('arrow-left', 16)} Tous les TP</button>
       <article class="tp-detail"><h2>${esc(l.title)}</h2>${statement(l)}
-      <form id="tpf" class="tp-quiz"><h3>${icon('scroll-text', 16)} Questions</h3>
+      <form id="tpf" class="tp-quiz ${l.done ? 'locked' : ''}"><h3>${icon('scroll-text', 16)} Questions</h3>
+        ${!l.done ? `<p class="note">${icon('lock', 13)} Une seule tentative : vérifie tes réponses avant de valider.</p>` : ''}
         ${l.questions.map((q, i) => questionField(q, i, answered[i])).join('')}
         <div class="err" id="tperr" role="alert"></div>
         <div id="tpresult">${l.done ? resultHTML(l) : ''}</div>
-        <button class="btn" type="submit">${l.done ? 'Renvoyer mes réponses' : 'Valider mes réponses'}</button>
+        ${l.done ? '' : '<button class="btn" type="submit">Valider mes réponses</button>'}
       </form></article>`;
     pane.querySelector('#tpback').onclick = () => studentPane(pane);
     const f = pane.querySelector('#tpf');
+    if (l.done) { f.querySelectorAll('input,textarea').forEach(el => el.disabled = true); return; }
     f.onsubmit = async e => {
       e.preventDefault(); pane.querySelector('#tperr').textContent = '';
       const answers = {};
@@ -74,7 +76,7 @@
     const res = l.results || [];
     setTimeout(() => res.forEach((r, i) => { const v = document.getElementById('tpv' + i); if (v) v.innerHTML = r.correct ? `<span class="v-ok">${icon('check', 14)} Juste</span>` : `<span class="v-ko">${icon('x', 14)} À revoir</span>`; }), 0);
     return `<div class="tp-done"><div class="tp-score"><b>${String(note).replace('.', ',')}</b><span>/ 20</span></div>
-      <div><b>${l.score} / ${res.length || l.questions.length} bonnes réponses.</b><p class="mute">Le corrigé détaillé est réservé à tes enseignants. Reprends les questions « À revoir » dans le TP.</p></div></div>`;
+      <div><b>${l.score} / ${res.length || l.questions.length} bonnes réponses.</b><p class="mute">${icon('lock', 13)} Une seule tentative : ton rendu est définitif. Le corrigé détaillé est réservé à tes enseignants.</p></div></div>`;
   }
 
   /* ═══════════ Enseignant / direction ═══════════ */
