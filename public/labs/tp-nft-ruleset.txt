@@ -1,0 +1,17 @@
+$ sudo nft list ruleset
+table inet filter {
+        chain input {
+                type filter hook input priority filter; policy accept;
+                iif "lo" accept
+                ct state established,related accept
+                tcp dport { 22, 80, 443, 3306, 8080 } accept
+        }
+
+        chain forward {
+                type filter hook forward priority filter; policy accept;
+        }
+
+        chain output {
+                type filter hook output priority filter; policy accept;
+        }
+}

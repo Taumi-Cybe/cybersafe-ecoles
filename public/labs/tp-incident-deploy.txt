@@ -1,0 +1,4 @@
+# Fichier /var/www/intranet/public/deploy.txt (publié par erreur, accessible depuis Internet)
+Compte de déploiement : deploy
+Serveur : debian-web
+Ne pas oublier de changer le mot de passe par défaut !

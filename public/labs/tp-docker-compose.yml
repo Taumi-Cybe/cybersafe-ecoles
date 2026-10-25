@@ -1,0 +1,20 @@
+# docker-compose.yml — application de l'intranet (à auditer)
+services:
+  app:
+    image: cybersafe/intranet:latest
+    build: .
+    privileged: true
+    ports:
+      - "3000:3000"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    environment:
+      - NODE_ENV=production
+      - DB_URL=postgres://intranet:motdepasse123@db:5432/intranet
+  db:
+    image: postgres:latest
+    ports:
+      - "5432:5432"
+    environment:
+      - POSTGRES_USER=intranet
+      - POSTGRES_PASSWORD=motdepasse123

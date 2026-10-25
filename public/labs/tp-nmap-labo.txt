@@ -1,0 +1,34 @@
+# Nmap 7.94 scan initiated Sat Oct 24 14:02:10 2026 as: nmap -sV -T4 192.168.56.0/24
+# Réseau « host-only » VirtualBox du labo : machines appartenant à l'étudiant, scan autorisé.
+Nmap scan report for 192.168.56.1
+Host is up (0.00021s latency).
+All 1000 scanned ports on 192.168.56.1 are in ignored states.
+Not shown: 1000 filtered tcp ports (no-response)
+
+Nmap scan report for debian-web (192.168.56.10)
+Host is up (0.00048s latency).
+Not shown: 997 closed tcp ports (reset)
+PORT    STATE SERVICE  VERSION
+22/tcp  open  ssh      OpenSSH 9.2p1 Debian 2+deb12u3 (protocol 2.0)
+80/tcp  open  http     nginx 1.22.1
+443/tcp open  ssl/http nginx 1.22.1
+
+Nmap scan report for vieux-serveur (192.168.56.20)
+Host is up (0.00052s latency).
+Not shown: 996 closed tcp ports (reset)
+PORT     STATE SERVICE VERSION
+21/tcp   open  ftp     vsftpd 3.0.3
+22/tcp   open  ssh     OpenSSH 7.4 (protocol 2.0)
+23/tcp   open  telnet  Linux telnetd
+3306/tcp open  mysql   MySQL 5.7.42
+
+Nmap scan report for poste-windows (192.168.56.30)
+Host is up (0.00061s latency).
+Not shown: 997 filtered tcp ports (no-response)
+PORT     STATE SERVICE       VERSION
+135/tcp  open  msrpc         Microsoft Windows RPC
+445/tcp  open  microsoft-ds?
+3389/tcp open  ms-wbt-server Microsoft Terminal Services
+
+Service detection performed. Please report any incorrect results at https://nmap.org/submit/ .
+# Nmap done at Sat Oct 24 14:03:41 2026 -- 256 IP addresses (4 hosts up) scanned in 91.32 seconds

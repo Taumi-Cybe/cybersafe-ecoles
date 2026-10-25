@@ -1,0 +1,8 @@
+$ sudo ss -tulpn
+Netid State  Recv-Q Send-Q Local Address:Port  Peer Address:Port Process
+udp   UNCONN 0      0            0.0.0.0:68         0.0.0.0:*     users:(("dhclient",pid=512,fd=7))
+tcp   LISTEN 0      128          0.0.0.0:22         0.0.0.0:*     users:(("sshd",pid=701,fd=3))
+tcp   LISTEN 0      511          0.0.0.0:80         0.0.0.0:*     users:(("nginx",pid=812,fd=6))
+tcp   LISTEN 0      511          0.0.0.0:443        0.0.0.0:*     users:(("nginx",pid=812,fd=7))
+tcp   LISTEN 0      151          0.0.0.0:3306       0.0.0.0:*     users:(("mariadbd",pid=905,fd=21))
+tcp   LISTEN 0      511          0.0.0.0:8080       0.0.0.0:*     users:(("node",pid=1033,fd=19))

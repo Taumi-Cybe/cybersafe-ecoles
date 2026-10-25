@@ -1,0 +1,8 @@
+N°;Temps;Source;Destination;Proto;Info
+1;0.000;192.168.1.24;192.168.1.1;DNS;Standard query 0x2b1f A cdi.lycee.example
+2;0.021;192.168.1.1;192.168.1.24;DNS;Standard query response 0x2b1f A cdi.lycee.example A 192.0.2.80
+3;0.025;192.168.1.24;192.0.2.80;TCP;50412 → 80 [SYN]
+4;0.041;192.0.2.80;192.168.1.24;TCP;80 → 50412 [SYN, ACK]
+5;0.042;192.168.1.24;192.0.2.80;TCP;50412 → 80 [ACK]
+6;0.043;192.168.1.24;192.0.2.80;HTTP;GET /horaires.html HTTP/1.1
+7;0.067;192.0.2.80;192.168.1.24;HTTP;HTTP/1.1 200 OK (text/html)

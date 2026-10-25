@@ -1,0 +1,10 @@
+$ trivy image cybersafe/intranet:latest
+cybersafe/intranet:latest (debian 11.6)
+=======================================
+Total: 214 (UNKNOWN: 2, LOW: 98, MEDIUM: 55, HIGH: 47, CRITICAL: 12)
+
+Node.js (node-pkg)
+==================
+Total: 9 (UNKNOWN: 0, LOW: 1, MEDIUM: 4, HIGH: 3, CRITICAL: 1)
+
+Remarque : l'image de base node:16 n'est plus maintenue (fin de vie : septembre 2023).

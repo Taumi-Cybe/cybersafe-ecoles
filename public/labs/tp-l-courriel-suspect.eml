@@ -1,0 +1,18 @@
+Return-Path: <noreply@notif-scolarite.test>
+Received: from mail.notif-scolarite.test (mail.notif-scolarite.test [203.0.113.45])
+        by mx.lycee-jean-moulin.example with ESMTP id 4QzK2m; Thu, 22 Oct 2026 07:12:44 +0200
+Authentication-Results: mx.lycee-jean-moulin.example;
+        spf=fail (sender IP is 203.0.113.45) smtp.mailfrom=notif-scolarite.test;
+        dkim=none; dmarc=fail header.from=lycee-jean-moulin.example
+From: "Service Scolarité" <scolarite@lycee-jean-moulin.example>
+Reply-To: support.ent@notif-scolarite.test
+To: eleves-seconde@lycee-jean-moulin.example
+Subject: URGENT : votre compte ENT sera supprimé sous 24 h
+Date: Thu, 22 Oct 2026 07:12:40 +0200
+Content-Type: text/html; charset=utf-8
+
+<p>Bonjour,</p>
+<p>Suite à une mise à jour de sécurité, votre compte ENT sera <b>définitivement supprimé dans 24 heures</b>.</p>
+<p>Pour le conserver, confirmez votre identifiant et votre mot de passe :</p>
+<p><a href="http://ent-lycee-verification.test/connexion">https://ent.lycee-jean-moulin.example</a></p>
+<p>Le service scolarité</p>

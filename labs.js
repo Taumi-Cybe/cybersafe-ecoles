@@ -1,6 +1,6 @@
 'use strict';
-// Travaux pratiques (TP) sur de vrais outils : Wireshark, Cisco Packet Tracer, machines virtuelles,
-// CyberChef, KeePassXC, terminal Linux. Chaque TP est 100 % défensif : analyse, configuration, durcissement.
+// Travaux pratiques (TP) sur de vrais outils : Wireshark, Nmap, Packet Tracer, Debian, Nginx, nftables, Fail2ban,
+// OpenSSL, Suricata, Docker/Trivy, WireGuard, Lynis, OWASP ZAP, CyberChef, KeePassXC… (voir aussi labs-extra.js). Chaque TP est 100 % défensif : analyse, configuration, durcissement.
 // Les données sont fictives (RFC 5737 / RFC 2606). Les corrigés et les réponses attendues ne sont
 // JAMAIS envoyés aux élèves : voir publicView() et server.js.
 //
@@ -182,6 +182,13 @@ const LABS = [
   correction: "Corrigé — Recette CyberChef : `From Base64` → `From Hex`. Message clair : *« Exfiltration detectee : compte=svc-sauvegarde hote=192.0.2.77 CS{journal_a_surveiller} »*. Message pédagogique central : **encodage ≠ chiffrement**. Prolongement défensif : comment un outil de détection (DLP, IDS) repère ce genre de flux, et pourquoi journaliser les connexions sortantes du compte de service `svc-sauvegarde`." }
 ];
 
+// Niveau de difficulté des TP d'origine (1 Découverte · 2 Intermédiaire · 3 Avancé), puis les TP ajoutés.
+const NIVEAU = { 'tp-l-motdepasse': 1, 'tp-l-metadonnees': 1, 'tp-s-cyberchef': 1, 'tp-s-wireshark': 2, 'tp-s-packettracer': 2, 'tp-s-vm-linux': 2 };
+LABS.forEach(l => { if (!l.niveau) l.niveau = NIVEAU[l.id] || 2; });
+LABS.push(...require('./labs-extra'));
+LABS.sort((x, y) => (x.level === y.level ? 0 : x.level === 'lycee' ? -1 : 1) || x.niveau - y.niveau);
+const NIVEAUX = { 1: 'Découverte', 2: 'Intermédiaire', 3: 'Avancé' };
+
 const byId = new Map(LABS.map(l => [l.id, l]));
 
 // Vue publique d'une question : jamais la bonne réponse pour un élève.
@@ -212,4 +219,4 @@ function grade(l, answers) {
   return { score: results.filter(r => r.correct).length, total: l.questions.length, results };
 }
 
-module.exports = { LABS, byId, publicView, grade, checkAnswer };
+module.exports = { LABS, NIVEAUX, byId, publicView, grade, checkAnswer };
