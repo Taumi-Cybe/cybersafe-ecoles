@@ -154,7 +154,7 @@
       frame(`<div class="lcard result"><span class="kicker">${r.total ? 'Résultat' : 'Cours terminé'}</span>${r.total ? `<div class="bigstars" role="img" aria-label="${n} étoile${n > 1 ? 's' : ''} sur 3">${starsHTML(n, 48)}</div>
         <div class="score">${r.score} / ${r.total}</div><h2>${esc(msg)}</h2>` : `<div class="bigicon" aria-hidden="true">${icon('check', 34, 2)}</div><h2>Bravo, tu as terminé ce cours.</h2>`}
         <div class="cta-row"><button class="sbtn sec" id="again">Refaire le module</button>
-        ${next ? `<button class="sbtn" id="nextmod">Module suivant ${icon('arrow-right', 18, 2)}</button>` : '<button class="sbtn" id="tohome">Retour aux cours</button>'}</div></div>`);
+        ${next ? `<button class="sbtn" id="nextmod">Cours suivant ${icon('arrow-right', 18, 2)}</button>` : '<button class="sbtn" id="tohome">Retour aux cours</button>'}</div></div>`);
       wireTools(() => r.total ? `Résultat : ${r.score} sur ${r.total}. ${msg}` : 'Cours terminé.');
       const upd = mods.find(x => x.id === id); if (upd) upd.progress = { score: r.score, total: r.total };
       $('#again').onclick = () => lesson(id);
