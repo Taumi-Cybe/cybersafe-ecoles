@@ -32,7 +32,11 @@ function createApp(opts = {}) {
   const dbFile = env.DB_FILE || path.join(__dirname, 'data', 'data.db');
   // Fichiers déposés (PDF des cours) : sur le même disque persistant que la base, sauf réglage contraire.
   const uploadDir = env.UPLOAD_DIR || path.join(path.dirname(dbFile), 'uploads');
-  const UPLOAD_MAX = Math.max(1, Number(env.UPLOAD_MAX_MB || 20)) * 1048576, UPLOAD_QUOTA = Math.max(10, Number(env.UPLOAD_QUOTA_MB || 1024)) * 1048576;
+  const UPLOAD_MAX = Math.max(1, Number(env.UPLOAD_MAX_MB || 20)) * 1048576;
+  // Espace de stockage d'un établissement : fixe si UPLOAD_QUOTA_MB est défini, sinon 1 Go + 100 Mo par élève
+  // (cours en PDF, rendus de devoirs et comptes rendus de TP avec captures d'écran).
+  const quotaOf = schoolId => env.UPLOAD_QUOTA_MB ? Math.max(10, Number(env.UPLOAD_QUOTA_MB)) * 1048576
+    : (1024 + 100 * db.prepare("SELECT COUNT(*) n FROM users WHERE school_id=? AND role='student'").get(schoolId).n) * 1048576;
   const db = opts.db || open(dbFile);
   // Supprime du disque et de la base les fichiers « rendus » liés aux soumissions visées, avant de les effacer.
   // (la référence est d'abord détachée : clés étrangères actives)
@@ -152,7 +156,7 @@ function createApp(opts = {}) {
   const sha = t => require('crypto').createHash('sha256').update(t).digest('hex');
   app.post('/api/password/forgot', wrap(async (req, res) => {
     const email = norm(req.body?.email).slice(0, 120);
-    if (rate('forgot:' + req.ip, 10, 3600000) || rate('forgot-u:' + email, 3, 3600000)) return res.status(429).json({ error: 'Trop de demandes. Réessayez dans une heure.' });
+    if (rate('forgot:' + req.ip, Number(env.FORGOT_IP_LIMIT || 200), 3600000) || rate('forgot-u:' + email, 3, 3600000)) return res.status(429).json({ error: 'Trop de demandes. Réessayez dans une heure.' });
     // On accepte l'identifiant-e-mail du compte OU l'adresse de récupération que l'élève a renseignée.
     const u = EMAIL.test(email) ? db.prepare('SELECT id,name,email,recovery_email FROM users WHERE email=? OR recovery_email=?').get(email, email) : null;
     if (u) {
@@ -168,7 +172,7 @@ function createApp(opts = {}) {
     res.json({ ok: true });
   }));
   app.post('/api/password/reset', wrap(async (req, res) => {
-    if (rate('reset:' + req.ip, 20, 3600000)) return res.status(429).json({ error: 'Trop de tentatives. Réessayez plus tard.' });
+    if (rate('reset:' + req.ip, Number(env.FORGOT_IP_LIMIT || 200), 3600000)) return res.status(429).json({ error: 'Trop de tentatives. Réessayez plus tard.' });
     const token = String(req.body?.token || ''), password = String(req.body?.password ?? '');
     const r = token && db.prepare('SELECT * FROM password_resets WHERE token_hash=?').get(sha(token));
     if (!r || r.used || r.expires_at < new Date().toISOString()) return res.status(400).json({ error: 'Ce lien n\'est plus valable. Faites une nouvelle demande.' });
@@ -182,12 +186,15 @@ function createApp(opts = {}) {
   }));
 
   const DUMMY = hashPassword('dummy-password');   // égalise le temps de réponse si l'identifiant n'existe pas
+  // Un établissement entier sort souvent par UNE adresse IP (box, proxy) : la limite par IP doit tolérer
+  // les fautes de frappe de centaines d'élèves. La vraie protection contre la force brute reste la limite par compte (10).
+  const LOGIN_IP_MAX = Math.max(60, Number(env.LOGIN_IP_LIMIT || 1000));
   app.post('/api/login', wrap(async (req, res) => {
     const b = req.body || {}, login = norm(b.email ?? b.login).slice(0, 120), ipKey = 'ip:' + req.ip, userKey = 'u:' + login;
-    if (blocked(ipKey, 60) || blocked(userKey, 10)) return res.status(429).json({ error: 'Trop de tentatives. Réessayez dans quelques minutes.' });
+    if (blocked(ipKey, LOGIN_IP_MAX) || blocked(userKey, 10)) return res.status(429).json({ error: 'Trop de tentatives. Réessayez dans quelques minutes.' });
     const u = db.prepare('SELECT * FROM users WHERE email=?').get(login);
     const ok = await verifyPassword(String(b.password ?? ''), u ? u.password_hash : await DUMMY);
-    if (!u || !ok) { rate(ipKey, 60, 900000); rate(userKey, 10, 900000); return res.status(401).json({ error: 'Identifiant ou mot de passe incorrect.' }); }
+    if (!u || !ok) { rate(ipKey, LOGIN_IP_MAX, 900000); rate(userKey, 10, 900000); return res.status(401).json({ error: 'Identifiant ou mot de passe incorrect.' }); }
     buckets.delete(userKey);
     setCookie(res, u).json({ id: u.id, role: u.role, name: u.name, must_change_password: !!u.must_change_password });
   }));
@@ -701,7 +708,7 @@ function createApp(opts = {}) {
     name = name.replace(/[\u0000-\u001f\\/:*?"<>|]+/g, ' ').trim().slice(0, 150) || 'compte-rendu.pdf';
     if (!/\.pdf$/i.test(name)) name += '.pdf';
     const used = db.prepare('SELECT COALESCE(SUM(size),0) n FROM files WHERE school_id=?').get(req.user.school_id).n;
-    if (used + buf.length > UPLOAD_QUOTA) return res.status(413).json({ error: 'Espace de stockage de l\'établissement plein.' });
+    if (used + buf.length > quotaOf(req.user.school_id)) return res.status(413).json({ error: 'Espace de stockage de l\'établissement plein.' });
     const stored = 'rendus/' + crypto.randomBytes(16).toString('hex') + '.pdf';
     fs.mkdirSync(path.join(uploadDir, String(req.user.school_id), 'rendus'), { recursive: true });
     fs.writeFileSync(path.join(uploadDir, String(req.user.school_id), stored), buf, { mode: 0o640 });
@@ -923,7 +930,7 @@ function createApp(opts = {}) {
     const magic = ALLOWED[ext];
     if (magic && buf.subarray(0, magic.length).toString('latin1') !== magic) return res.status(400).json({ error: `Ce fichier ne semble pas être un ${ext.toUpperCase()} valide.` });
     const used = db.prepare("SELECT COALESCE(SUM(size),0) n FROM files WHERE school_id=?").get(req.user.school_id).n;
-    if (used + buf.length > UPLOAD_QUOTA) return res.status(413).json({ error: `Espace de stockage de l'établissement plein.` });
+    if (used + buf.length > quotaOf(req.user.school_id)) return res.status(413).json({ error: `Espace de stockage de l'établissement plein.` });
     // Nettoie un éventuel fichier déposé mais non encore validé par cet élève pour ce devoir.
     for (const old of db.prepare("SELECT id,storage FROM files WHERE author_id=? AND kind='submission' AND id NOT IN (SELECT file_id FROM submissions WHERE file_id IS NOT NULL)").all(req.user.id)) {
       try { fs.unlinkSync(path.join(uploadDir, old.storage)); } catch {}
@@ -1134,7 +1141,7 @@ function createApp(opts = {}) {
     if (!Buffer.isBuffer(buf) || !buf.length) return res.status(400).json({ error: 'Envoyez un fichier PDF.' });
     if (buf.subarray(0, 5).toString('latin1') !== '%PDF-') return res.status(400).json({ error: 'Ce fichier n\'est pas un PDF valide.' });
     const used = db.prepare('SELECT COALESCE(SUM(size),0) n FROM files WHERE school_id=?').get(req.user.school_id).n;
-    if (used + buf.length > UPLOAD_QUOTA) return res.status(413).json({ error: `Espace de stockage de l'établissement plein (${Math.round(UPLOAD_QUOTA / 1048576)} Mo). Supprimez des cours inutilisés.` });
+    if (used + buf.length > quotaOf(req.user.school_id)) return res.status(413).json({ error: `Espace de stockage de l'établissement plein (${Math.round(quotaOf(req.user.school_id) / 1048576)} Mo). Supprimez des cours inutilisés.` });
     let name = 'document.pdf'; try { name = decodeURIComponent(String(req.get('x-file-name') || name)); } catch {}
     name = name.replace(/[\u0000-\u001f\\/:*?"<>|]+/g, ' ').trim().slice(0, 150) || 'document.pdf';
     if (!/\.pdf$/i.test(name)) name += '.pdf';
@@ -1339,6 +1346,9 @@ if (require.main === module) {
   const stopBackups = startBackups(db, env.BACKUP_DIR || path.join(path.dirname(dbFile), 'backups'));
   const stopMaintenance = purge.startMaintenance({ db, env, mailer: app.locals.mailer, stripe: app.locals.stripe, uploadDir: app.locals.uploadDir, appUrl: (env.APP_URL || '').replace(/\/$/, '') });
   const server = app.listen(Number(env.PORT) || 3000, () => console.log(`CyberSafe Écoles prête sur le port ${server.address().port}`));
+  // Connexions persistantes : plus longues que celles du navigateur et du reverse proxy (Caddy, Nginx),
+  // sinon le serveur coupe une connexion au moment où le client la réutilise (ECONNRESET sous forte charge).
+  server.keepAliveTimeout = 65000; server.headersTimeout = 66000;
   const bye = () => { stopBackups(); stopMaintenance(); server.close(() => { try { db.close(); } catch {} process.exit(0); }); setTimeout(() => process.exit(0), 8000).unref(); };
   process.on('SIGTERM', bye); process.on('SIGINT', bye);
 }
