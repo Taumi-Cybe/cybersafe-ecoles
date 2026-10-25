@@ -1,0 +1,8 @@
+# Fins de ligne identiques sous Windows, macOS et Linux : les fichiers générés (schémas, données de TP)
+# ne doivent jamais apparaître « modifiés » après un `npm run assets`, sinon `git pull` est bloqué.
+* text=auto eol=lf
+*.pcap binary
+*.png binary
+*.jpg binary
+*.woff2 binary
+*.pdf binary
