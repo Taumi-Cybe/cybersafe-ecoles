@@ -5,12 +5,12 @@
    à la correction des réponses. Les différences entre niveaux (lycée →
    université) passent par la typographie, les arrondis et la densité. */
 :root{
-  --bg:#f7f5f2; --surface:#ffffff; --ink:#120f0d; --mute:#655d56; --line:#e8e3dd; --line-strong:#d2cbc3;
-  --accent:#bf3f0b; --accent-hover:#9c3309; --accent-soft:#fff1e8; --on-accent:#ffffff;
+  --bg:#f5f5f5; --surface:#ffffff; --ink:#101010; --mute:#5e5e5e; --line:#e4e4e4; --line-strong:#cccccc;
+  --accent:#0a0a0a; --accent-hover:#333333; --accent-soft:#ededed; --on-accent:#ffffff;
   --ok:#0d8a60; --ok-soft:#e7f6f0; --bad:#c5304a; --bad-soft:#fcedf0;
-  --night:#070608; --night-line:#2a211c; --night-ink:#f4efea; --night-mute:#a39a94; --night-accent:#ff7a2e;
+  --night:#000000; --night-line:#232323; --night-ink:#f0f0f0; --night-mute:#9c9c9c; --night-accent:#ffffff;
   --font:"Lexend",system-ui,-apple-system,"Segoe UI",sans-serif; --head:var(--font);
-  --base:16px; --scale:1; --radius:14px; --shadow:0 1px 2px rgba(18,15,13,.05),0 8px 24px -14px rgba(18,15,13,.18);
+  --base:16px; --scale:1; --radius:14px; --shadow:0 1px 2px rgba(16,16,16,.05),0 8px 24px -14px rgba(16,16,16,.18);
   color-scheme:light;
 }
 *{box-sizing:border-box}
@@ -106,7 +106,7 @@ input:focus,select:focus{outline:2px solid var(--accent);outline-offset:1px;bord
 #globe{height:min(66vh,600px);min-height:320px;width:100%;cursor:grab;touch-action:pan-y}
 .globe-note{position:absolute;left:0;bottom:6px;font-size:.75rem;color:var(--night-mute);display:flex;gap:8px;align-items:center}
 .globe-note i{width:7px;height:7px;border-radius:50%;background:var(--night-accent);animation:pulse 2s infinite}
-@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(255,122,46,.55)}70%,100%{box-shadow:0 0 0 9px rgba(255,122,46,0)}}
+@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(255,255,255,.55)}70%,100%{box-shadow:0 0 0 9px rgba(255,255,255,0)}}
 .section-title{display:flex;flex-direction:column;gap:6px;margin-bottom:24px}
 .section-title h2{font-size:1.6rem}
 .levels{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px}
@@ -200,7 +200,7 @@ select.mini{height:36px;font-size:.88rem;padding:0 10px;min-width:150px}
 .right{text-align:right}.nowrap{white-space:nowrap}
 code{font:500 .85em ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--bg);padding:2px 7px;border-radius:6px}
 .hint p{max-width:46ch}
-.notice{background:var(--accent-soft);color:#7a2c08;border:1px solid #f6d4bf;border-radius:calc(var(--radius) * .7);padding:12px 16px;font-size:.92rem}
+.notice{background:var(--accent-soft);color:#333333;border:1px solid #d9d9d9;border-radius:calc(var(--radius) * .7);padding:12px 16px;font-size:.92rem}
 .notice a{color:inherit;font-weight:600}
 .notice.warn{background:var(--bad-soft);color:#8f1f35;border-color:#f3c6cf}
 .gate{max-width:520px;margin:48px auto;text-align:center;display:flex;flex-direction:column;align-items:center;gap:12px}
@@ -215,8 +215,8 @@ code{font:500 .85em ui-monospace,SFMono-Regular,Menlo,monospace;background:var(-
 .bplan li{display:flex;gap:8px;align-items:flex-start}.bplan li .ic{color:var(--accent);margin-top:3px}
 .btn.danger{background:var(--bad);border-color:var(--bad)}.btn.danger:hover:not(:disabled){background:#a4243b}
 a.btn{text-decoration:none}
-.dlg{border:0;border-radius:var(--radius);padding:26px;width:min(92vw,520px);max-height:88vh;box-shadow:0 24px 60px -12px rgba(18,15,13,.4);color:var(--ink);background:var(--surface)}
-.dlg::backdrop{background:rgba(18,15,13,.55);backdrop-filter:blur(2px)}
+.dlg{border:0;border-radius:var(--radius);padding:26px;width:min(92vw,520px);max-height:88vh;box-shadow:0 24px 60px -12px rgba(16,16,16,.4);color:var(--ink);background:var(--surface)}
+.dlg::backdrop{background:rgba(16,16,16,.55);backdrop-filter:blur(2px)}
 .dlg h2{font-size:1.2rem;margin-bottom:12px}.dlg-body{display:grid;gap:12px;margin-bottom:18px}
 .dlg-act{display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap}
 .tbl-wrap.short{max-height:240px;overflow:auto}

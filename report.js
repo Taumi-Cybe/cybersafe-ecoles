@@ -97,7 +97,7 @@ function recordHistory(db, uid) {
 
 /* ───── PDF ───── */
 const FONT = path.join(__dirname, 'assets', 'fonts');
-const ACCENT = '#d9480f', INK = '#120f0d', MUTE = '#655d56', LINE = '#e8e3dd';
+const ACCENT = '#0a0a0a', INK = '#101010', MUTE = '#5e5e5e', LINE = '#e4e4e4';
 const fmt = n => n == null ? '–' : String(n).replace('.', ',');
 
 function page(doc, g) {
@@ -111,7 +111,7 @@ function page(doc, g) {
   let y = 92;
   doc.font('B').fontSize(19).fillColor(INK).text('Relevé de notes', L, y); y = doc.y + 6;
   // Bloc élève
-  doc.roundedRect(L, y, W, 54, 8).fill('#f7f5f2');
+  doc.roundedRect(L, y, W, 54, 8).fill('#f5f5f5');
   const col = (lab, val, x) => { doc.font('R').fontSize(8).fillColor(MUTE).text(lab, x, y + 11); doc.font('B').fontSize(11).fillColor(INK).text(val || '–', x, y + 24, { width: W / 3 - 14 }); };
   col('Élève', g.student.name, L + 14); col('Classe', g.student.class_name, L + 14 + W / 3); col('Niveau', g.student.level_name, L + 14 + 2 * W / 3);
   y += 72;
@@ -125,10 +125,13 @@ function page(doc, g) {
   head();
   const row = (title, cat, res, note, bold) => {
     if (y > doc.page.height - 260) { doc.addPage(); y = 50; head(); }
-    doc.font(bold ? 'B' : 'R').fontSize(9).fillColor(INK).text(title, cx[0] + 6, y, { width: W * 0.53, lineBreak: false, ellipsis: true });
-    doc.font('R').fillColor(MUTE).text(cat, cx[1], y, { width: W * 0.22, lineBreak: false, ellipsis: true }).text(res, cx[2], y, { width: W * 0.12 });
+    // Intitulés longs : retour à la ligne et hauteur de ligne adaptée (sinon le texte chevauche la ligne suivante).
+    doc.font(bold ? 'B' : 'R').fontSize(9);
+    const h = doc.heightOfString(title, { width: W * 0.53 });
+    doc.fillColor(INK).text(title, cx[0] + 6, y, { width: W * 0.53 });
+    doc.font('R').fillColor(MUTE).text(cat, cx[1], y, { width: W * 0.22, height: 11, lineBreak: false, ellipsis: true }).text(res, cx[2], y, { width: W * 0.12 });
     doc.font('B').fillColor(note == null ? MUTE : INK).text(fmt(note), cx[3], y, { width: W * 0.1, align: 'right' });
-    y += 16; doc.moveTo(L, y - 4).lineTo(L + W, y - 4).strokeColor('#f1ede8').lineWidth(.6).stroke();
+    y += Math.max(16, h + 6); doc.moveTo(L, y - 4).lineTo(L + W, y - 4).strokeColor('#eeeeee').lineWidth(.6).stroke();
   };
   g.courses.forEach(c => row(c.title, c.category, c.total ? `${c.score}/${c.total}` : 'Non fait', c.note));
   y += 4;
@@ -139,15 +142,16 @@ function page(doc, g) {
   // Synthèse
   y += 10;
   const box = (lab, val, x, w, strong) => {
-    doc.roundedRect(x, y, w, 50, 8).fill(strong ? ACCENT : '#f7f5f2');
-    doc.font('R').fontSize(8).fillColor(strong ? '#ffe3cf' : MUTE).text(lab, x + 10, y + 9, { width: w - 20 });
+    doc.roundedRect(x, y, w, 50, 8).fill(strong ? ACCENT : '#f5f5f5');
+    doc.font('R').fontSize(8).fillColor(strong ? '#e6e6e6' : MUTE).text(lab, x + 10, y + 9, { width: w - 20, height: 10, lineBreak: false, ellipsis: true });
     doc.font('B').fontSize(17).fillColor(strong ? '#ffffff' : INK).text(val, x + 10, y + 22, { width: w - 20 });
   };
   const cells = [['Cours', fmt(g.averages.courses)], ['Devoirs', fmt(g.averages.homework)], ['Quiz final', fmt(g.averages.exam)], ['Défis CTF', fmt(g.averages.ctf)]];
-  if (g.labs && g.labs.count) cells.push(['Trav. pratiques', fmt(g.averages.labs)]);
+  if (g.labs && g.labs.count) cells.push(['TP', fmt(g.averages.labs)]);
   cells.push(['Moyenne générale', fmt(g.averages.general) + (g.averages.general == null ? '' : ' / 20'), true]);
-  const bw = (W - 10 * (cells.length - 1)) / cells.length;
-  cells.forEach((c, i) => box(c[0], c[1], L + i * (bw + 10), bw, c[2]));
+  // La moyenne générale a une case plus large : « 15,3 / 20 » et son libellé tiennent sur une ligne.
+  const unit = (W - 10 * (cells.length - 1)) / (cells.length - 1 + 1.7);
+  let bx = L; cells.forEach(c => { const w = c[2] ? unit * 1.7 : unit; box(c[0], c[1], bx, w, c[2]); bx += w + 10; });
   y += 62;
   doc.font('R').fontSize(8.5).fillColor(MUTE).text(`Cours terminés : ${g.progress.done}/${g.progress.total}   ·   Devoirs rendus : ${g.assignments.done}/${g.assignments.total}${g.assignments.late ? ` (dont ${g.assignments.late} en retard)` : ''}`, L, y);
   y += 18;
