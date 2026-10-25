@@ -660,9 +660,11 @@ function createApp(opts = {}) {
     if (!level) return res.json({ level: null, labs: [] });
     const st = student ? labState(req.user.id) : null;
     const reps = new Set(student ? db.prepare('SELECT lab_id FROM lab_reports WHERE user_id=?').all(req.user.id).map(r => r.lab_id) : []);
+    const cidS = student ? classOf(req.user.id) : null;
+    const dues = new Map(cidS ? db.prepare("SELECT ref, MAX(due_at) d FROM assignments WHERE class_id=? AND kind='lab' GROUP BY ref").all(cidS).map(r => [r.ref, r.d]) : []);
     const list = labs.LABS.filter(l => l.level === level).map(l => {
       const v = labs.publicView(l, !student);
-      if (student) { const r = st.get(l.id); v.done = !!r; v.score = r ? r.score : null; v.answered = r ? JSON.parse(r.answers) : null; v.has_report = reps.has(l.id); }
+      if (student) { const r = st.get(l.id); v.done = !!r; v.score = r ? r.score : null; v.answered = r ? JSON.parse(r.answers) : null; v.has_report = reps.has(l.id); const due = dues.get(l.id) || null; v.due_at = due; v.closed = !!(due && Date.parse(due) < Date.now()); }
       return v;
     });
     res.json({ level, labs: list });
@@ -870,6 +872,17 @@ function createApp(opts = {}) {
     const a = db.prepare('SELECT a.*, c.name class_name FROM assignments a JOIN classes c ON c.id=a.class_id WHERE a.id=? AND a.school_id=?').get(Number(id), req.user.school_id);
     return a && staffClass(req, a.class_id) ? a : null;
   };
+  // Modifier un devoir : date limite (jour et heure), titre, consignes. Repousser la date rouvre le rendu.
+  app.patch('/api/assignments/:id', auth(['admin', 'teacher']), gate, (req, res) => {
+    const a = staffAssignment(req, req.params.id); if (!a) return res.status(404).json({ error: 'Devoir introuvable.' });
+    const b = req.body || {}, up = {};
+    if (b.due_at !== undefined) { const t = Date.parse(b.due_at); if (!t) return res.status(400).json({ error: 'Date limite invalide.' }); up.due_at = new Date(t).toISOString(); }
+    if (b.title !== undefined) { const t = text(b.title, 120); if (!t) return res.status(400).json({ error: 'Titre requis.' }); up.title = t; }
+    if (b.instructions !== undefined) up.instructions = text(b.instructions, 4000) || null;
+    if (!Object.keys(up).length) return res.status(400).json({ error: 'Rien à modifier.' });
+    db.prepare(`UPDATE assignments SET ${Object.keys(up).map(k => k + '=?').join(',')} WHERE id=?`).run(...Object.values(up), a.id);
+    res.json({ ok: true, ...up });
+  });
   app.get('/api/assignments/:id', auth(), gate, (req, res) => {
     if (req.user.role === 'student') {
       const a = myAssignment(req, req.params.id); if (!a) return res.status(404).json({ error: 'Devoir introuvable.' });

@@ -1321,3 +1321,38 @@ test('TP : compte rendu PDF déposé dans le TP, tentative unique, date limite, 
     assert.equal(ctx.db.prepare('SELECT COUNT(*) n FROM files WHERE school_id=?').get(schoolId).n, 0);
   } finally { ctx.close(); }
 });
+
+test('TP : date limite (jour et heure) fixée puis modifiée par l\'enseignant, rendu bloqué après l\'heure', async () => {
+  const ctx = boot(); const PDF = Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.alloc(100, 32)]);
+  try {
+    const { admin, schoolId } = await school(ctx, 'dl', 'superieur');
+    ctx.db.prepare("UPDATE schools SET status='active', plan='ecole', period_end=? WHERE id=?").run(new Date(Date.now() + 1e10).toISOString(), schoolId);
+    const teacher = (await admin.post('/api/users', { role: 'teacher', name: 'Prof', email: 'prof-dl' })).data;
+    const other = (await admin.post('/api/users', { role: 'teacher', name: 'Autre', email: 'autre-dl' })).data;
+    const cls = (await admin.post('/api/classes', { name: 'BTS SIO', level: 'superieur', teacher_id: teacher.id })).data;
+    const stu = (await admin.post('/api/users', { role: 'student', name: 'Lina', email: 'lina-dl', class_id: cls.id })).data;
+    const login = async (email, password) => { const c = ctx.client(); await c.post('/api/login', { email, password }); return c; };
+    const sc = await login('lina-dl', stu.password), tc = await login('prof-dl', teacher.password), oc = await login('autre-dl', other.password);
+    const lab = 'tp-s-fail2ban';
+    // l'enseignant fixe une date limite à 18 h dans 2 jours
+    const due = new Date(Date.now() + 2 * 864e5); due.setHours(18, 0, 0, 0);
+    const a = (await tc.post('/api/assignments', { class_id: cls.id, kind: 'lab', ref: lab, title: 'TP Fail2ban', due_at: due.toISOString() })).data;
+    let card = (await sc.get('/api/labs')).data.labs.find(l => l.id === lab);
+    assert.equal(card.due_at, due.toISOString()); assert.equal(card.closed, false);
+    // il avance la date limite à il y a une minute : tout est bloqué (questions et compte rendu)
+    const r = await tc.patch(`/api/assignments/${a.id}`, { due_at: new Date(Date.now() - 60000).toISOString() });
+    assert.equal(r.status, 200);
+    assert.ok((await sc.get(`/api/labs/${lab}`)).data.closed);
+    assert.ok((await sc.get('/api/labs')).data.labs.find(l => l.id === lab).closed);
+    assert.equal((await sc.post(`/api/labs/${lab}/submit`, { answers: { 0: 5 } })).status, 403);
+    assert.equal((await sc.postRaw(`/api/labs/${lab}/report`, PDF, { 'Content-Type': 'application/pdf', 'x-file-name': 'cr.pdf' })).status, 403);
+    // il repousse la date : le rendu est rouvert
+    assert.equal((await tc.patch(`/api/assignments/${a.id}`, { due_at: new Date(Date.now() + 3600e3).toISOString() })).status, 200);
+    assert.equal((await sc.get(`/api/labs/${lab}`)).data.closed, false);
+    assert.equal((await sc.postRaw(`/api/labs/${lab}/report`, PDF, { 'Content-Type': 'application/pdf', 'x-file-name': 'cr.pdf' })).status, 200);
+    // contrôles : date invalide, enseignant d'une autre classe, élève
+    assert.equal((await tc.patch(`/api/assignments/${a.id}`, { due_at: 'demain' })).status, 400);
+    assert.equal((await oc.patch(`/api/assignments/${a.id}`, { due_at: due.toISOString() })).status, 404);
+    assert.equal((await sc.patch(`/api/assignments/${a.id}`, { due_at: due.toISOString() })).status, 403);
+  } finally { ctx.close(); }
+});

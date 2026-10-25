@@ -29,6 +29,7 @@
     const levels = [1, 2, 3].filter(n => labs.some(l => (l.niveau || 1) === n)), done = labs.filter(l => l.done).length;
     const card = l => `<button class="tp-card ${l.done ? 'is-done' : ''}" data-tp="${l.id}">
         <span class="tp-ctop">${lv(l.niveau || 1)}<span class="mute">${icon('clock', 13)} ~${l.duration} min</span></span>
+        ${l.due_at ? `<span class="tp-duec ${l.closed ? 'over' : ''}">${icon(l.closed ? 'lock' : 'clock', 13)} ${l.closed ? 'Fermé depuis le ' : 'À rendre avant le '}${shortWhen(l.due_at)}</span>` : ''}
         <span class="tp-tool">${icon('wrench', 14)} ${esc(l.tool)}</span>
         <h3>${esc((t => t.charAt(0).toUpperCase() + t.slice(1))(l.title.replace(/^TP : /, '')))}</h3><p>${esc(l.summary)}</p>
         <span class="tp-foot"><span class="tp-fl">${l.done ? `<span class="done-pill">${icon('check', 14)} Fait · ${l.score}/${l.questions.length}</span>` : `<span class="mute">${l.questions.length} questions</span>`}${l.has_report ? `<span class="cr-pill" title="Compte rendu déposé">${icon('file-text', 13)} CR</span>` : ''}</span>${icon('arrow-right', 16)}</span>
@@ -54,17 +55,18 @@
     pane.innerHTML = `<button class="btn secondary sm" id="tpback">${icon('arrow-left', 16)} Tous les TP</button>
       <article class="tp-detail"><h2>${esc(l.title)}</h2>${statement(l, { noDeliv: true })}
       <section class="tp-rendu" id="tprendu"></section>
-      <form id="tpf" class="tp-quiz ${l.done ? 'locked' : ''}"><h3>${icon('scroll-text', 16)} Questions</h3>
-        ${!l.done ? `<p class="note">${icon('lock', 13)} Une seule tentative : vérifie tes réponses avant de valider.</p>` : ''}
+      <form id="tpf" class="tp-quiz ${l.done || l.closed ? 'locked' : ''}"><h3>${icon('scroll-text', 16)} Questions</h3>
+        ${l.due_at && !l.done ? `<p class="tp-due ${l.closed ? 'over' : ''}">${icon(l.closed ? 'lock' : 'clock', 14)} ${l.closed ? '<b>Date limite dépassée</b> : tu ne peux plus répondre à ce TP.' : `À valider avant le <b>${fmtWhen(l.due_at)}</b>`}</p>` : ''}
+        ${!l.done && !l.closed ? `<p class="note">${icon('lock', 13)} Une seule tentative : vérifie tes réponses avant de valider.</p>` : ''}
         ${l.questions.map((q, i) => questionField(q, i, answered[i])).join('')}
         <div class="err" id="tperr" role="alert"></div>
         <div id="tpresult">${l.done ? resultHTML(l) : ''}</div>
-        ${l.done ? '' : '<button class="btn" type="submit">Valider mes réponses</button>'}
+        ${l.done || l.closed ? '' : '<button class="btn" type="submit">Valider mes réponses</button>'}
       </form></article>`;
     pane.querySelector('#tpback').onclick = () => studentPane(pane);
     reportSection(pane.querySelector('#tprendu'), l);
     const f = pane.querySelector('#tpf');
-    if (l.done) { f.querySelectorAll('input,textarea').forEach(el => el.disabled = true); return; }
+    if (l.done || l.closed) { f.querySelectorAll('input,textarea').forEach(el => el.disabled = true); return; }
     f.onsubmit = async e => {
       e.preventDefault(); pane.querySelector('#tperr').textContent = '';
       const answers = {};
@@ -81,6 +83,8 @@
       } catch (x) { if (!x.handled) pane.querySelector('#tperr').textContent = x.message; }
     };
   }
+  const shortWhen = d => new Date(d).toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' }) + ' ' + new Date(d).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+  const localInput = d => { const x = new Date(d.getTime() - d.getTimezoneOffset() * 60000); return x.toISOString().slice(0, 16); };
   const fmtSize = n => n < 1048576 ? Math.max(1, Math.round(n / 1024)) + ' Ko' : (n / 1048576).toFixed(1).replace('.', ',') + ' Mo';
   const fmtWhen = d => new Date(d).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }) + ' à ' + new Date(d).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
   async function uploadReport(id, file) {
@@ -143,6 +147,7 @@
       ${[1, 2, 3].filter(n => labs.some(l => (l.niveau || 1) === n)).map(n => `<h3 class="tp-th">Niveau ${n} · ${NIV[n][0]} <small class="mute">${labs.filter(l => (l.niveau || 1) === n).length} TP — ${NIV[n][1]}</small></h3>
       <div class="tp-tlist">${labs.filter(l => (l.niveau || 1) === n).map(l => `<details class="tp-tcard"><summary>${lv(l.niveau || 1)}<span class="tp-tool">${icon('wrench', 14)} ${esc(l.tool)}</span><b>${esc(l.title)}</b><span class="tag">${esc(l.category)}</span></summary>
         <div class="tp-tbody">
+          <div class="tp-dl" data-dl="${l.id}"></div>
           ${statement(l)}
           <div class="tp-corr"><h4>${icon('scroll-text', 15)} Réponses attendues</h4><ol>${l.questions.map(q => `<li><b>${esc(q.q)}</b><br>${answerLine(q)}${q.solution ? `<div class="tp-sol">${md(q.solution)}</div>` : ''}</li>`).join('')}</ol></div>
           ${l.correction ? `<div class="tp-corr tp-global"><h4>${icon('scroll-text', 15)} Corrigé</h4><div>${md(l.correction)}</div></div>` : ''}
@@ -150,6 +155,34 @@
             <div class="tp-subctrl">${classes && classes.length ? `<select data-cls="${l.id}">${classes.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select>` : ''}<button class="btn secondary sm" data-subs="${l.id}">Afficher les copies</button></div>
             <div class="tp-subres" id="subs-${l.id}"></div></div>
         </div></details>`).join('')}</div>`).join('')}`;
+    // Date limite de rendu (jour et heure) par classe : crée ou met à jour le devoir de type TP.
+    let assigns = await api('/api/assignments').catch(() => []);
+    const drawDeadline = box => {
+      const l = labs.find(x => x.id === box.dataset.dl), cls = (classes || []).filter(c => !c.level || c.level === l.level);
+      const mine = assigns.filter(a => a.kind === 'lab' && a.ref === l.id).sort((a, b) => a.class_name.localeCompare(b.class_name));
+      const def = new Date(Date.now() + 7 * 864e5); def.setHours(18, 0, 0, 0);
+      box.innerHTML = `<h4>${icon('clock', 15)} Date limite de rendu</h4>
+        ${mine.length ? `<ul class="tp-dl-list">${mine.map(a => { const over = Date.parse(a.due_at) < Date.now();
+          return `<li><b>${esc(a.class_name)}</b><span>jusqu'au ${fmtWhen(a.due_at)}</span><span class="badge ${over ? 'late' : 'ok'}">${over ? 'Fermé' : 'Ouvert'}</span><button type="button" class="mini-btn" data-edit="${a.id}">Modifier</button></li>`; }).join('')}</ul>` : '<p class="mute">Aucune date limite : les élèves peuvent rendre ce TP quand ils veulent.</p>'}
+        ${cls.length ? `<form class="tp-dl-form"><select name="class_id" aria-label="Classe">${cls.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select>
+          <input name="due" type="datetime-local" required value="${localInput(def)}" aria-label="Jour et heure limites">
+          <button class="btn sm">${icon('check', 15)} Fixer la date limite</button><span class="err" role="alert"></span></form>` : '<p class="mute">Aucune classe de ce niveau.</p>'}
+        <p class="note">${icon('lock', 13)} Passé ce jour et cette heure, les élèves ne peuvent plus répondre aux questions ni déposer leur compte rendu. Repousser la date rouvre le rendu.</p>`;
+      const f = box.querySelector('form'); if (!f) return;
+      box.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => { const a = mine.find(x => x.id === +b.dataset.edit); f.class_id.value = a.class_id; f.due.value = localInput(new Date(a.due_at)); f.due.focus(); });
+      f.onsubmit = async e => {
+        e.preventDefault(); const err = f.querySelector('.err'); err.textContent = '';
+        const cid = +f.class_id.value, due = new Date(f.due.value);
+        if (isNaN(due)) { err.textContent = 'Choisis un jour et une heure.'; return; }
+        const ex = mine.find(a => a.class_id === cid);
+        try {
+          if (ex) await api('/api/assignments/' + ex.id, 'PATCH', { due_at: due.toISOString() });
+          else await api('/api/assignments', 'POST', { class_id: cid, kind: 'lab', ref: l.id, title: l.title, due_at: due.toISOString(), max_score: 20 });
+          assigns = await api('/api/assignments'); drawDeadline(box); toast('Date limite enregistrée.');
+        } catch (x) { if (!x.handled) err.textContent = x.message; }
+      };
+    };
+    pane.querySelectorAll('[data-dl]').forEach(drawDeadline);
     pane.querySelectorAll('[data-subs]').forEach(b => b.onclick = async () => {
       const id = b.dataset.subs, sel = pane.querySelector(`[data-cls="${id}"]`), cid = sel ? sel.value : '';
       const box = pane.querySelector('#subs-' + id); box.innerHTML = '<div class="loading" aria-busy="true"></div>';
