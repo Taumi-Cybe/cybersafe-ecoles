@@ -17,7 +17,7 @@ const CITIES = [
   ['Auckland','Nouvelle-Zélande',-36.85,174.76],['Perth','Australie',-31.95,115.86],['Stockholm','Suède',59.33,18.07],['Bruxelles','Belgique',50.85,4.35],
   ['Kinshasa','RD Congo',-4.44,15.27],['Luanda','Angola',-8.84,13.23],['Accra','Ghana',5.6,-0.19],['Delhi','Inde',28.61,77.21]
 ];
-const ACCENT = '#ff7a2e';
+const ACCENT = '#ffffff';
 const KINDS = ['Phishing','Ransomware','Vol de mot de passe','Malware','Usurpation de compte'];
 const rnd = n => Math.floor(Math.random() * n);
 const fakeIP = () => `${[185,92,45,103,77,198][rnd(6)]}.${rnd(256)}.${rnd(256)}.${rnd(256)}`;
@@ -33,15 +33,15 @@ function startGlobe(el, onEvent) {
     .showGlobe(true).showAtmosphere(true).atmosphereColor(ACCENT).atmosphereAltitude(0.2)
     // Terres émergées : nuage de points fusionné (un seul objet 3D, rapide)
     .pointsData((window.LAND_DOTS || []).map(d => ({ lat: d[0], lng: d[1] })))
-    .pointsMerge(true).pointAltitude(0.003).pointRadius(0.42).pointColor(() => 'rgba(255,226,205,0.7)').pointResolution(5)
-    .arcColor(() => [ACCENT, 'rgba(255,122,46,0.05)'])
+    .pointsMerge(true).pointAltitude(0.003).pointRadius(0.42).pointColor(() => 'rgba(235,235,235,0.7)').pointResolution(5)
+    .arcColor(() => [ACCENT, 'rgba(255,255,255,0.05)'])
     .arcStroke(0.45).arcDashLength(0.4).arcDashGap(1).arcDashAnimateTime(reduce ? 0 : 1800)
     .arcAltitudeAutoScale(0.45)
-    .ringColor(() => t => `rgba(255,122,46,${1 - t})`)
+    .ringColor(() => t => `rgba(255,255,255,${1 - t})`)
     .ringMaxRadius(5).ringPropagationSpeed(2.8).ringRepeatPeriod(0);
   // Sphère sombre, légèrement bleutée
   try { globe.renderer().setPixelRatio(Math.min(devicePixelRatio || 1, low ? 1 : 1.5)); } catch {}
-  const mat = globe.globeMaterial(); mat.color.set('#0b0806'); mat.emissive.set('#1a0e08'); mat.emissiveIntensity = 0.55; mat.shininess = 0;
+  const mat = globe.globeMaterial(); mat.color.set('#080808'); mat.emissive.set('#111111'); mat.emissiveIntensity = 0.55; mat.shininess = 0;
 
   const ctl = globe.controls();
   ctl.autoRotate = !reduce; ctl.autoRotateSpeed = 0.5; ctl.enableZoom = false; ctl.enablePan = false;

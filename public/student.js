@@ -176,7 +176,7 @@
   function confetti() {
     const c = document.createElement('canvas'); c.id = 'confetti'; document.body.appendChild(c);
     const x = c.getContext('2d'); c.width = innerWidth; c.height = innerHeight;
-    const palette = ['#d9480f', '#ff7a2e', '#ffb27a', '#120f0d', '#ffe3cf'];
+    const palette = ['#0a0a0a', '#4a4a4a', '#8a8a8a', '#c4c4c4', '#0d8a60'];
     const ps = Array.from({ length: 90 }, () => ({ x: innerWidth / 2 + (Math.random() - .5) * 200, y: innerHeight * .35, vx: (Math.random() - .5) * 12, vy: -Math.random() * 12 - 3, s: 5 + Math.random() * 6, r: Math.random() * 6, c: palette[Math.floor(Math.random() * palette.length)] }));
     let t = 0;
     (function tick() {

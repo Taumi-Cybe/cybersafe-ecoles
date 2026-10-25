@@ -2,8 +2,8 @@
 // Petite bibliothèque de dessin SVG pour les illustrations des cours et des TP :
 // topologies réseau avec icônes, maquettes d'écran annotées, schémas explicatifs.
 // Toutes les figures partagent la même palette et la même typographie.
-const C = { ink: '#14110f', mute: '#5b524b', line: '#d9d2c8', paper: '#fbfaf7', white: '#ffffff', brand: '#d9480f', brandL: '#fde7dc',
-  green: '#0b6b4c', greenL: '#d9f3e6', red: '#b42318', redL: '#fde2e1', blue: '#1d4ed8', blueL: '#dbeafe', amber: '#a15c07', amberL: '#fef3c7', grey: '#efebe6', dark: '#1b1714' };
+const C = { ink: '#121212', mute: '#545454', line: '#d3d3d3', paper: '#fafafa', white: '#ffffff', brand: '#0a0a0a', brandL: '#ececec',
+  green: '#0b6b4c', greenL: '#d9f3e6', red: '#b42318', redL: '#fde2e1', blue: '#1d4ed8', blueL: '#dbeafe', amber: '#a15c07', amberL: '#fef3c7', grey: '#ececec', dark: '#181818' };
 const FONT = "Lexend, 'Segoe UI', Arial, sans-serif", MONO = "'JetBrains Mono', Consolas, monospace";
 const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
@@ -36,7 +36,7 @@ const ICON = {
   pc: (x, y, c = C.ink) => `<g transform="translate(${x - 30},${y - 28})"><rect x="0" y="0" width="60" height="40" rx="5" fill="${C.white}" stroke="${c}" stroke-width="3"/><rect x="6" y="6" width="48" height="28" rx="2" fill="${C.blueL}"/><path d="M22 40 L18 52 L42 52 L38 40" fill="${c}"/></g>`,
   laptop: (x, y, c = C.ink) => `<g transform="translate(${x - 32},${y - 24})"><rect x="8" y="0" width="48" height="32" rx="4" fill="${C.white}" stroke="${c}" stroke-width="3"/><rect x="13" y="5" width="38" height="22" rx="2" fill="${C.blueL}"/><path d="M0 36 L64 36 L58 44 L6 44 Z" fill="${c}"/></g>`,
   server: (x, y, c = C.ink) => `<g transform="translate(${x - 24},${y - 32})">${[0, 21, 42].map(d => `<rect x="0" y="${d}" width="48" height="18" rx="3" fill="${C.white}" stroke="${c}" stroke-width="3"/><circle cx="38" cy="${d + 9}" r="3" fill="${C.green}"/><line x1="8" y1="${d + 9}" x2="24" y2="${d + 9}" stroke="${c}" stroke-width="2.5"/>`).join('')}</g>`,
-  router: (x, y, c = C.ink) => `<g transform="translate(${x},${y})"><ellipse cx="0" cy="8" rx="32" ry="12" fill="${c}"/><rect x="-32" y="-8" width="64" height="16" fill="${c}"/><ellipse cx="0" cy="-8" rx="32" ry="12" fill="#3a332e"/><path d="M-14 -12 L-4 -8 L-14 -4 M14 -4 L4 -8 L14 -12 M-6 -16 L0 -10 L6 -16" stroke="#fff" stroke-width="2.4" fill="none"/></g>`,
+  router: (x, y, c = C.ink) => `<g transform="translate(${x},${y})"><ellipse cx="0" cy="8" rx="32" ry="12" fill="${c}"/><rect x="-32" y="-8" width="64" height="16" fill="${c}"/><ellipse cx="0" cy="-8" rx="32" ry="12" fill="#343434"/><path d="M-14 -12 L-4 -8 L-14 -4 M14 -4 L4 -8 L14 -12 M-6 -16 L0 -10 L6 -16" stroke="#fff" stroke-width="2.4" fill="none"/></g>`,
   switch: (x, y, c = C.ink) => `<g transform="translate(${x - 36},${y - 14})"><rect x="0" y="0" width="72" height="28" rx="4" fill="${c}"/>${[0, 1, 2, 3, 4, 5].map(i => `<rect x="${7 + i * 10}" y="15" width="7" height="6" fill="#9fd8b8"/>`).join('')}<path d="M10 9 L24 9 M48 9 L62 9" stroke="#fff" stroke-width="2.4"/><path d="M20 5 L24 9 L20 13 M52 5 L48 9 L52 13" stroke="#fff" stroke-width="2" fill="none"/></g>`,
   firewall: (x, y, c = C.brand) => `<g transform="translate(${x - 30},${y - 26})"><rect x="0" y="0" width="60" height="52" rx="4" fill="${c}"/>${[0, 1, 2, 3].map(r => `<line x1="0" y1="${r * 13 + 13}" x2="60" y2="${r * 13 + 13}" stroke="#fff" stroke-width="2"/>${[0, 1, 2].map(k => `<line x1="${(r % 2 ? 10 : 20) + k * 20}" y1="${r * 13}" x2="${(r % 2 ? 10 : 20) + k * 20}" y2="${r * 13 + 13}" stroke="#fff" stroke-width="2"/>`).join('')}`).join('')}</g>`,
   cloud: (x, y, c = C.mute) => `<g transform="translate(${x - 42},${y - 26})"><path d="M18 50 C2 50 0 30 14 26 C12 10 34 4 42 16 C48 4 72 6 72 24 C86 26 86 50 70 50 Z" fill="${C.white}" stroke="${c}" stroke-width="3"/></g>`,
@@ -79,7 +79,7 @@ function win(x, y, w, h, title, inner, o = {}) {
   const dark = o.dark;
   return `<g transform="translate(${x},${y})">${rect(0, 0, w, h, { fill: dark ? '#0d1117' : C.white, stroke: dark ? '#30363d' : C.line, r: 12 })}
   <path d="M0 12 Q0 0 12 0 L${w - 12} 0 Q${w} 0 ${w} 12 L${w} 34 L0 34 Z" fill="${dark ? '#161b22' : C.grey}"/>
-  ${[0, 1, 2].map(i => `<circle cx="${18 + i * 16}" cy="17" r="5" fill="${dark ? '#30363d' : '#cfc6bc'}"/>`).join('')}
+  ${[0, 1, 2].map(i => `<circle cx="${18 + i * 16}" cy="17" r="5" fill="${dark ? '#30363d' : '#c7c7c7'}"/>`).join('')}
   ${text(70, 22, title, { size: 13, fill: dark ? '#9aa7b4' : C.mute, weight: 500 })}<g transform="translate(0,34)">${inner}</g></g>`;
 }
 // Tableau (pour listes de paquets, journaux, tables d'adressage)
@@ -89,7 +89,7 @@ function table(x, y, cols, rows, o = {}) {
   let s = `<rect x="${x}" y="${y}" width="${total}" height="${rowH}" fill="${dark ? '#161b22' : head}"/>`;
   let cx = x; cols.forEach((c, i) => { s += text(cx + 8, y + rowH / 2 + 4.5, c, { size, weight: 700, fill: dark ? '#9aa7b4' : C.mute }); cx += W[i]; });
   rows.forEach((r, ri) => {
-    const yy = y + rowH * (ri + 1), bg = hl.includes(ri) ? hlColor : (o.rowFill ? o.rowFill(r, ri) : (ri % 2 ? (dark ? '#0d1117' : '#faf8f5') : (dark ? '#10161d' : C.white)));
+    const yy = y + rowH * (ri + 1), bg = hl.includes(ri) ? hlColor : (o.rowFill ? o.rowFill(r, ri) : (ri % 2 ? (dark ? '#0d1117' : '#f8f8f8') : (dark ? '#10161d' : C.white)));
     s += `<rect x="${x}" y="${yy}" width="${total}" height="${rowH}" fill="${bg}"/>`;
     let cx2 = x; r.forEach((c, i) => { s += text(cx2 + 8, yy + rowH / 2 + 4.5, c, { size, mono, fill: dark ? '#c9d4df' : C.ink }); cx2 += W[i]; });
   });
