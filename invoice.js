@@ -4,7 +4,7 @@ const path = require('path');
 const PDFDocument = require('pdfkit');
 
 const FONT = path.join(__dirname, 'assets', 'fonts');
-const ACCENT = '#d9480f', INK = '#120f0d', MUTE = '#655d56', LINE = '#e8e3dd';
+const ACCENT = '#0a0a0a', INK = '#101010', MUTE = '#5e5e5e', LINE = '#e4e4e4';
 const eur = c => (c / 100).toLocaleString('fr-FR', { style: 'currency', currency: 'EUR' });
 const dfr = d => new Date(d).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
 
@@ -38,7 +38,7 @@ function sendDocument(res, { kind, order, school, co, planName }) {
 
   // Client
   let y = 150;
-  doc.roundedRect(L + W * 0.5, y, W * 0.5, 92, 8).fill('#f7f5f2');
+  doc.roundedRect(L + W * 0.5, y, W * 0.5, 92, 8).fill('#f5f5f5');
   doc.font('R').fontSize(8).fillColor(MUTE).text('CLIENT', L + W * 0.5 + 14, y + 12);
   doc.font('B').fontSize(10.5).fillColor(INK).text(order.billing_name || school.name, L + W * 0.5 + 14, y + 26, { width: W * 0.5 - 28 });
   doc.font('R').fontSize(9).fillColor(INK).text([order.billing_address, order.siret ? `SIRET ${order.siret}` : ''].filter(Boolean).join('\n'), { width: W * 0.5 - 28 });

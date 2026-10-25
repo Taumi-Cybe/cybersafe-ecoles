@@ -34,6 +34,13 @@ function createApp(opts = {}) {
   const uploadDir = env.UPLOAD_DIR || path.join(path.dirname(dbFile), 'uploads');
   const UPLOAD_MAX = Math.max(1, Number(env.UPLOAD_MAX_MB || 20)) * 1048576, UPLOAD_QUOTA = Math.max(10, Number(env.UPLOAD_QUOTA_MB || 1024)) * 1048576;
   const db = opts.db || open(dbFile);
+  // Supprime du disque et de la base les fichiers « rendus » liés aux soumissions visées, avant de les effacer.
+  const rmRenduFiles = (sqlWhere, ...params) => {
+    for (const f of db.prepare(`SELECT f.id,f.storage FROM files f WHERE f.kind='submission' AND f.id IN (SELECT file_id FROM submissions WHERE file_id IS NOT NULL AND ${sqlWhere})`).all(...params)) {
+      try { require('fs').unlinkSync(require('path').join(uploadDir, f.storage)); } catch {}
+      db.prepare('DELETE FROM files WHERE id=?').run(f.id);
+    }
+  };
   syncContent(db);
   const stripe = opts.stripe !== undefined ? opts.stripe : (env.STRIPE_SECRET_KEY ? new (require('stripe'))(env.STRIPE_SECRET_KEY) : null);
   const billing = createBilling({ db, stripe, appUrl: env.APP_URL });
@@ -138,14 +145,16 @@ function createApp(opts = {}) {
   app.post('/api/password/forgot', wrap(async (req, res) => {
     const email = norm(req.body?.email).slice(0, 120);
     if (rate('forgot:' + req.ip, 10, 3600000) || rate('forgot-u:' + email, 3, 3600000)) return res.status(429).json({ error: 'Trop de demandes. Réessayez dans une heure.' });
-    const u = EMAIL.test(email) ? db.prepare('SELECT id,name,email FROM users WHERE email=?').get(email) : null;
+    // On accepte l'identifiant-e-mail du compte OU l'adresse de récupération que l'élève a renseignée.
+    const u = EMAIL.test(email) ? db.prepare('SELECT id,name,email,recovery_email FROM users WHERE email=? OR recovery_email=?').get(email, email) : null;
     if (u) {
+      const dest = EMAIL.test(u.email) ? u.email : (u.recovery_email || email);
       const token = require('crypto').randomBytes(32).toString('base64url');
       db.transaction(() => {
         db.prepare('DELETE FROM password_resets WHERE user_id=? OR expires_at < ?').run(u.id, new Date().toISOString());
         db.prepare('INSERT INTO password_resets (token_hash,user_id,expires_at) VALUES (?,?,?)').run(sha(token), u.id, new Date(Date.now() + 3600000).toISOString());
       })();
-      mailer.reset(u.email, { name: u.name, url: `${baseUrl(req)}/?reset=${token}` }).catch(() => {});
+      mailer.reset(dest, { name: u.name, url: `${baseUrl(req)}/?reset=${token}` }).catch(() => {});
     }
     // Même réponse dans tous les cas : on ne révèle pas quels comptes existent.
     res.json({ ok: true });
@@ -177,8 +186,17 @@ function createApp(opts = {}) {
   app.post('/api/logout', (req, res) => res.clearCookie('token').json({ ok: true }));
   app.get('/api/me', auth(), (req, res) => {
     const s = billing.getSchool(req.user.school_id);
-    const mc = db.prepare('SELECT must_change_password FROM users WHERE id=?').get(req.user.id)?.must_change_password;
-    res.json({ ...req.user, school: s ? s.name : '', school_type: s ? s.type : null, must_change_password: !!mc });
+    const row = db.prepare('SELECT must_change_password, recovery_email, email FROM users WHERE id=?').get(req.user.id) || {};
+    res.json({ ...req.user, school: s ? s.name : '', school_type: s ? s.type : null, must_change_password: !!row.must_change_password, login: row.email, recovery_email: row.recovery_email || '' });
+  });
+  // Adresse e-mail de récupération : l'élève (ou tout utilisateur) la renseigne lui-même pour pouvoir
+  // réinitialiser son mot de passe en cas d'oubli, sans passer par la direction.
+  app.put('/api/me/recovery-email', auth(), (req, res) => {
+    const raw = norm(req.body?.email).slice(0, 120);
+    if (raw && !EMAIL.test(raw)) return res.status(400).json({ error: 'Adresse e-mail invalide.' });
+    if (raw && db.prepare('SELECT 1 FROM users WHERE email=? AND id<>?').get(raw, req.user.id)) return res.status(409).json({ error: 'Cette adresse sert déjà d\'identifiant à un autre compte.' });
+    db.prepare('UPDATE users SET recovery_email=? WHERE id=?').run(raw || null, req.user.id);
+    res.json({ ok: true, recovery_email: raw });
   });
   app.post('/api/password', auth(), wrap(async (req, res) => {
     const { current, next } = req.body || {};
@@ -335,6 +353,7 @@ function createApp(opts = {}) {
   app.delete('/api/classes/:id', auth(['admin']), gate, (req, res) => {
     const c = ownClass(req, Number(req.params.id)); if (!c) return res.status(404).json({ error: 'Classe introuvable.' });
     db.transaction(() => {
+      rmRenduFiles('assignment_id IN (SELECT id FROM assignments WHERE class_id=?)', c.id);
       db.prepare('DELETE FROM submissions WHERE assignment_id IN (SELECT id FROM assignments WHERE class_id=?)').run(c.id);
       db.prepare('DELETE FROM assignment_grades WHERE assignment_id IN (SELECT id FROM assignments WHERE class_id=?)').run(c.id);
       db.prepare('DELETE FROM class_modules WHERE class_id=?').run(c.id);
@@ -391,8 +410,14 @@ function createApp(opts = {}) {
     if (cid && !ownClass(req, cid)) return res.status(400).json({ error: 'Classe inconnue.' });
     db.prepare('UPDATE users SET class_id=? WHERE id=?').run(cid, u.id); res.json({ ok: true });
   });
-  app.post('/api/users/:id/reset-password', auth(['admin']), gate, wrap(async (req, res) => {
+  // Réinitialiser le mot de passe : la direction pour tout compte ; un enseignant pour les élèves de ses classes
+  // (ainsi, un élève qui a oublié son mot de passe n'a pas à attendre la direction).
+  app.post('/api/users/:id/reset-password', auth(['admin', 'teacher']), gate, wrap(async (req, res) => {
     const u = ownUser(req, Number(req.params.id)); if (!u) return res.status(404).json({ error: 'Compte introuvable.' });
+    if (req.user.role === 'teacher') {
+      const ok = u.role === 'student' && u.class_id && db.prepare(`SELECT 1 FROM class_teachers WHERE class_id=? AND user_id=?`).get(u.class_id, req.user.id);
+      if (!ok) return res.status(403).json({ error: 'Vous ne pouvez réinitialiser que le mot de passe des élèves de vos classes.' });
+    }
     const password = genPassword();
     db.prepare('UPDATE users SET password_hash=?, must_change_password=1 WHERE id=?').run(await hashPassword(password), u.id);
     res.json({ login: u.email, password });
@@ -404,6 +429,7 @@ function createApp(opts = {}) {
       db.prepare('DELETE FROM progress WHERE user_id=?').run(u.id);
       db.prepare('DELETE FROM ctf_state WHERE user_id=?').run(u.id);
       db.prepare('DELETE FROM exams WHERE user_id=?').run(u.id);
+      rmRenduFiles('user_id=?', u.id);
       db.prepare('DELETE FROM submissions WHERE user_id=?').run(u.id);
       db.prepare('DELETE FROM password_resets WHERE user_id=?').run(u.id);
       db.prepare('DELETE FROM appreciations WHERE user_id=?').run(u.id);
@@ -645,10 +671,15 @@ function createApp(opts = {}) {
   });
   app.post('/api/labs/:id/submit', auth(['student']), gate, (req, res) => {
     const l = ownLab(req, res); if (!l) return;
+    // Tentative unique : une fois les réponses envoyées, on ne peut plus les modifier.
+    if (db.prepare('SELECT 1 FROM lab_state WHERE user_id=? AND lab_id=?').get(req.user.id, l.id)) return res.status(409).json({ error: 'Tu as déjà rendu ce TP : une seule tentative est autorisée.' });
+    // Si le TP a été donné en devoir avec une date limite dépassée, on bloque.
+    const cid = classOf(req.user.id);
+    const due = cid && db.prepare("SELECT MAX(due_at) d FROM assignments WHERE class_id=? AND kind='lab' AND ref=?").get(cid, l.id)?.d;
+    if (due && Date.parse(due) < Date.now()) return res.status(403).json({ error: 'La date limite de ce TP est dépassée : tu ne peux plus l\'envoyer.' });
     const answers = req.body?.answers; if (answers == null || typeof answers !== 'object') return res.status(400).json({ error: 'Réponses manquantes.' });
     const g = labs.grade(l, answers);
-    db.prepare(`INSERT INTO lab_state (user_id,lab_id,answers,score,total,submitted_at) VALUES (?,?,?,?,?,?)
-      ON CONFLICT(user_id,lab_id) DO UPDATE SET answers=excluded.answers, score=excluded.score, total=excluded.total, submitted_at=excluded.submitted_at`)
+    db.prepare('INSERT INTO lab_state (user_id,lab_id,answers,score,total,submitted_at) VALUES (?,?,?,?,?,?)')
       .run(req.user.id, l.id, JSON.stringify(answers), g.score, g.total, new Date().toISOString());
     report.recordHistory(db, req.user.id);
     res.json({ score: g.score, total: g.total, results: g.results });   // results = juste/faux par question, jamais la bonne réponse
@@ -731,12 +762,13 @@ function createApp(opts = {}) {
   });
 
   /* ───── Devoirs ───── */
-  const KINDS = ['module', 'exam', 'ctf', 'lab', 'text'];
+  const KINDS = ['module', 'exam', 'ctf', 'lab', 'text', 'file'];
   const assignmentOut = a => ({ id: a.id, class_id: a.class_id, class_name: a.class_name, title: a.title, instructions: a.instructions || '', kind: a.kind, ref: a.ref, due_at: a.due_at, created_at: a.created_at,
     max_score: a.max_score || 20,
     ref_title: a.kind === 'module' ? (db.prepare('SELECT title FROM modules WHERE id=?').get(Number(a.ref))?.title || '') : a.kind === 'ctf' ? (ctf.byId.get(a.ref)?.title || '') : a.kind === 'lab' ? (labs.byId.get(a.ref)?.title || '') : '' });
-  const answerOf = (a, uid) => a.kind === 'text' ? (db.prepare('SELECT text FROM submissions WHERE assignment_id=? AND user_id=?').get(a.id, uid)?.text || '') : undefined;
-  const studentView = (a, uid) => ({ ...assignmentOut(a), ...report.assignmentStatus(db, a, uid), answer: answerOf(a, uid), grade: report.assignmentGrade(db, a, uid) });
+  const answerOf = (a, uid) => ['text', 'file'].includes(a.kind) ? (db.prepare('SELECT text FROM submissions WHERE assignment_id=? AND user_id=?').get(a.id, uid)?.text || '') : undefined;
+  const renduFile = (a, uid) => db.prepare('SELECT f.name,f.size FROM submissions s JOIN files f ON f.id=s.file_id WHERE s.assignment_id=? AND s.user_id=?').get(a.id, uid) || null;
+  const studentView = (a, uid) => { const file = renduFile(a, uid); return { ...assignmentOut(a), ...report.assignmentStatus(db, a, uid), answer: answerOf(a, uid), file, submitted: !!hasRendu(a.id, uid), closed: Date.parse(a.due_at) < Date.now(), grade: report.assignmentGrade(db, a, uid) }; };
   const myAssignment = (req, id) => db.prepare('SELECT a.*, c.name class_name FROM assignments a JOIN classes c ON c.id=a.class_id WHERE a.id=? AND a.class_id=?').get(Number(id), classOf(req.user.id) || -1);
   app.get('/api/assignments', auth(), gate, (req, res) => {
     if (req.user.role === 'student') {
@@ -783,13 +815,14 @@ function createApp(opts = {}) {
     }
     const a = staffAssignment(req, req.params.id); if (!a) return res.status(404).json({ error: 'Devoir introuvable.' });
     const students = db.prepare("SELECT id,name FROM users WHERE class_id=? AND role='student' ORDER BY name").all(a.class_id)
-      .map(u => ({ id: u.id, name: u.name, ...report.assignmentStatus(db, a, u.id), answer: a.kind === 'text' ? (answerOf(a, u.id) || null) : undefined, grade: report.assignmentGrade(db, a, u.id) }));
-    res.json({ ...assignmentOut(a), students });
+      .map(u => ({ id: u.id, name: u.name, ...report.assignmentStatus(db, a, u.id), answer: ['text', 'file'].includes(a.kind) ? (answerOf(a, u.id) || null) : undefined, file: renduFile(a, u.id), grade: report.assignmentGrade(db, a, u.id) }));
+    res.json({ ...assignmentOut(a), closed: Date.parse(a.due_at) < Date.now(), students });
   });
   app.delete('/api/assignments/:id', auth(['admin', 'teacher']), gate, (req, res) => {
     const a = staffAssignment(req, req.params.id); if (!a) return res.status(404).json({ error: 'Devoir introuvable.' });
     const affected = db.prepare('SELECT user_id FROM assignment_grades WHERE assignment_id=?').all(a.id).map(r => r.user_id);
     db.transaction(() => {
+      rmRenduFiles('assignment_id=?', a.id);
       db.prepare('DELETE FROM submissions WHERE assignment_id=?').run(a.id);
       db.prepare('DELETE FROM assignment_grades WHERE assignment_id=?').run(a.id);
       db.prepare('DELETE FROM assignments WHERE id=?').run(a.id);
@@ -797,14 +830,65 @@ function createApp(opts = {}) {
     affected.forEach(uid => report.recordHistory(db, uid));
     res.json({ ok: true });
   });
+  // Date limite dépassée : plus aucun rendu possible. Tentative unique : une fois rendu, c'est verrouillé.
+  const pastDue = a => Date.parse(a.due_at) < Date.now();
+  const hasRendu = (aid, uid) => db.prepare('SELECT 1 FROM submissions WHERE assignment_id=? AND user_id=?').get(aid, uid);
+  // Dépôt d'un fichier pour un devoir (PDF, archive, image…). Ne finalise pas le rendu : l'élève valide ensuite.
+  app.post('/api/assignments/:id/upload', auth(['student']), gate, express.raw({ type: () => true, limit: UPLOAD_MAX }), (req, res) => {
+    const a = myAssignment(req, req.params.id); if (!a) return res.status(404).json({ error: 'Devoir introuvable.' });
+    if (pastDue(a)) return res.status(403).json({ error: 'La date limite est dépassée : tu ne peux plus rendre ce devoir.' });
+    if (hasRendu(a.id, req.user.id)) return res.status(409).json({ error: 'Tu as déjà rendu ce devoir : une seule tentative est autorisée.' });
+    const buf = req.body;
+    if (!Buffer.isBuffer(buf) || !buf.length) return res.status(400).json({ error: 'Envoie un fichier.' });
+    let name = 'rendu'; try { name = decodeURIComponent(String(req.get('x-file-name') || name)); } catch {}
+    name = name.replace(/[\u0000-\u001f\\/:*?"<>|]+/g, ' ').trim().slice(0, 150) || 'rendu';
+    const ext = (name.match(/\.([a-z0-9]{1,8})$/i)?.[1] || '').toLowerCase();
+    const ALLOWED = { pdf: '%PDF', zip: 'PK', docx: 'PK', xlsx: 'PK', pptx: 'PK', odt: 'PK', rar: 'Rar!', '7z': '7z\xbc\xaf', png: '\x89PNG', jpg: '\xff\xd8\xff', jpeg: '\xff\xd8\xff', gif: 'GIF8', txt: null, csv: null, md: null, pcap: null, pcapng: null, log: null };
+    if (!(ext in ALLOWED)) return res.status(415).json({ error: 'Format non accepté. Utilise PDF, ZIP, RAR, 7z, DOCX, image (PNG/JPG) ou texte.' });
+    const magic = ALLOWED[ext];
+    if (magic && buf.subarray(0, magic.length).toString('latin1') !== magic) return res.status(400).json({ error: `Ce fichier ne semble pas être un ${ext.toUpperCase()} valide.` });
+    const used = db.prepare("SELECT COALESCE(SUM(size),0) n FROM files WHERE school_id=?").get(req.user.school_id).n;
+    if (used + buf.length > UPLOAD_QUOTA) return res.status(413).json({ error: `Espace de stockage de l'établissement plein.` });
+    // Nettoie un éventuel fichier déposé mais non encore validé par cet élève pour ce devoir.
+    for (const old of db.prepare("SELECT id,storage FROM files WHERE author_id=? AND kind='submission' AND id NOT IN (SELECT file_id FROM submissions WHERE file_id IS NOT NULL)").all(req.user.id)) {
+      try { fs.unlinkSync(path.join(uploadDir, old.storage)); } catch {}
+      db.prepare('DELETE FROM files WHERE id=?').run(old.id);
+    }
+    const dir = path.join(uploadDir, String(req.user.school_id), 'rendus'), stored = 'rendus/' + crypto.randomBytes(16).toString('hex') + (ext ? '.' + ext : '');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(uploadDir, String(req.user.school_id), stored), buf, { mode: 0o640 });
+    const id = Number(db.prepare("INSERT INTO files (school_id,author_id,name,size,sha256,storage,kind,created_at) VALUES (?,?,?,?,?,?,'submission',?)")
+      .run(req.user.school_id, req.user.id, name, buf.length, crypto.createHash('sha256').update(buf).digest('hex'), `${req.user.school_id}/${stored}`, new Date().toISOString()).lastInsertRowid);
+    res.json({ file_id: id, name, size: buf.length });
+  });
   app.post('/api/assignments/:id/submit', auth(['student']), gate, (req, res) => {
     const a = myAssignment(req, req.params.id); if (!a) return res.status(404).json({ error: 'Devoir introuvable.' });
-    if (a.kind !== 'text') return res.status(400).json({ error: 'Ce devoir se valide en terminant l\'activité demandée.' });
-    if (report.assignmentGrade(db, a, req.user.id)) return res.status(409).json({ error: 'Ce devoir a déjà été noté : ta réponse ne peut plus être modifiée.' });
-    const t = text(req.body?.text ?? req.body?.content, 8000); if (!t) return res.status(400).json({ error: 'Ta réponse est vide.' });
-    db.prepare(`INSERT INTO submissions (assignment_id,user_id,text,submitted_at) VALUES (?,?,?,?) ON CONFLICT(assignment_id,user_id) DO UPDATE SET text=excluded.text, submitted_at=excluded.submitted_at`)
-      .run(a.id, req.user.id, t, new Date().toISOString());
+    if (pastDue(a)) return res.status(403).json({ error: 'La date limite est dépassée : tu ne peux plus rendre ce devoir.' });
+    if (hasRendu(a.id, req.user.id)) return res.status(409).json({ error: 'Tu as déjà rendu ce devoir : une seule tentative est autorisée.' });
+    const t = text(req.body?.text ?? req.body?.content, 8000);
+    let fileId = null;
+    if (req.body?.file_id != null && req.body.file_id !== '') {
+      const f = db.prepare("SELECT id FROM files WHERE id=? AND author_id=? AND kind='submission' AND id NOT IN (SELECT file_id FROM submissions WHERE file_id IS NOT NULL)").get(Number(req.body.file_id), req.user.id);
+      if (!f) return res.status(400).json({ error: 'Fichier introuvable : dépose-le à nouveau.' });
+      fileId = f.id;
+    }
+    if (a.kind === 'text') { if (!t && !fileId) return res.status(400).json({ error: 'Ta réponse est vide.' }); }
+    else if (!fileId) return res.status(400).json({ error: 'Ce devoir demande de déposer un fichier (ton travail, tes captures…).' });
+    db.prepare('INSERT INTO submissions (assignment_id,user_id,text,file_id,submitted_at) VALUES (?,?,?,?,?)').run(a.id, req.user.id, t, fileId, new Date().toISOString());
     res.json({ ok: true, ...report.assignmentStatus(db, a, req.user.id) });
+  });
+  // Téléchargement du fichier rendu : par l'élève auteur, ou par un enseignant de la classe.
+  app.get('/api/assignments/:id/file/:studentId', auth(), gate, (req, res) => {
+    const a = req.user.role === 'student' ? myAssignment(req, req.params.id) : staffAssignment(req, req.params.id);
+    if (!a) return res.status(404).json({ error: 'Devoir introuvable.' });
+    const sid = Number(req.params.studentId);
+    if (req.user.role === 'student' && sid !== req.user.id) return res.status(403).json({ error: 'Accès refusé.' });
+    const row = db.prepare('SELECT f.* FROM submissions s JOIN files f ON f.id=s.file_id WHERE s.assignment_id=? AND s.user_id=?').get(a.id, sid);
+    if (!row) return res.status(404).json({ error: 'Aucun fichier rendu.' });
+    const abs = path.join(uploadDir, row.storage);
+    if (!abs.startsWith(path.resolve(uploadDir) + path.sep) || !fs.existsSync(abs)) return res.status(404).json({ error: 'Fichier introuvable.' });
+    res.set({ 'Content-Disposition': `attachment; filename="${row.name.replace(/[^\x20-\x7e]/g, '_').replace(/"/g, '')}"; filename*=UTF-8''${encodeURIComponent(row.name)}`, 'Content-Type': 'application/octet-stream', 'Cache-Control': 'private, max-age=60' });
+    fs.createReadStream(abs).pipe(res);
   });
   // Notation par l'enseignant : note (sur le barème du devoir) et commentaire. Une fois noté, la réponse est verrouillée.
   app.post('/api/assignments/:id/grade', auth(['admin', 'teacher']), gate, (req, res) => {
@@ -967,7 +1051,7 @@ function createApp(opts = {}) {
 
   /* ───── Fichiers PDF des cours ───── */
   const fs = require('fs'), crypto = require('crypto');
-  const fileRow = (req, id) => db.prepare('SELECT * FROM files WHERE id=? AND school_id=?').get(Number(id), req.user.school_id);
+  const fileRow = (req, id) => db.prepare("SELECT * FROM files WHERE id=? AND school_id=? AND kind='course'").get(Number(id), req.user.school_id);
   // Dépôt : corps brut application/pdf, nom du fichier dans l'en-tête X-File-Name (encodé).
   app.post('/api/files', auth(['admin', 'teacher']), gate, express.raw({ type: 'application/pdf', limit: UPLOAD_MAX }), (req, res) => {
     const buf = req.body;
@@ -981,7 +1065,7 @@ function createApp(opts = {}) {
     const dir = path.join(uploadDir, String(req.user.school_id)), stored = crypto.randomBytes(16).toString('hex') + '.pdf';
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, stored), buf, { mode: 0o640 });
-    const id = Number(db.prepare('INSERT INTO files (school_id,author_id,name,size,sha256,storage,created_at) VALUES (?,?,?,?,?,?,?)')
+    const id = Number(db.prepare("INSERT INTO files (school_id,author_id,name,size,sha256,storage,kind,created_at) VALUES (?,?,?,?,?,?,'course',?)")
       .run(req.user.school_id, req.user.id, name, buf.length, crypto.createHash('sha256').update(buf).digest('hex'), `${req.user.school_id}/${stored}`, new Date().toISOString()).lastInsertRowid);
     res.json({ id, name, size: buf.length });
   });

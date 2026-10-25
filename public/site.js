@@ -31,17 +31,17 @@
     const rev = p => { const pts = p.replace(/[MHV]/g, ' $& ').trim().split(/\s+/); return p; };
     const nodes = [['A', 150, 70, 'users', 'Lycée général'], ['B', 90, 235, 'school', 'Lycée pro'], ['C', 850, 70, 'graduation-cap', 'Université'], ['D', 910, 235, 'puzzle', 'Écoles supérieures']];
     const pulses = reduce() ? '' : Object.entries(P).map(([k, d], i) =>
-      [0, 1].map(j => `<g><animateMotion dur="${3.2 + i * .25}s" begin="${(j * 1.7 + i * .35).toFixed(2)}s" repeatCount="indefinite" path="${d}" ${(k === 'A' || k === 'D') ? 'keyPoints="1;0" keyTimes="0;1" calcMode="linear"' : ''}/><circle r="8" fill="rgba(255,150,80,.28)"/><circle r="3.2" fill="#ffd2b0"/></g>`).join('')).join('');
+      [0, 1].map(j => `<g><animateMotion dur="${3.2 + i * .25}s" begin="${(j * 1.7 + i * .35).toFixed(2)}s" repeatCount="indefinite" path="${d}" ${(k === 'A' || k === 'D') ? 'keyPoints="1;0" keyTimes="0;1" calcMode="linear"' : ''}/><circle r="8" fill="rgba(255,255,255,.28)"/><circle r="3.2" fill="#f0f0f0"/></g>`).join('')).join('');
     return `<svg viewBox="0 0 1000 300" role="img" aria-label="Schéma : CyberSafe relie lycées et universités">
       <defs><filter id="gl" x="-200%" y="-200%" width="500%" height="500%"><feGaussianBlur stdDeviation="3.2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
-      <radialGradient id="cg" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="rgba(255,122,46,.35)"/><stop offset="1" stop-color="rgba(255,122,46,0)"/></radialGradient></defs>
+      <radialGradient id="cg" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="rgba(255,255,255,.35)"/><stop offset="1" stop-color="rgba(255,255,255,0)"/></radialGradient></defs>
       <circle cx="500" cy="150" r="150" fill="url(#cg)"/>
       <path class="trace faint" d="M500,215 V290 H380"/><path class="trace faint" d="M500,85 V10 H640"/><path class="trace faint" d="M435,150 H230 V120 H40"/><path class="trace faint" d="M565,150 H770 V180 H965"/>
       ${Object.values(P).map(d => `<path class="trace" d="${d}"/>`).join('')}
       <circle class="ring-core" cx="500" cy="150" r="66"/>
       <g class="chip-core"><rect x="435" y="85" width="130" height="130" rx="28"/>
-        <g style="color:#ffb27a">${nsvg('shield-check', 468, 118, 64)}</g></g>
-      ${nodes.map(n => `<g class="node"><rect x="${n[1] - 32}" y="${n[2] - 32}" width="64" height="64" rx="18"/><g style="color:#f4e9e1">${nsvg(n[3], n[1] - 14, n[2] - 14, 28)}</g><text class="lbl" x="${n[1]}" y="${n[2] + 54}" text-anchor="middle">${n[4]}</text></g>`).join('')}
+        <g style="color:#ffffff">${nsvg('shield-check', 468, 118, 64)}</g></g>
+      ${nodes.map(n => `<g class="node"><rect x="${n[1] - 32}" y="${n[2] - 32}" width="64" height="64" rx="18"/><g style="color:#ebebeb">${nsvg(n[3], n[1] - 14, n[2] - 14, 28)}</g><text class="lbl" x="${n[1]}" y="${n[2] + 54}" text-anchor="middle">${n[4]}</text></g>`).join('')}
       ${pulses}</svg>`;
   }
 

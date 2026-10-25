@@ -33,18 +33,31 @@
 
   function passwordDialog() {
     const d = document.createElement('dialog'); d.className = 'dlg';
-    d.innerHTML = `<form id="pwf"><h2>Changer mon mot de passe</h2>
-      ${field('pw0', 'Mot de passe actuel', 'type="password" autocomplete="current-password" required')}
-      ${field('pw1', 'Nouveau mot de passe (8 caractères minimum)', 'type="password" autocomplete="new-password" minlength="8" required')}
-      ${field('pw2', 'Confirmer le nouveau mot de passe', 'type="password" autocomplete="new-password" minlength="8" required')}
-      <div class="err" id="pwerr" role="alert"></div>
-      <div class="dlg-act"><button type="button" class="btn secondary sm" id="pwx">Annuler</button><button class="btn sm">Enregistrer</button></div></form>`;
+    const rec = (me && me.recovery_email) || '';
+    d.innerHTML = `<div class="dlg-in"><h2>Mon compte</h2>
+      <form id="pwf" class="acc-sec"><h3>Changer mon mot de passe</h3>
+        ${field('pw0', 'Mot de passe actuel', 'type="password" autocomplete="current-password" required')}
+        ${field('pw1', 'Nouveau mot de passe (8 caractères minimum)', 'type="password" autocomplete="new-password" minlength="8" required')}
+        ${field('pw2', 'Confirmer le nouveau mot de passe', 'type="password" autocomplete="new-password" minlength="8" required')}
+        <div class="err" id="pwerr" role="alert"></div>
+        <div class="right"><button class="btn sm">Enregistrer le mot de passe</button></div></form>
+      <form id="ref" class="acc-sec"><h3>E-mail de récupération</h3>
+        <p class="mute sm">Renseigne une adresse e-mail personnelle : si tu oublies ton mot de passe, tu pourras le réinitialiser toi-même depuis « Mot de passe oublié ? », sans attendre ton établissement.</p>
+        ${field('re0', 'Adresse e-mail de récupération', `type="email" autocomplete="email" value="${esc(rec)}" placeholder="prenom.nom@exemple.fr"`)}
+        <div class="err" id="reerr" role="alert"></div>
+        <div class="right"><button class="btn secondary sm">Enregistrer l'e-mail</button></div></form>
+      <div class="dlg-act"><button type="button" class="btn secondary sm" id="pwx">Fermer</button></div></div>`;
     document.body.appendChild(d); d.showModal();
     d.querySelector('#pwx').onclick = () => { d.close(); d.remove(); };
     d.querySelector('#pwf').onsubmit = async e => {
       e.preventDefault();
-      try { await api('/api/change-password', 'POST', { currentPassword: d.querySelector('#pw0').value, newPassword: d.querySelector('#pw1').value, confirmPassword: d.querySelector('#pw2').value }); d.close(); d.remove(); toast('Mot de passe modifié.'); }
+      try { await api('/api/change-password', 'POST', { currentPassword: d.querySelector('#pw0').value, newPassword: d.querySelector('#pw1').value, confirmPassword: d.querySelector('#pw2').value }); toast('Mot de passe modifié.'); d.querySelector('#pwf').reset(); }
       catch (x) { if (!x.handled) d.querySelector('#pwerr').textContent = x.message; }
+    };
+    d.querySelector('#ref').onsubmit = async e => {
+      e.preventDefault(); d.querySelector('#reerr').textContent = '';
+      try { const r = await api('/api/me/recovery-email', 'PUT', { email: d.querySelector('#re0').value.trim() }); if (me) me.recovery_email = r.recovery_email; toast(r.recovery_email ? 'E-mail de récupération enregistré.' : 'E-mail de récupération retiré.'); }
+      catch (x) { if (!x.handled) d.querySelector('#reerr').textContent = x.message; }
     };
   }
   function toast(msg) {
@@ -64,11 +77,20 @@
     return d.map(c => `<section class="card"><div class="class-head"><h3>${esc(c.name)} <span class="tag">${LV[c.level] || ''}</span></h3>
         <a class="btn secondary sm" href="/api/report/class/${c.id}.pdf" download>${icon('download', 15)} Relevés de la classe (PDF)</a></div>
       <div class="class-sum"><span>Avancement <b>${c.completion}%</b></span><span>Score moyen <b>${c.avgScore ?? '–'}${c.avgScore !== null ? '%' : ''}</b></span><span>Moyenne générale <b>${c.average == null ? '–' : String(c.average).replace('.', ',') + ' / 20'}</b></span><span>${c.students.length} élève${c.students.length > 1 ? 's' : ''}</span></div>
-      <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Élève</th><th>Cours terminés</th><th>Score cours</th><th>Quiz final</th><th>CTF</th><th>Devoirs /20</th><th>Moyenne /20</th></tr></thead><tbody>${c.students.map(s => `<tr><td>${esc(s.name)}</td>
+      <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Élève</th><th>Cours terminés</th><th>Score cours</th><th>Quiz final</th><th>CTF</th><th>Devoirs /20</th><th>Moyenne /20</th><th><span class="sr-only">Mot de passe</span></th></tr></thead><tbody>${c.students.map(s => `<tr><td>${esc(s.name)}</td>
         <td><div class="prog-cell"><div class="meter"><i style="width:${s.modulesTotal ? 100 * s.modulesDone / s.modulesTotal : 0}%"></i></div><span>${s.modulesDone}/${s.modulesTotal}</span></div></td>
         <td><span class="pill ${scoreClass(s.avgScore)}">${s.avgScore === null ? '–' : s.avgScore + '%'}</span></td>
         <td><span class="pill ${scoreClass(s.exam ?? null)}">${s.exam == null ? '–' : s.exam + '%'}</span></td><td>${s.ctf ? `<b>${s.ctf}</b> pts` : '<span class="mute">–</span>'}</td>
-        <td>${s.homework == null ? '<span class="mute">–</span>' : String(s.homework).replace('.', ',')}</td><td><b>${s.average == null ? '–' : String(s.average).replace('.', ',')}</b></td></tr>`).join('') || '<tr><td colspan="7" class="mute">Aucun élève dans cette classe</td></tr>'}</tbody></table></div></section>`).join('');
+        <td>${s.homework == null ? '<span class="mute">–</span>' : String(s.homework).replace('.', ',')}</td><td><b>${s.average == null ? '–' : String(s.average).replace('.', ',')}</b></td>
+        <td class="right nowrap"><button class="mini-btn" data-rsx="${s.id}" data-name="${esc(s.name)}" title="Réinitialiser le mot de passe de ${esc(s.name)}">${icon('key-round', 14, 2)} Mot de passe</button></td></tr>`).join('') || '<tr><td colspan="8" class="mute">Aucun élève dans cette classe</td></tr>'}</tbody></table></div></section>`).join('');
+  }
+  // Réinitialise le mot de passe d'un élève (direction ou enseignant de la classe) et affiche l'identifiant provisoire.
+  function wireDashReset(pane) {
+    pane.querySelectorAll('[data-rsx]').forEach(b => b.onclick = async () => {
+      if (!await confirmBox('Réinitialiser le mot de passe', `Un nouveau mot de passe provisoire sera créé pour ${b.dataset.name}. L'ancien ne fonctionnera plus. ${b.dataset.name} devra en choisir un nouveau à la prochaine connexion.`, 'Réinitialiser')) return;
+      try { const r = await api(`/api/users/${b.dataset.rsx}/reset-password`, 'POST'); await credBox('Nouveau mot de passe', [[b.dataset.name, r.login, r.password]]); }
+      catch (x) { if (!x.handled) toast(x.message); }
+    });
   }
   const exportResults = d => download('resultats-cybersafe.csv', [['Classe', 'Niveau', 'Élève', 'Cours terminés', 'Cours au total', 'Score cours (%)', 'Quiz final (%)', 'Points CTF', 'Devoirs (/20)', 'Moyenne générale (/20)'],
     ...d.flatMap(c => c.students.map(s => [c.name, LV[c.level] || c.level, s.name, s.modulesDone, s.modulesTotal, s.avgScore ?? '', s.exam ?? '', s.ctf || 0, s.homework ?? '', s.average ?? '']))]);
@@ -106,7 +128,7 @@
   async function followPane(pane) {
     const d = await api('/api/dashboard');
     pane.innerHTML = metrics(d) + `<div class="toolbar"><h2>Résultats par classe</h2><button class="btn secondary sm" id="exp" ${d.length ? '' : 'disabled'}>${icon('download', 16)} Exporter (CSV)</button></div>` + dashHTML(d);
-    $('#exp').onclick = () => exportResults(d);
+    $('#exp').onclick = () => exportResults(d); wireDashReset(pane);
   }
 
   // Cases à cocher des enseignants (une classe peut en avoir plusieurs).
@@ -352,7 +374,7 @@
     const d = await api('/api/dashboard');
     if (!d.length) { pane.innerHTML = Staff.NO_CLASS(); return; }
     pane.innerHTML = `${metrics(d)}<div class="toolbar"><h2>Résultats par classe</h2><button class="btn secondary sm" id="exp" ${d.length ? '' : 'disabled'}>${icon('download', 16)} Exporter (CSV)</button></div>${dashHTML(d)}`;
-    $('#exp').onclick = () => exportResults(d);
+    $('#exp').onclick = () => exportResults(d); wireDashReset(pane);
   }
 
   window.adminGo = t => adminView(t);

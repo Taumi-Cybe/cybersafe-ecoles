@@ -17,14 +17,14 @@ function createMailer(env, opts = {}) {
   const sent = [];   // derniers messages (tests et diagnostic)
 
   // Gabarit HTML sobre, lisible dans tous les clients de messagerie.
-  const layout = (title, body, cta) => `<!doctype html><html lang="fr"><body style="margin:0;background:#f7f5f2;font-family:Arial,Helvetica,sans-serif;color:#120f0d">
+  const layout = (title, body, cta) => `<!doctype html><html lang="fr"><body style="margin:0;background:#f5f5f5;font-family:Arial,Helvetica,sans-serif;color:#101010">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="padding:28px 12px"><tr><td align="center">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#fff;border:1px solid #e8e3dd;border-radius:14px">
-<tr><td style="padding:22px 28px;border-bottom:3px solid #d9480f;font-weight:bold;font-size:17px">CyberSafe <span style="color:#655d56;font-weight:normal">Écoles</span></td></tr>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#fff;border:1px solid #e4e4e4;border-radius:14px">
+<tr><td style="padding:22px 28px;border-bottom:3px solid #0a0a0a;font-weight:bold;font-size:17px">CyberSafe <span style="color:#5e5e5e;font-weight:normal">Écoles</span></td></tr>
 <tr><td style="padding:26px 28px;font-size:15px;line-height:1.6"><h1 style="font-size:20px;margin:0 0 14px">${esc(title)}</h1>${body}
-${cta ? `<p style="margin:26px 0 8px"><a href="${esc(cta.url)}" style="background:#d9480f;color:#fff;text-decoration:none;padding:12px 22px;border-radius:9px;font-weight:bold;display:inline-block">${esc(cta.label)}</a></p>
-<p style="font-size:12px;color:#655d56;word-break:break-all">Si le bouton ne fonctionne pas, copiez ce lien : ${esc(cta.url)}</p>` : ''}</td></tr>
-<tr><td style="padding:16px 28px;border-top:1px solid #e8e3dd;font-size:12px;color:#655d56">Message automatique envoyé par CyberSafe Écoles. Merci de ne pas y répondre directement.</td></tr>
+${cta ? `<p style="margin:26px 0 8px"><a href="${esc(cta.url)}" style="background:#0a0a0a;color:#fff;text-decoration:none;padding:12px 22px;border-radius:9px;font-weight:bold;display:inline-block">${esc(cta.label)}</a></p>
+<p style="font-size:12px;color:#5e5e5e;word-break:break-all">Si le bouton ne fonctionne pas, copiez ce lien : ${esc(cta.url)}</p>` : ''}</td></tr>
+<tr><td style="padding:16px 28px;border-top:1px solid #e4e4e4;font-size:12px;color:#5e5e5e">Message automatique envoyé par CyberSafe Écoles. Merci de ne pas y répondre directement.</td></tr>
 </table></td></tr></table></body></html>`;
 
   async function send({ to, subject, title, html, text, cta, replyTo }) {
@@ -57,7 +57,7 @@ ${cta ? `<p style="margin:26px 0 8px"><a href="${esc(cta.url)}" style="backgroun
       to, replyTo: q.email, subject: `Nouvelle demande de devis : ${q.org}`, title: 'Nouvelle demande de devis',
       html: `<p><b>${esc(q.org)}</b><br>${esc(q.name)} · <a href="mailto:${esc(q.email)}">${esc(q.email)}</a>${q.phone ? ' · ' + esc(q.phone) : ''}</p>
         <p>Public : ${esc({ lycee: 'lycées', superieur: 'supérieur', mixte: 'les deux' }[q.type] || 'non précisé')}${q.students ? ` · environ ${Number(q.students).toLocaleString('fr-FR')} élèves` : ''}</p>
-        ${q.message ? `<p style="white-space:pre-wrap;background:#f7f5f2;border-radius:8px;padding:12px">${esc(q.message)}</p>` : ''}`,
+        ${q.message ? `<p style="white-space:pre-wrap;background:#f5f5f5;border-radius:8px;padding:12px">${esc(q.message)}</p>` : ''}`,
       text: `${q.org}\n${q.name} · ${q.email}${q.phone ? ' · ' + q.phone : ''}\n${q.message || ''}`,
       cta: { label: 'Voir les demandes', url } }),
     quoteConfirm: (to, q) => send({
