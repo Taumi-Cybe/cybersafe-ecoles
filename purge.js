@@ -32,7 +32,6 @@ function deleteSchool(db, schoolId, { uploadDir } = {}) {
   const users = 'SELECT id FROM users WHERE school_id=?', mods = 'SELECT id FROM modules WHERE school_id=?';
   db.transaction(() => {
     db.prepare(`DELETE FROM course_files WHERE module_id IN (${mods})`).run(sid);
-    db.prepare('DELETE FROM files WHERE school_id=?').run(sid);
     db.prepare(`DELETE FROM class_teachers WHERE class_id IN (SELECT id FROM classes WHERE school_id=?) OR user_id IN (${users})`).run(sid, sid);
     db.prepare(`DELETE FROM assignment_grades WHERE assignment_id IN (SELECT id FROM assignments WHERE school_id=?) OR user_id IN (${users})`).run(sid, sid);
     db.prepare(`DELETE FROM class_modules WHERE class_id IN (SELECT id FROM classes WHERE school_id=?) OR module_id IN (${mods})`).run(sid, sid);
@@ -42,7 +41,9 @@ function deleteSchool(db, schoolId, { uploadDir } = {}) {
     db.prepare(`DELETE FROM progress WHERE user_id IN (${users}) OR module_id IN (${mods})`).run(sid, sid);
     db.prepare(`DELETE FROM questions WHERE module_id IN (${mods})`).run(sid);
     db.prepare('DELETE FROM modules WHERE school_id=?').run(sid);
-    for (const t of ['ctf_state', 'exams', 'appreciations', 'password_resets', 'report_comments', 'grades_history']) db.prepare(`DELETE FROM ${t} WHERE user_id IN (${users})`).run(sid);
+    for (const t of ['ctf_state', 'exams', 'appreciations', 'password_resets', 'report_comments', 'grades_history', 'lab_state', 'lab_reports']) db.prepare(`DELETE FROM ${t} WHERE user_id IN (${users})`).run(sid);
+    // Les fichiers en dernier : rendus de devoirs et comptes rendus de TP y font référence (clés étrangères).
+    db.prepare('DELETE FROM files WHERE school_id=?').run(sid);
     db.prepare('DELETE FROM users WHERE school_id=?').run(sid);
     db.prepare('DELETE FROM classes WHERE school_id=?').run(sid);
     db.prepare('UPDATE orders SET contact_email=NULL WHERE school_id=?').run(sid);
@@ -68,8 +69,12 @@ async function stillPaying(s, stripe) {
 // Passe quotidienne. Renvoie un compte rendu (utile pour les journaux et les tests).
 async function runMaintenance({ db, env = process.env, mailer, stripe, appUrl = '', uploadDir, now = Date.now() }) {
   const out = { warned: [], deleted: [], skipped: [], quotes: 0, resets: 0, files: 0 };
-  // PDF déposés mais rattachés à aucun cours depuis plus de 24 h (cours supprimé, page retirée, dépôt abandonné).
-  const orphans = db.prepare('SELECT id, storage FROM files WHERE created_at < ? AND id NOT IN (SELECT file_id FROM course_files)').all(new Date(now - DAY).toISOString());
+    // Seuls les fichiers réellement orphelins : PDF de cours rattachés à aucun cours, dépôts de devoir jamais validés,
+  // comptes rendus de TP sans élève. Les rendus validés des élèves ne sont JAMAIS effacés ici.
+  const orphans = db.prepare(`SELECT id, storage FROM files WHERE created_at < ? AND (
+      (kind='course' AND id NOT IN (SELECT file_id FROM course_files))
+      OR (kind='submission' AND id NOT IN (SELECT file_id FROM submissions WHERE file_id IS NOT NULL))
+      OR (kind='lab-report' AND id NOT IN (SELECT file_id FROM lab_reports)))`).all(new Date(now - DAY).toISOString());
   for (const f of orphans) {
     db.prepare('DELETE FROM files WHERE id=?').run(f.id);
     if (uploadDir) require('fs').rmSync(require('path').join(uploadDir, f.storage), { force: true });

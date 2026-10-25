@@ -35,11 +35,19 @@ function createApp(opts = {}) {
   const UPLOAD_MAX = Math.max(1, Number(env.UPLOAD_MAX_MB || 20)) * 1048576, UPLOAD_QUOTA = Math.max(10, Number(env.UPLOAD_QUOTA_MB || 1024)) * 1048576;
   const db = opts.db || open(dbFile);
   // Supprime du disque et de la base les fichiers « rendus » liés aux soumissions visées, avant de les effacer.
+  // (la référence est d'abord détachée : clés étrangères actives)
   const rmRenduFiles = (sqlWhere, ...params) => {
     for (const f of db.prepare(`SELECT f.id,f.storage FROM files f WHERE f.kind='submission' AND f.id IN (SELECT file_id FROM submissions WHERE file_id IS NOT NULL AND ${sqlWhere})`).all(...params)) {
       try { require('fs').unlinkSync(require('path').join(uploadDir, f.storage)); } catch {}
+      db.prepare('UPDATE submissions SET file_id=NULL WHERE file_id=?').run(f.id);
       db.prepare('DELETE FROM files WHERE id=?').run(f.id);
     }
+  };
+  // Idem pour les comptes rendus PDF des TP.
+  const rmLabReports = (sqlWhere, ...params) => {
+    const files = db.prepare(`SELECT f.id,f.storage FROM files f WHERE f.kind='lab-report' AND f.id IN (SELECT file_id FROM lab_reports WHERE ${sqlWhere})`).all(...params);
+    db.prepare(`DELETE FROM lab_reports WHERE ${sqlWhere}`).run(...params);
+    for (const f of files) { try { require('fs').unlinkSync(require('path').join(uploadDir, f.storage)); } catch {} db.prepare('DELETE FROM files WHERE id=?').run(f.id); }
   };
   syncContent(db);
   const stripe = opts.stripe !== undefined ? opts.stripe : (env.STRIPE_SECRET_KEY ? new (require('stripe'))(env.STRIPE_SECRET_KEY) : null);
@@ -431,6 +439,8 @@ function createApp(opts = {}) {
       db.prepare('DELETE FROM exams WHERE user_id=?').run(u.id);
       rmRenduFiles('user_id=?', u.id);
       db.prepare('DELETE FROM submissions WHERE user_id=?').run(u.id);
+      rmLabReports('user_id=?', u.id);
+      db.prepare('DELETE FROM lab_state WHERE user_id=?').run(u.id);
       db.prepare('DELETE FROM password_resets WHERE user_id=?').run(u.id);
       db.prepare('DELETE FROM appreciations WHERE user_id=?').run(u.id);
       for (const t of ['assignment_grades', 'report_comments', 'exercise_responses', 'grades_history']) db.prepare(`DELETE FROM ${t} WHERE user_id=?`).run(u.id);
@@ -649,9 +659,10 @@ function createApp(opts = {}) {
     const level = student ? levelOf(req.user.id) : req.school.type;
     if (!level) return res.json({ level: null, labs: [] });
     const st = student ? labState(req.user.id) : null;
+    const reps = new Set(student ? db.prepare('SELECT lab_id FROM lab_reports WHERE user_id=?').all(req.user.id).map(r => r.lab_id) : []);
     const list = labs.LABS.filter(l => l.level === level).map(l => {
       const v = labs.publicView(l, !student);
-      if (student) { const r = st.get(l.id); v.done = !!r; v.score = r ? r.score : null; v.answered = r ? JSON.parse(r.answers) : null; }
+      if (student) { const r = st.get(l.id); v.done = !!r; v.score = r ? r.score : null; v.answered = r ? JSON.parse(r.answers) : null; v.has_report = reps.has(l.id); }
       return v;
     });
     res.json({ level, labs: list });
@@ -662,12 +673,60 @@ function createApp(opts = {}) {
     if (!l || l.level !== level) { res.status(404).json({ error: 'TP introuvable.' }); return null; }
     return l;
   };
+  // Date limite d'un TP donné en devoir à la classe de l'élève (null si le TP n'a pas été donné en devoir).
+  const labDue = (uid, labId) => { const cid = classOf(uid); return (cid && db.prepare("SELECT MAX(due_at) d FROM assignments WHERE class_id=? AND kind='lab' AND ref=?").get(cid, labId)?.d) || null; };
+  const labReport = (uid, labId) => db.prepare('SELECT f.name,f.size,r.submitted_at FROM lab_reports r JOIN files f ON f.id=r.file_id WHERE r.user_id=? AND r.lab_id=?').get(uid, labId) || null;
   app.get('/api/labs/:id', auth(), gate, (req, res) => {
     const l = ownLab(req, res); if (!l) return;
     const teacher = req.user.role !== 'student';
     const v = labs.publicView(l, teacher);
-    if (!teacher) { const r = labState(req.user.id).get(l.id); if (r) { v.done = true; v.score = r.score; v.answered = JSON.parse(r.answers); } }
+    if (!teacher) {
+      const r = labState(req.user.id).get(l.id); if (r) { v.done = true; v.score = r.score; v.answered = JSON.parse(r.answers); }
+      const due = labDue(req.user.id, l.id); v.due_at = due; v.closed = !!(due && Date.parse(due) < Date.now()); v.report = labReport(req.user.id, l.id);
+    }
     res.json(v);
+  });
+  // Compte rendu PDF du TP (avec les captures d'écran demandées). Une seule tentative ; bloqué après la date limite.
+  app.post('/api/labs/:id/report', auth(['student']), gate, express.raw({ type: () => true, limit: UPLOAD_MAX }), (req, res) => {
+    const l = ownLab(req, res); if (!l) return;
+    if (labReport(req.user.id, l.id)) return res.status(409).json({ error: 'Tu as déjà déposé ton compte rendu : une seule tentative est autorisée.' });
+    const due = labDue(req.user.id, l.id);
+    if (due && Date.parse(due) < Date.now()) return res.status(403).json({ error: 'La date limite de ce TP est dépassée : tu ne peux plus déposer ton compte rendu.' });
+    const buf = req.body;
+    if (!Buffer.isBuffer(buf) || !buf.length) return res.status(400).json({ error: 'Envoie ton compte rendu au format PDF.' });
+    if (buf.subarray(0, 4).toString('latin1') !== '%PDF') return res.status(415).json({ error: 'Le compte rendu doit être un fichier PDF (avec tes captures d\'écran à l\'intérieur).' });
+    let name = 'compte-rendu.pdf'; try { name = decodeURIComponent(String(req.get('x-file-name') || name)); } catch {}
+    name = name.replace(/[\u0000-\u001f\\/:*?"<>|]+/g, ' ').trim().slice(0, 150) || 'compte-rendu.pdf';
+    if (!/\.pdf$/i.test(name)) name += '.pdf';
+    const used = db.prepare('SELECT COALESCE(SUM(size),0) n FROM files WHERE school_id=?').get(req.user.school_id).n;
+    if (used + buf.length > UPLOAD_QUOTA) return res.status(413).json({ error: 'Espace de stockage de l\'établissement plein.' });
+    const stored = 'rendus/' + crypto.randomBytes(16).toString('hex') + '.pdf';
+    fs.mkdirSync(path.join(uploadDir, String(req.user.school_id), 'rendus'), { recursive: true });
+    fs.writeFileSync(path.join(uploadDir, String(req.user.school_id), stored), buf, { mode: 0o640 });
+    const now = new Date().toISOString();
+    db.transaction(() => {
+      const fid = Number(db.prepare("INSERT INTO files (school_id,author_id,name,size,sha256,storage,kind,created_at) VALUES (?,?,?,?,?,?,'lab-report',?)")
+        .run(req.user.school_id, req.user.id, name, buf.length, crypto.createHash('sha256').update(buf).digest('hex'), `${req.user.school_id}/${stored}`, now).lastInsertRowid);
+      db.prepare('INSERT INTO lab_reports (user_id,lab_id,file_id,submitted_at) VALUES (?,?,?,?)').run(req.user.id, l.id, fid, now);
+    })();
+    res.json({ name, size: buf.length, submitted_at: now });
+  });
+  // Téléchargement d'un compte rendu : l'élève (le sien) ou un enseignant de sa classe / la direction.
+  app.get('/api/labs/:id/report/:studentId', auth(), gate, (req, res) => {
+    const l = ownLab(req, res); if (!l) return;
+    const sid = Number(req.params.studentId);
+    if (req.user.role === 'student') { if (sid !== req.user.id) return res.status(403).json({ error: 'Accès refusé.' }); }
+    else {
+      const st = db.prepare("SELECT u.class_id FROM users u WHERE u.id=? AND u.role='student' AND u.school_id=?").get(sid, req.user.school_id);
+      if (!st) return res.status(404).json({ error: 'Élève introuvable.' });
+      if (req.user.role === 'teacher' && !(st.class_id && db.prepare('SELECT 1 FROM class_teachers WHERE class_id=? AND user_id=?').get(st.class_id, req.user.id))) return res.status(403).json({ error: 'Cet élève n\'est pas dans une de vos classes.' });
+    }
+    const row = db.prepare('SELECT f.* FROM lab_reports r JOIN files f ON f.id=r.file_id WHERE r.user_id=? AND r.lab_id=?').get(sid, l.id);
+    if (!row) return res.status(404).json({ error: 'Aucun compte rendu déposé.' });
+    const abs = path.resolve(uploadDir, row.storage);
+    if (!abs.startsWith(path.resolve(uploadDir) + path.sep) || !fs.existsSync(abs)) return res.status(404).json({ error: 'Fichier introuvable.' });
+    res.set({ 'Content-Disposition': `attachment; filename="${row.name.replace(/[^\x20-\x7e]/g, '_').replace(/"/g, '')}"; filename*=UTF-8''${encodeURIComponent(row.name)}`, 'Content-Type': 'application/pdf', 'Cache-Control': 'private, max-age=60' });
+    fs.createReadStream(abs).pipe(res);
   });
   app.post('/api/labs/:id/submit', auth(['student']), gate, (req, res) => {
     const l = ownLab(req, res); if (!l) return;
@@ -692,10 +751,12 @@ function createApp(opts = {}) {
       .all(...[req.user.school_id, l.level, req.user.role, req.user.id, ...(cid ? [cid] : [])]).map(c => c.id);
     if (!cls.length) return res.json({ lab_id: l.id, submissions: [] });
     const ph = cls.map(() => '?').join(',');
-    const rows = db.prepare(`SELECT u.id,u.name,u.class_id,s.answers,s.score,s.total,s.submitted_at
+    const rows = db.prepare(`SELECT u.id,u.name,u.class_id,s.answers,s.score,s.total,s.submitted_at,f.name report_name,f.size report_size,r.submitted_at report_at
       FROM users u LEFT JOIN lab_state s ON s.user_id=u.id AND s.lab_id=?
-      WHERE u.role='student' AND u.class_id IN (${ph}) ORDER BY u.name`).all(l.id, ...cls);
-    res.json({ lab_id: l.id, submissions: rows.map(r => ({ id: r.id, name: r.name, class_id: r.class_id, done: !!r.submitted_at, score: r.score, total: r.total, submitted_at: r.submitted_at, answers: r.answers ? JSON.parse(r.answers) : null })) });
+      LEFT JOIN lab_reports r ON r.user_id=u.id AND r.lab_id=? LEFT JOIN files f ON f.id=r.file_id
+      WHERE u.role='student' AND u.class_id IN (${ph}) ORDER BY u.name`).all(l.id, l.id, ...cls);
+    res.json({ lab_id: l.id, submissions: rows.map(r => ({ id: r.id, name: r.name, class_id: r.class_id, done: !!r.submitted_at, score: r.score, total: r.total, submitted_at: r.submitted_at, answers: r.answers ? JSON.parse(r.answers) : null,
+      report: r.report_at ? { name: r.report_name, size: r.report_size, submitted_at: r.report_at } : null })) });
   });
 
   /* ───── Établissement : coordonnées, direction et signature (relevés de notes) ───── */
@@ -767,7 +828,8 @@ function createApp(opts = {}) {
     max_score: a.max_score || 20,
     ref_title: a.kind === 'module' ? (db.prepare('SELECT title FROM modules WHERE id=?').get(Number(a.ref))?.title || '') : a.kind === 'ctf' ? (ctf.byId.get(a.ref)?.title || '') : a.kind === 'lab' ? (labs.byId.get(a.ref)?.title || '') : '' });
   const answerOf = (a, uid) => ['text', 'file'].includes(a.kind) ? (db.prepare('SELECT text FROM submissions WHERE assignment_id=? AND user_id=?').get(a.id, uid)?.text || '') : undefined;
-  const renduFile = (a, uid) => db.prepare('SELECT f.name,f.size FROM submissions s JOIN files f ON f.id=s.file_id WHERE s.assignment_id=? AND s.user_id=?').get(a.id, uid) || null;
+  const renduFile = (a, uid) => a.kind === 'lab' ? (db.prepare('SELECT f.name,f.size FROM lab_reports r JOIN files f ON f.id=r.file_id WHERE r.user_id=? AND r.lab_id=?').get(uid, a.ref) || null)
+    : (db.prepare('SELECT f.name,f.size FROM submissions s JOIN files f ON f.id=s.file_id WHERE s.assignment_id=? AND s.user_id=?').get(a.id, uid) || null);
   const studentView = (a, uid) => { const file = renduFile(a, uid); return { ...assignmentOut(a), ...report.assignmentStatus(db, a, uid), answer: answerOf(a, uid), file, submitted: !!hasRendu(a.id, uid), closed: Date.parse(a.due_at) < Date.now(), grade: report.assignmentGrade(db, a, uid) }; };
   const myAssignment = (req, id) => db.prepare('SELECT a.*, c.name class_name FROM assignments a JOIN classes c ON c.id=a.class_id WHERE a.id=? AND a.class_id=?').get(Number(id), classOf(req.user.id) || -1);
   app.get('/api/assignments', auth(), gate, (req, res) => {
@@ -883,7 +945,8 @@ function createApp(opts = {}) {
     if (!a) return res.status(404).json({ error: 'Devoir introuvable.' });
     const sid = Number(req.params.studentId);
     if (req.user.role === 'student' && sid !== req.user.id) return res.status(403).json({ error: 'Accès refusé.' });
-    const row = db.prepare('SELECT f.* FROM submissions s JOIN files f ON f.id=s.file_id WHERE s.assignment_id=? AND s.user_id=?').get(a.id, sid);
+    const row = a.kind === 'lab' ? db.prepare('SELECT f.* FROM lab_reports r JOIN files f ON f.id=r.file_id WHERE r.user_id=? AND r.lab_id=?').get(sid, a.ref)
+      : db.prepare('SELECT f.* FROM submissions s JOIN files f ON f.id=s.file_id WHERE s.assignment_id=? AND s.user_id=?').get(a.id, sid);
     if (!row) return res.status(404).json({ error: 'Aucun fichier rendu.' });
     const abs = path.join(uploadDir, row.storage);
     if (!abs.startsWith(path.resolve(uploadDir) + path.sep) || !fs.existsSync(abs)) return res.status(404).json({ error: 'Fichier introuvable.' });

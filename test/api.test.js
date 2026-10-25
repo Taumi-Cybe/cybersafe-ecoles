@@ -1260,3 +1260,64 @@ test('rendu : date limite bloquante, tentative unique, dépôt de fichier, mot d
     assert.ok(ctx.db.prepare('SELECT 1 FROM password_resets WHERE user_id=?').get(stu.id), 'jeton de réinitialisation créé pour l\'élève');
   } finally { ctx.close(); }
 });
+
+test('TP : compte rendu PDF déposé dans le TP, tentative unique, date limite, accès enseignant, suppressions', async () => {
+  const ctx = boot(); const PDF = Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.alloc(300, 32)]);
+  const { runMaintenance, deleteSchool } = require('../purge');
+  try {
+    const { admin, schoolId } = await school(ctx, 'cr', 'superieur');
+    ctx.db.prepare("UPDATE schools SET status='active', plan='ecole', period_end=? WHERE id=?").run(new Date(Date.now() + 1e10).toISOString(), schoolId);
+    const teacher = (await admin.post('/api/users', { role: 'teacher', name: 'Prof', email: 'prof-cr' })).data;
+    const other = (await admin.post('/api/users', { role: 'teacher', name: 'Autre prof', email: 'autre-cr' })).data;
+    const cls = (await admin.post('/api/classes', { name: 'BUT 2', level: 'superieur', teacher_id: teacher.id })).data;
+    const stu = (await admin.post('/api/users', { role: 'student', name: 'Eva', email: 'eva-cr', class_id: cls.id })).data;
+    const stu2 = (await admin.post('/api/users', { role: 'student', name: 'Ilan', email: 'ilan-cr', class_id: cls.id })).data;
+    const login = async (email, password) => { const c = ctx.client(); await c.post('/api/login', { email, password }); return c; };
+    const sc = await login('eva-cr', stu.password), sc2 = await login('ilan-cr', stu2.password), tc = await login('prof-cr', teacher.password), oc = await login('autre-cr', other.password);
+    const lab = 'tp-s-nmap', lab2 = 'tp-s-dig', lab3 = 'tp-s-ssh';
+
+    // le TP annonce un espace de dépôt vide
+    let v = (await sc.get(`/api/labs/${lab}`)).data;
+    assert.equal(v.report, null); assert.equal(v.closed, false);
+    // dépôt du PDF
+    const up = await sc.postRaw(`/api/labs/${lab}/report`, PDF, { 'Content-Type': 'application/pdf', 'x-file-name': encodeURIComponent('compte-rendu nmap.pdf') });
+    assert.equal(up.status, 200); assert.equal(up.data.name, 'compte-rendu nmap.pdf');
+    v = (await sc.get(`/api/labs/${lab}`)).data; assert.ok(v.report && v.report.size === PDF.length);
+    assert.ok((await sc.get('/api/labs')).data.labs.find(l => l.id === lab).has_report);
+    // une seule tentative
+    assert.equal((await sc.postRaw(`/api/labs/${lab}/report`, PDF, { 'Content-Type': 'application/pdf', 'x-file-name': 'bis.pdf' })).status, 409);
+    // PDF uniquement
+    assert.equal((await sc.postRaw(`/api/labs/${lab2}/report`, Buffer.from('\x89PNG....'), { 'Content-Type': 'image/png', 'x-file-name': 'capture.png' })).status, 415);
+    // téléchargement : l'élève (le sien), l'enseignant de la classe, la direction ; pas un autre élève ni un autre enseignant
+    const mine = await sc.getRaw(`/api/labs/${lab}/report/${stu.id}`); assert.equal(mine.status, 200); assert.equal(mine.body.subarray(0, 4).toString(), '%PDF');
+    assert.equal((await sc2.getRaw(`/api/labs/${lab}/report/${stu.id}`)).status, 403);
+    assert.equal((await tc.getRaw(`/api/labs/${lab}/report/${stu.id}`)).status, 200);
+    assert.equal((await admin.getRaw(`/api/labs/${lab}/report/${stu.id}`)).status, 200);
+    assert.equal((await oc.getRaw(`/api/labs/${lab}/report/${stu.id}`)).status, 403);
+    // l'enseignant voit les comptes rendus dans les copies du TP
+    const subs = (await tc.get(`/api/labs/${lab}/submissions?class_id=${cls.id}`)).data.submissions;
+    assert.equal(subs.find(s => s.id === stu.id).report.name, 'compte-rendu nmap.pdf'); assert.equal(subs.find(s => s.id === stu2.id).report, null);
+    // TP donné en devoir : le compte rendu apparaît comme fichier rendu ; date limite dépassée → dépôt refusé
+    const past = new Date(Date.now() - 864e5).toISOString(), future = new Date(Date.now() + 864e5).toISOString();
+    const a = (await tc.post('/api/assignments', { class_id: cls.id, kind: 'lab', ref: lab, title: 'TP Nmap', due_at: future })).data;
+    assert.equal((await tc.get(`/api/assignments/${a.id}`)).data.students.find(s => s.id === stu.id).file.name, 'compte-rendu nmap.pdf');
+    assert.equal((await tc.getRaw(`/api/assignments/${a.id}/file/${stu.id}`)).status, 200);
+    await tc.post('/api/assignments', { class_id: cls.id, kind: 'lab', ref: lab3, title: 'TP SSH', due_at: past });
+    assert.ok((await sc.get(`/api/labs/${lab3}`)).data.closed);
+    assert.equal((await sc.postRaw(`/api/labs/${lab3}/report`, PDF, { 'Content-Type': 'application/pdf', 'x-file-name': 'ssh.pdf' })).status, 403);
+    // la maintenance quotidienne ne supprime pas les rendus validés, même anciens
+    ctx.db.prepare("UPDATE files SET created_at='2020-01-01T00:00:00.000Z'").run();
+    await runMaintenance({ db: ctx.db, env: { AUTO_PURGE: 'off' }, uploadDir: ctx.app.locals.uploadDir });
+    assert.equal((await tc.getRaw(`/api/labs/${lab}/report/${stu.id}`)).status, 200, 'compte rendu conservé');
+    // suppression d'un élève qui a fait un TP et déposé un compte rendu
+    await sc2.post(`/api/labs/${lab}/submit`, { answers: { 0: 4 } });
+    await sc2.postRaw(`/api/labs/${lab}/report`, PDF, { 'Content-Type': 'application/pdf', 'x-file-name': 'ilan.pdf' });
+    assert.equal((await admin.del(`/api/users/${stu2.id}`)).status, 200);
+    assert.equal(ctx.db.prepare('SELECT COUNT(*) n FROM lab_reports WHERE user_id=?').get(stu2.id).n, 0);
+    // suppression complète de l'établissement (données de TP et fichiers compris)
+    await sc.post(`/api/labs/${lab}/submit`, { answers: { 0: 4 } });
+    deleteSchool(ctx.db, schoolId, {});
+    assert.equal(ctx.db.prepare('SELECT COUNT(*) n FROM lab_reports').get().n, 0);
+    assert.equal(ctx.db.prepare('SELECT COUNT(*) n FROM files WHERE school_id=?').get(schoolId).n, 0);
+  } finally { ctx.close(); }
+});
