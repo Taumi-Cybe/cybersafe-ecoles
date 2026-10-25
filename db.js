@@ -48,6 +48,11 @@ CREATE TABLE IF NOT EXISTS lab_state (
   answers TEXT NOT NULL, score INTEGER NOT NULL, total INTEGER NOT NULL,
   submitted_at TEXT NOT NULL, PRIMARY KEY(user_id, lab_id)
 );
+-- Compte rendu PDF d'un TP (captures d'écran demandées) : un seul par élève et par TP.
+CREATE TABLE IF NOT EXISTS lab_reports (
+  user_id INTEGER NOT NULL REFERENCES users(id), lab_id TEXT NOT NULL, file_id INTEGER NOT NULL REFERENCES files(id),
+  submitted_at TEXT NOT NULL, PRIMARY KEY(user_id, lab_id)
+);
 CREATE TABLE IF NOT EXISTS appreciations (
   user_id INTEGER PRIMARY KEY REFERENCES users(id), text TEXT NOT NULL, author_id INTEGER, updated_at TEXT DEFAULT CURRENT_TIMESTAMP
 );

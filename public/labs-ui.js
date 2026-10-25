@@ -11,14 +11,14 @@
   const lv = n => `<span class="tp-lv" title="Niveau ${n} · ${NIV[n] ? NIV[n][0] : ''}" aria-label="Niveau ${n} sur 3">${[1, 2, 3].map(i => `<i class="${i <= n ? 'on' : ''}"></i>`).join('')}<b>Niveau ${n}</b></span>`;
   const meta = l => `<div class="tp-meta">${lv(l.niveau || 1)}<span class="tp-tool">${icon('wrench', 14)} ${esc(l.tool)}</span><span>${icon('clock', 14)} ~${l.duration} min</span><span class="tag">${esc(l.category)}</span></div>`;
 
-  function statement(l) {
+  function statement(l, o = {}) {
     return `${meta(l)}<p class="tp-sum">${esc(l.summary)}</p>
       <div class="tp-body">${md(l.intro)}</div>
       ${l.material && l.material.length ? `<div class="tp-box"><b>${icon('wrench', 15)} Matériel</b><ul>${l.material.map(m => `<li>${md(m).replace(/^<p>|<\/p>$/g, '')}</li>`).join('')}</ul></div>` : ''}
       ${files(l)}
       ${(l.figures || []).map(fig).join('')}
       <div class="tp-steps"><b>${icon('scroll-text', 15)} Déroulé du TP</b><ol>${l.steps.map(s => `<li>${md(s.replace(/^\s*\d+\.\s+/, '')).replace(/^<p>|<\/p>$/g, '')}</li>`).join('')}</ol></div>
-      ${l.deliverable ? `<div class="tp-box tp-deliv"><b>${icon('flag', 15)} À rendre</b><div>${md(l.deliverable)}</div></div>` : ''}`;
+      ${l.deliverable && !o.noDeliv ? `<div class="tp-box tp-deliv"><b>${icon('flag', 15)} À rendre</b><div>${md(l.deliverable)}</div></div>` : ''}`;
   }
 
   /* ═══════════ Élève ═══════════ */
@@ -31,7 +31,7 @@
         <span class="tp-ctop">${lv(l.niveau || 1)}<span class="mute">${icon('clock', 13)} ~${l.duration} min</span></span>
         <span class="tp-tool">${icon('wrench', 14)} ${esc(l.tool)}</span>
         <h3>${esc((t => t.charAt(0).toUpperCase() + t.slice(1))(l.title.replace(/^TP : /, '')))}</h3><p>${esc(l.summary)}</p>
-        <span class="tp-foot">${l.done ? `<span class="done-pill">${icon('check', 14)} Fait · ${l.score}/${l.questions.length}</span>` : `<span class="mute">${l.questions.length} questions</span>`}${icon('arrow-right', 16)}</span>
+        <span class="tp-foot"><span class="tp-fl">${l.done ? `<span class="done-pill">${icon('check', 14)} Fait · ${l.score}/${l.questions.length}</span>` : `<span class="mute">${l.questions.length} questions</span>`}${l.has_report ? `<span class="cr-pill" title="Compte rendu déposé">${icon('file-text', 13)} CR</span>` : ''}</span>${icon('arrow-right', 16)}</span>
       </button>`;
     const draw = () => {
       const shown = levels.filter(n => !filt || n === filt);
@@ -52,7 +52,8 @@
     scrollTo(0, 0);
     const answered = l.answered || {};
     pane.innerHTML = `<button class="btn secondary sm" id="tpback">${icon('arrow-left', 16)} Tous les TP</button>
-      <article class="tp-detail"><h2>${esc(l.title)}</h2>${statement(l)}
+      <article class="tp-detail"><h2>${esc(l.title)}</h2>${statement(l, { noDeliv: true })}
+      <section class="tp-rendu" id="tprendu"></section>
       <form id="tpf" class="tp-quiz ${l.done ? 'locked' : ''}"><h3>${icon('scroll-text', 16)} Questions</h3>
         ${!l.done ? `<p class="note">${icon('lock', 13)} Une seule tentative : vérifie tes réponses avant de valider.</p>` : ''}
         ${l.questions.map((q, i) => questionField(q, i, answered[i])).join('')}
@@ -61,6 +62,7 @@
         ${l.done ? '' : '<button class="btn" type="submit">Valider mes réponses</button>'}
       </form></article>`;
     pane.querySelector('#tpback').onclick = () => studentPane(pane);
+    reportSection(pane.querySelector('#tprendu'), l);
     const f = pane.querySelector('#tpf');
     if (l.done) { f.querySelectorAll('input,textarea').forEach(el => el.disabled = true); return; }
     f.onsubmit = async e => {
@@ -77,6 +79,44 @@
         toast('Réponses enregistrées.');
         pane.querySelector('#tpresult').scrollIntoView({ behavior: U() && U().reduceMotion() ? 'auto' : 'smooth', block: 'center' });
       } catch (x) { if (!x.handled) pane.querySelector('#tperr').textContent = x.message; }
+    };
+  }
+  const fmtSize = n => n < 1048576 ? Math.max(1, Math.round(n / 1024)) + ' Ko' : (n / 1048576).toFixed(1).replace('.', ',') + ' Mo';
+  const fmtWhen = d => new Date(d).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }) + ' à ' + new Date(d).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+  async function uploadReport(id, file) {
+    const r = await fetch(`/api/labs/${id}/report`, { method: 'POST', headers: { 'Content-Type': 'application/pdf', 'X-File-Name': encodeURIComponent(file.name) }, body: file });
+    const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || 'Dépôt impossible.'); return d;
+  }
+  // « Mon compte rendu » : le PDF avec les captures d'écran demandées dans le TP. Une seule tentative.
+  function reportSection(box, l) {
+    const head = `<h3>${icon('file-text', 17)} Mon compte rendu</h3>
+      ${l.deliverable ? `<div class="tp-deliv-txt"><b>À rendre :</b> ${md(l.deliverable).replace(/^<p>|<\/p>$/g, '')}</div>` : ''}
+      <p class="tp-cr-how">${icon('scroll-text', 14)} Dans un seul PDF : une <b>capture d'écran pour chaque étape</b> du déroulé (avec une phrase d'explication), puis ce qui est demandé ci-dessus.</p>
+      ${l.due_at ? `<p class="tp-due ${l.closed ? 'over' : ''}">${icon('clock', 14)} À déposer avant le <b>${fmtWhen(l.due_at)}</b></p>` : ''}`;
+    if (l.report) {
+      box.innerHTML = `${head}<div class="tp-cr ok"><span class="tp-cr-k">${icon('check', 15)} Compte rendu déposé · ${fmtWhen(l.report.submitted_at)}</span>
+        <a class="rendu-file" href="/api/labs/${l.id}/report/${me.id}" download>${icon('file-text', 16)} <b>${esc(l.report.name)}</b> <small>${fmtSize(l.report.size)}</small></a>
+        <p class="note">${icon('lock', 13)} Une seule tentative : ton compte rendu est définitif. Ton enseignant peut le télécharger.</p></div>`;
+      return;
+    }
+    if (l.closed) { box.innerHTML = `${head}<div class="tp-cr over">${icon('lock', 15)} <b>Date limite dépassée.</b> Tu ne peux plus déposer de compte rendu pour ce TP.</div>`; return; }
+    box.innerHTML = `${head}
+      <label class="hw-drop tp-drop"><input type="file" accept="application/pdf,.pdf" hidden>
+        <span class="drop-ic">${icon('file-text', 22)}</span><span><b class="drop-t">Choisir mon PDF</b> <span class="drop-name mute">— compte rendu avec tes captures d'écran</span></span></label>
+      <p class="note">${icon('lock', 13)} Une seule tentative : vérifie que toutes les captures demandées sont dans ton PDF avant de le déposer. Format PDF uniquement, 20 Mo maximum.</p>
+      <div class="err" role="alert"></div>
+      <button class="btn" type="button" disabled>${icon('check', 16)} Déposer mon compte rendu</button>`;
+    const inp = box.querySelector('input'), btn = box.querySelector('button'), err = box.querySelector('.err');
+    inp.onchange = () => { const f = inp.files[0]; err.textContent = '';
+      if (f && !/\.pdf$/i.test(f.name)) { err.textContent = 'Choisis un fichier PDF.'; inp.value = ''; }
+      box.querySelector('.drop-name').textContent = inp.files[0] ? `— ${inp.files[0].name} (${fmtSize(inp.files[0].size)})` : "— compte rendu avec tes captures d'écran";
+      box.querySelector('.drop-t').textContent = inp.files[0] ? 'PDF sélectionné' : 'Choisir mon PDF'; btn.disabled = !inp.files[0]; };
+    btn.onclick = async () => {
+      const f = inp.files[0]; if (!f) return;
+      if (!confirm('Déposer « ' + f.name + ' » ? Une seule tentative : tu ne pourras plus le remplacer.')) return;
+      btn.disabled = true; err.textContent = '';
+      try { l.report = await uploadReport(l.id, f); reportSection(box, l); toast('Compte rendu déposé.'); }
+      catch (x) { err.textContent = x.message; btn.disabled = false; }
     };
   }
   function questionField(q, i, prev) {
@@ -115,8 +155,8 @@
       const box = pane.querySelector('#subs-' + id); box.innerHTML = '<div class="loading" aria-busy="true"></div>';
       try {
         const { submissions } = await api('/api/labs/' + id + '/submissions' + (cid ? '?class_id=' + cid : ''));
-        box.innerHTML = submissions.length ? `<table class="tbl"><thead><tr><th>Élève</th><th>État</th><th>Score</th><th>Rendu le</th></tr></thead><tbody>${submissions.map(s =>
-          `<tr><td>${esc(s.name)}</td><td>${s.done ? `<span class="done-pill sm">${icon('check', 13)} Fait</span>` : '<span class="mute">—</span>'}</td><td>${s.done ? `${s.score}/${s.total}` : '–'}</td><td class="mute">${s.submitted_at ? new Date(s.submitted_at).toLocaleDateString('fr-FR') : '–'}</td></tr>`).join('')}</tbody></table>`
+        box.innerHTML = submissions.length ? `<table class="tbl"><thead><tr><th>Élève</th><th>Questions</th><th>Score</th><th>Rendu le</th><th>Compte rendu (PDF)</th></tr></thead><tbody>${submissions.map(s =>
+          `<tr><td>${esc(s.name)}</td><td>${s.done ? `<span class="done-pill sm">${icon('check', 13)} Fait</span>` : '<span class="mute">—</span>'}</td><td>${s.done ? `${s.score}/${s.total}` : '–'}</td><td class="mute">${s.submitted_at ? new Date(s.submitted_at).toLocaleDateString('fr-FR') : '–'}</td><td>${s.report ? `<a class="rendu-file sm" href="/api/labs/${id}/report/${s.id}" download>${icon('download', 14)} ${esc(s.report.name)}</a> <small class="mute">${new Date(s.report.submitted_at).toLocaleDateString('fr-FR')}</small>` : '<span class="mute">Non déposé</span>'}</td></tr>`).join('')}</tbody></table>`
           : '<div class="empty">Aucun élève dans cette classe.</div>';
       } catch (x) { if (!x.handled) box.innerHTML = `<div class="empty">${esc(x.message)}</div>`; }
     });
