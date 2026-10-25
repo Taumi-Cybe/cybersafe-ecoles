@@ -7,7 +7,9 @@
   const fig = f => window.Play ? Play.schema({ type: 'img', src: f.src, caption: f.caption, alt: f.caption }) : '';
   const files = l => (l.files && l.files.length) ? `<div class="tp-files"><b>${icon('download', 15)} Données du TP</b>${l.files.map(f =>
     `<a class="tp-file" href="${esc(f.src)}" download><span>${icon('download', 16)} ${esc(f.name)}</span><small>${esc(f.desc || '')}</small></a>`).join('')}</div>` : '';
-  const meta = l => `<div class="tp-meta"><span class="tp-tool">${icon('wrench', 14)} ${esc(l.tool)}</span><span>${icon('clock', 14)} ~${l.duration} min</span><span class="tag">${esc(l.category)}</span></div>`;
+  const NIV = { 1: ['Découverte', 'Premiers pas guidés : observer, lire, comprendre.'], 2: ['Intermédiaire', 'Configurer, analyser et corriger sur de vrais outils.'], 3: ['Avancé', 'Architectures, détection et investigation.'] };
+  const lv = n => `<span class="tp-lv" title="Niveau ${n} · ${NIV[n] ? NIV[n][0] : ''}" aria-label="Niveau ${n} sur 3">${[1, 2, 3].map(i => `<i class="${i <= n ? 'on' : ''}"></i>`).join('')}<b>Niveau ${n}</b></span>`;
+  const meta = l => `<div class="tp-meta">${lv(l.niveau || 1)}<span class="tp-tool">${icon('wrench', 14)} ${esc(l.tool)}</span><span>${icon('clock', 14)} ~${l.duration} min</span><span class="tag">${esc(l.category)}</span></div>`;
 
   function statement(l) {
     return `${meta(l)}<p class="tp-sum">${esc(l.summary)}</p>
@@ -15,21 +17,35 @@
       ${l.material && l.material.length ? `<div class="tp-box"><b>${icon('wrench', 15)} Matériel</b><ul>${l.material.map(m => `<li>${md(m).replace(/^<p>|<\/p>$/g, '')}</li>`).join('')}</ul></div>` : ''}
       ${files(l)}
       ${(l.figures || []).map(fig).join('')}
-      <div class="tp-steps"><b>${icon('scroll-text', 15)} Déroulé du TP</b><ol>${l.steps.map(s => `<li>${md(s).replace(/^<p>|<\/p>$/g, '')}</li>`).join('')}</ol></div>
+      <div class="tp-steps"><b>${icon('scroll-text', 15)} Déroulé du TP</b><ol>${l.steps.map(s => `<li>${md(s.replace(/^\s*\d+\.\s+/, '')).replace(/^<p>|<\/p>$/g, '')}</li>`).join('')}</ol></div>
       ${l.deliverable ? `<div class="tp-box tp-deliv"><b>${icon('flag', 15)} À rendre</b><div>${md(l.deliverable)}</div></div>` : ''}`;
   }
 
   /* ═══════════ Élève ═══════════ */
+  let filt = 0;   // 0 = tous les niveaux
   async function studentPane(pane) {
     const { labs } = await api('/api/labs');
     if (!labs || !labs.length) { pane.innerHTML = '<div class="empty">Aucun TP pour ton niveau pour le moment.</div>'; return; }
-    pane.innerHTML = `<p class="pane-intro">Des travaux pratiques sur de vrais outils (Wireshark, Packet Tracer, machines virtuelles…). Tu télécharges les données, tu réalises le TP, puis tu réponds aux questions. <b>Le corrigé n'est visible que par tes enseignants.</b></p>
-      <div class="tp-grid">${labs.map(l => `<button class="tp-card" data-tp="${l.id}">
+    const levels = [1, 2, 3].filter(n => labs.some(l => (l.niveau || 1) === n)), done = labs.filter(l => l.done).length;
+    const card = l => `<button class="tp-card ${l.done ? 'is-done' : ''}" data-tp="${l.id}">
+        <span class="tp-ctop">${lv(l.niveau || 1)}<span class="mute">${icon('clock', 13)} ~${l.duration} min</span></span>
         <span class="tp-tool">${icon('wrench', 14)} ${esc(l.tool)}</span>
-        <h3>${esc(l.title)}</h3><p>${esc(l.summary)}</p>
-        <span class="tp-foot">${l.done ? `<span class="done-pill">${icon('check', 14)} Fait · ${l.score}/${l.questions.length}</span>` : `<span class="mute">${l.questions.length} questions · ~${l.duration} min</span>`}${icon('arrow-right', 16)}</span>
-      </button>`).join('')}</div>`;
-    pane.querySelectorAll('[data-tp]').forEach(b => b.onclick = () => openStudent(pane, b.dataset.tp));
+        <h3>${esc((t => t.charAt(0).toUpperCase() + t.slice(1))(l.title.replace(/^TP : /, '')))}</h3><p>${esc(l.summary)}</p>
+        <span class="tp-foot">${l.done ? `<span class="done-pill">${icon('check', 14)} Fait · ${l.score}/${l.questions.length}</span>` : `<span class="mute">${l.questions.length} questions</span>`}${icon('arrow-right', 16)}</span>
+      </button>`;
+    const draw = () => {
+      const shown = levels.filter(n => !filt || n === filt);
+      pane.querySelector('#tpz').innerHTML = shown.map(n => { const list = labs.filter(l => (l.niveau || 1) === n), d = list.filter(l => l.done).length;
+        return `<section class="tp-sec"><header class="tp-sh"><span class="tp-sn">${n}</span><div><h3>Niveau ${n} · ${NIV[n][0]}</h3><p>${NIV[n][1]}</p></div><span class="tp-sc">${d} / ${list.length} faits</span></header>
+          <div class="tp-grid">${list.map(card).join('')}</div></section>`; }).join('');
+      pane.querySelectorAll('[data-tp]').forEach(b => b.onclick = () => openStudent(pane, b.dataset.tp));
+      pane.querySelectorAll('[data-lvf]').forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.lvf === filt)));
+    };
+    pane.innerHTML = `<p class="pane-intro">Des travaux pratiques sur de vrais outils (Wireshark, Nmap, Debian, Nginx, Docker…), rangés en trois niveaux. Tu télécharges les données, tu réalises le TP, puis tu réponds aux questions. <b>Le corrigé n'est visible que par tes enseignants.</b></p>
+      <div class="tp-filters" role="group" aria-label="Filtrer par niveau"><button class="chip-btn" data-lvf="0">Tous <small>${labs.length}</small></button>${levels.map(n => `<button class="chip-btn" data-lvf="${n}">Niveau ${n} · ${NIV[n][0]} <small>${labs.filter(l => (l.niveau || 1) === n).length}</small></button>`).join('')}<span class="tp-prog mute">${done} / ${labs.length} TP faits</span></div>
+      <div id="tpz"></div>`;
+    pane.querySelectorAll('[data-lvf]').forEach(b => b.onclick = () => { filt = +b.dataset.lvf; draw(); });
+    draw();
   }
   async function openStudent(pane, id) {
     const l = await api('/api/labs/' + id);
@@ -84,7 +100,8 @@
     const [{ labs }, classes] = await Promise.all([api('/api/labs'), (classesLoader ? classesLoader() : api('/api/classes'))]);
     if (!labs || !labs.length) { pane.innerHTML = '<div class="empty">Aucun TP pour ce niveau.</div>'; return; }
     pane.innerHTML = `<p class="pane-intro">Les travaux pratiques proposés aux élèves, avec le <b>corrigé</b> et les <b>réponses attendues</b> (visibles ici uniquement). Vous pouvez donner un TP en devoir depuis l'onglet Devoirs, et suivre les copies de chaque classe.</p>
-      <div class="tp-tlist">${labs.map(l => `<details class="tp-tcard"><summary><span class="tp-tool">${icon('wrench', 14)} ${esc(l.tool)}</span><b>${esc(l.title)}</b><span class="tag">${esc(l.category)}</span></summary>
+      ${[1, 2, 3].filter(n => labs.some(l => (l.niveau || 1) === n)).map(n => `<h3 class="tp-th">Niveau ${n} · ${NIV[n][0]} <small class="mute">${labs.filter(l => (l.niveau || 1) === n).length} TP — ${NIV[n][1]}</small></h3>
+      <div class="tp-tlist">${labs.filter(l => (l.niveau || 1) === n).map(l => `<details class="tp-tcard"><summary>${lv(l.niveau || 1)}<span class="tp-tool">${icon('wrench', 14)} ${esc(l.tool)}</span><b>${esc(l.title)}</b><span class="tag">${esc(l.category)}</span></summary>
         <div class="tp-tbody">
           ${statement(l)}
           <div class="tp-corr"><h4>${icon('scroll-text', 15)} Réponses attendues</h4><ol>${l.questions.map(q => `<li><b>${esc(q.q)}</b><br>${answerLine(q)}${q.solution ? `<div class="tp-sol">${md(q.solution)}</div>` : ''}</li>`).join('')}</ol></div>
@@ -92,7 +109,7 @@
           <div class="tp-subs"><h4>${icon('users', 15)} Copies des élèves</h4>
             <div class="tp-subctrl">${classes && classes.length ? `<select data-cls="${l.id}">${classes.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select>` : ''}<button class="btn secondary sm" data-subs="${l.id}">Afficher les copies</button></div>
             <div class="tp-subres" id="subs-${l.id}"></div></div>
-        </div></details>`).join('')}</div>`;
+        </div></details>`).join('')}</div>`).join('')}`;
     pane.querySelectorAll('[data-subs]').forEach(b => b.onclick = async () => {
       const id = b.dataset.subs, sel = pane.querySelector(`[data-cls="${id}"]`), cid = sel ? sel.value : '';
       const box = pane.querySelector('#subs-' + id); box.innerHTML = '<div class="loading" aria-busy="true"></div>';

@@ -1,0 +1,17 @@
+ZAP Scanning Report — scan de base (passif) de http://192.168.56.10 (application du labo)
+Généré le 24 oct. 2026
+
+Résumé des alertes
+Niveau de risque     Nombre d'alertes
+High                 0
+Medium               2
+Low                  3
+Informational        1
+
+Alertes
+[Medium] Content Security Policy (CSP) Header Not Set — 6 instances
+[Medium] Missing Anti-clickjacking Header — 6 instances
+[Low] Cookie without SameSite Attribute — 2 instances (cookie : session)
+[Low] Server Leaks Version Information via "Server" HTTP Response Header Field — 9 instances (Server: nginx/1.22.1)
+[Low] Strict-Transport-Security Header Not Set — 9 instances
+[Informational] Modern Web Application — 1 instance

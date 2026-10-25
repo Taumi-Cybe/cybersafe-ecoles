@@ -1,0 +1,28 @@
+$ openssl x509 -in intranet.crt -noout -text
+Certificate:
+    Data:
+        Version: 3 (0x2)
+        Serial Number: 4f:1c:2a:90:7e:33:01:aa
+        Signature Algorithm: sha256WithRSAEncryption
+        Issuer: C = FR, O = CyberSafe Lab, CN = CyberSafe Lab CA
+        Validity
+            Not Before: Oct  1 00:00:00 2026 GMT
+            Not After : Dec 30 23:59:59 2026 GMT
+        Subject: C = FR, O = Lycee Jean Moulin, CN = intranet.lycee.example
+        Subject Public Key Info:
+            Public Key Algorithm: rsaEncryption
+                Public-Key: (2048 bit)
+        X509v3 extensions:
+            X509v3 Subject Alternative Name:
+                DNS:intranet.lycee.example, DNS:www.intranet.lycee.example
+            X509v3 Basic Constraints: critical
+                CA:FALSE
+            X509v3 Extended Key Usage:
+                TLS Web Server Authentication
+
+$ openssl s_client -connect intranet.lycee.example:443 -servername intranet.lycee.example </dev/null
+...
+New, TLSv1.3, Cipher is TLS_AES_256_GCM_SHA384
+Server public key is 2048 bit
+...
+Verify return code: 19 (self-signed certificate in certificate chain)

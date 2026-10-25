@@ -1,0 +1,3 @@
+$ sudo crontab -u deploy -l
+# m h  dom mon dow   command
+*/5 * * * * /tmp/.maj.sh

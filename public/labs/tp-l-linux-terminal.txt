@@ -1,0 +1,20 @@
+# Transcription d'un terminal Debian 12 (machine virtuelle du lycée)
+eleve@debian:~$ pwd
+/home/eleve
+eleve@debian:~$ whoami
+eleve
+eleve@debian:~$ ls -l
+total 20
+-rw-r--r-- 1 eleve eleve  812 oct. 12 10:04 notes.txt
+-rw-rw-rw- 1 eleve eleve   64 oct. 12 10:05 partage.txt
+drwxr-xr-x 2 eleve eleve 4096 oct. 12 10:06 photos
+-rwxr-xr-x 1 eleve eleve  230 oct. 12 10:07 sauvegarde.sh
+-rw------- 1 eleve eleve  128 oct. 12 10:08 secret.txt
+eleve@debian:~$ cat sauvegarde.sh
+#!/bin/bash
+# Copie le dossier photos dans une archive datée
+tar -czf "photos-$(date +%F).tar.gz" photos/
+eleve@debian:~$ ls -l /etc/shadow
+-rw-r----- 1 root shadow 1203 sept. 30 08:12 /etc/shadow
+eleve@debian:~$ cat /etc/shadow
+cat: /etc/shadow: Permission non accordée

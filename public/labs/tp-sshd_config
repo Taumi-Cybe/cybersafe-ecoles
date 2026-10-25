@@ -1,0 +1,17 @@
+# /etc/ssh/sshd_config — serveur debian-web (configuration à durcir)
+Include /etc/ssh/sshd_config.d/*.conf
+Port 22
+#ListenAddress 0.0.0.0
+PermitRootLogin yes
+PubkeyAuthentication yes
+PasswordAuthentication yes
+PermitEmptyPasswords no
+KbdInteractiveAuthentication no
+MaxAuthTries 10
+LoginGraceTime 2m
+X11Forwarding yes
+ClientAliveInterval 0
+UsePAM yes
+PrintMotd no
+AcceptEnv LANG LC_*
+Subsystem sftp /usr/lib/openssh/sftp-server

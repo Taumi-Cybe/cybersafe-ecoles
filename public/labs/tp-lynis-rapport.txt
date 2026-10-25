@@ -1,0 +1,26 @@
+$ sudo lynis audit system
+[ Lynis 3.0.9 ]
+...
+  -[ Lynis 3.0.9 Results ]-
+
+  Warnings (2):
+  ----------------------------
+  ! Root can directly login via SSH [SSH-7412]
+      https://cisofy.com/lynis/controls/SSH-7412/
+  ! iptables/nftables module(s) loaded, but no rules active [FIRE-4512]
+      https://cisofy.com/lynis/controls/FIRE-4512/
+
+  Suggestions (6):
+  ----------------------------
+  * Install fail2ban to automatically ban hosts that commit multiple authentication errors [DEB-0880]
+  * Install unattended-upgrades to apply security updates automatically [PKGS-7420]
+  * Configure minimum password age in /etc/login.defs [AUTH-9286]
+  * Disable drivers like USB storage when not used, to prevent unauthorized storage or data theft [USB-1000]
+  * Consider hardening SSH configuration: MaxAuthTries (set 10 to 3) [SSH-7408]
+  * Enable process accounting [ACCT-9622]
+
+  Lynis security scan details:
+
+  Hardening index : 61 [############        ]
+  Tests performed : 254
+  Plugins enabled : 0
