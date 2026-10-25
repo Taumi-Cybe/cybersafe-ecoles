@@ -179,7 +179,7 @@ La direction peut télécharger toutes les données de son établissement (ongle
 
 ## 10 bis. Cours en PDF
 
-Les PDF déposés par les enseignants sont stockés dans `UPLOAD_DIR` (par défaut `/data/uploads` en Docker, sur le même volume persistant que la base), un dossier par établissement. Chaque fichier est vérifié (signature PDF), limité à `UPLOAD_MAX_MB` (20 Mo) et l'espace par établissement à `UPLOAD_QUOTA_MB` (1 Go). Un élève ne peut ouvrir un PDF que s'il a accès au cours qui le contient. Les fichiers qui ne servent plus à aucun cours sont effacés par la maintenance quotidienne après 24 h, et tous les PDF d'un établissement supprimé sont effacés du disque.
+Les PDF déposés par les enseignants sont stockés dans `UPLOAD_DIR` (par défaut `/data/uploads` en Docker, sur le même volume persistant que la base), un dossier par établissement. Chaque fichier est vérifié (signature PDF), limité à `UPLOAD_MAX_MB` (20 Mo) et l'espace par établissement à `UPLOAD_QUOTA_MB` (par défaut automatique : 1 Go + 100 Mo par élève, pour les cours, les rendus et les comptes rendus de TP). Un élève ne peut ouvrir un PDF que s'il a accès au cours qui le contient. Les fichiers qui ne servent plus à aucun cours sont effacés par la maintenance quotidienne après 24 h, et tous les PDF d'un établissement supprimé sont effacés du disque.
 
 Si vous placez un autre reverse proxy que Caddy devant l'application, autorisez des requêtes d'au moins 25 Mo (Nginx : `client_max_body_size 25m;`).
 
@@ -203,3 +203,21 @@ Restaurer : arrêtez l'application, remplacez `data.db` par une sauvegarde (supp
 - [ ] Pages légales complètes (bandeau disparu) et relues.
 - [ ] SMTP testé (mot de passe oublié, demande de devis).
 - [ ] Sauvegardes copiées hors du serveur (au moins une fois par semaine).
+
+
+## Capacité : combien d'élèves en même temps ?
+
+Mesures faites sur un serveur de **2 cœurs** (équivalent d'un petit VPS), avec un établissement de **1 000 élèves** :
+
+| Scénario | Résultat |
+|---|---|
+| 1 000 élèves connectés **en même temps** pendant 5 min (une page toutes les 5 à 25 s, quiz et TP validés) | **0 erreur** sur 16 000 requêtes ; pages : médiane **3 ms**, 99 % < **25 ms** ; connexion : médiane 54 ms ; ≈ **⅓ d'un cœur**, 250 Mo de mémoire |
+| Pire cas : 1 000 élèves qui enchaînent 16 pages **sans aucune pause** | ≈ 700 requêtes/s ; pas d'erreur de données, mais une file d'attente de plusieurs secondes |
+| 1 000 connexions **dans la même seconde** | toutes réussies, mais jusqu'à ≈ 20 s d'attente (le chiffrement des mots de passe est volontairement coûteux). La session dure 8 h : en pratique, les élèves se connectent une fois par journée de cours, au fil de l'eau |
+| 300 comptes rendus PDF de 2 Mo déposés en même temps | tous acceptés, ≈ 2 s |
+
+Le serveur n'utilise qu'un cœur : la marge est d'environ **10 fois** la charge d'un établissement de 1 000 élèves. Pour plusieurs grands établissements sur le même serveur, prévoir 4 cœurs, 4 Go de mémoire et un disque dimensionné pour les fichiers (≈ 100 Go pour 1 000 élèves).
+
+Refaire la mesure sur votre serveur : `npm run charge` (ou `node scripts/test-charge.js 1000 60 120` : élèves, arrivée en secondes, durée en secondes).
+
+Limites anti-abus : un établissement entier sort souvent par **une seule adresse IP**. Les limites par IP sont donc larges (`LOGIN_IP_LIMIT`, `FORGOT_IP_LIMIT`) ; la protection contre la force brute repose sur la limite **par compte** (10 échecs en 15 min).

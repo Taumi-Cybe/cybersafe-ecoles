@@ -1356,3 +1356,21 @@ test('TP : date limite (jour et heure) fixée puis modifiée par l\'enseignant, 
     assert.equal((await sc.patch(`/api/assignments/${a.id}`, { due_at: due.toISOString() })).status, 403);
   } finally { ctx.close(); }
 });
+
+test('connexion : un établissement derrière une seule IP n\'est pas bloqué par les fautes de frappe, un compte attaqué l\'est', async () => {
+  const ctx = boot();
+  try {
+    const { admin } = await school(ctx, 'ip', 'lycee');
+    const cls = (await admin.post('/api/classes', { name: '2nde A' })).data;
+    const eleves = [];
+    for (let i = 0; i < 3; i++) eleves.push((await admin.post('/api/users', { role: 'student', name: 'É' + i, email: 'nat' + i, class_id: cls.id })).data);
+    const c = ctx.client();
+    // 70 fautes de frappe sur 70 identifiants différents, depuis la même adresse
+    for (let i = 0; i < 70; i++) await c.post('/api/login', { email: 'inconnu' + i, password: 'faux' });
+    const ok = await ctx.client().post('/api/login', { email: 'nat0', password: eleves[0].password });
+    assert.equal(ok.status, 200, 'les autres élèves peuvent toujours se connecter');
+    // mais un même compte est verrouillé après 10 échecs, même avec le bon mot de passe ensuite
+    for (let i = 0; i < 10; i++) await c.post('/api/login', { email: 'nat1', password: 'mauvais' });
+    assert.equal((await ctx.client().post('/api/login', { email: 'nat1', password: eleves[1].password })).status, 429);
+  } finally { ctx.close(); }
+});
