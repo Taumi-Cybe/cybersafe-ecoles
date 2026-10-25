@@ -75,7 +75,7 @@
           <div class="gr-f"><div class="field"><label for="gs${s.id}">Note / ${f20(a.max_score)}</label><input id="gs${s.id}" name="score" inputmode="decimal" value="${s.grade ? f20(s.grade.score) : ''}" required></div>
             <div class="field grow"><label for="gf${s.id}">Commentaire <span class="mute">(visible par l'élève)</span></label><textarea id="gf${s.id}" name="feedback" rows="2" maxlength="4000">${esc(s.grade?.feedback || '')}</textarea></div></div>
           <div class="gr-a"><span class="err" role="alert"></span>${s.grade ? `<button type="button" class="mini-btn" data-reopen="${s.id}">Rouvrir (retirer la note)</button>` : ''}<button class="btn sm">${s.grade ? 'Mettre à jour' : 'Noter'}</button></div></form>`).join('') || '<p class="mute">Aucun élève dans cette classe.</p>'}</div>
-        <p class="note">Une fois noté, l'élève ne peut plus modifier sa réponse. « Rouvrir » retire la note et lui rend la main.</p>
+        <p class="note">Une seule tentative : un travail rendu est définitif pour l'élève. « Rouvrir » retire seulement la note, pour la corriger à nouveau.</p>
         <div class="dlg-act"><button type="button" class="btn sm" id="gclose">Fermer</button></div></div>`;
       d.querySelector('#gclose').onclick = () => { d.close(); d.remove(); onDone?.(); };
       d.querySelectorAll('.grade-row').forEach(f => f.onsubmit = async e => {
