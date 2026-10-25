@@ -45,7 +45,7 @@ body.is-landing main{padding:0}
 .hero-glow{position:absolute;left:50%;bottom:-18%;width:130%;height:46%;transform:translateX(-50%);background:radial-gradient(50% 55% at 50% 100%,rgba(255,255,255,.34),transparent 70%)}
 .hero-copy{position:relative;z-index:2;max-width:900px;padding:0 20px;margin-top:-2vh;will-change:transform,opacity}
 .s-hero h1{font-size:clamp(2.2rem,5.2vw,4.3rem);line-height:1.04;font-weight:600;letter-spacing:-.036em;margin:18px 0 16px}
-.s-hero h1 em{font-style:normal;color:#d9d9d9}
+.s-hero h1 em{font-style:normal;color:#9a9a9a}
 .w{display:inline-block;opacity:0;filter:blur(10px);transform:translateY(16px);animation:wordin .9s var(--ease) forwards;animation-delay:calc(var(--i) * 70ms + 180ms)}
 @keyframes wordin{to{opacity:1;filter:none;transform:none}}
 .s-hero .lead{color:var(--night-mute);max-width:36em;margin:0 auto;font-size:clamp(1rem,1.5vw,1.15rem);opacity:0;animation:fadeup 1s .8s var(--ease) forwards}
