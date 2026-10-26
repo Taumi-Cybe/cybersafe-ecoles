@@ -8,7 +8,8 @@
   const files = l => (l.files && l.files.length) ? `<div class="tp-files"><b>${icon('download', 15)} Données du TP</b>${l.files.map(f =>
     `<a class="tp-file" href="${esc(f.src)}" download><span>${icon('download', 16)} ${esc(f.name)}</span><small>${esc(f.desc || '')}</small></a>`).join('')}</div>` : '';
   const NIV = { 1: ['Découverte', 'Premiers pas guidés : observer, lire, comprendre.'], 2: ['Intermédiaire', 'Configurer, analyser et corriger sur de vrais outils.'], 3: ['Avancé', 'Architectures, détection et investigation.'] };
-  const lv = n => `<span class="tp-lv" title="Niveau ${n} · ${NIV[n] ? NIV[n][0] : ''}" aria-label="Niveau ${n} sur 3">${[1, 2, 3].map(i => `<i class="${i <= n ? 'on' : ''}"></i>`).join('')}<b>Niveau ${n}</b></span>`;
+  const HUE = { 1: 'm3', 2: 'm4', 3: 'm5' }, hs = n => `--mc:var(--${HUE[n] || 'm3'});--mc-ink:var(--${HUE[n] || 'm3'}-ink);--mc-soft:var(--${HUE[n] || 'm3'}-soft)`;
+  const lv = n => `<span class="tp-lv" style="${hs(n)}" title="Niveau ${n} · ${NIV[n] ? NIV[n][0] : ''}" aria-label="Niveau ${n} sur 3">${[1, 2, 3].map(i => `<i class="${i <= n ? 'on' : ''}"></i>`).join('')}<b>Niveau ${n}</b></span>`;
   const meta = l => `<div class="tp-meta">${lv(l.niveau || 1)}<span class="tp-tool">${icon('wrench', 14)} ${esc(l.tool)}</span><span>${icon('clock', 14)} ~${l.duration} min</span><span class="tag">${esc(l.category)}</span></div>`;
 
   function statement(l, o = {}) {
@@ -37,7 +38,7 @@
     const draw = () => {
       const shown = levels.filter(n => !filt || n === filt);
       pane.querySelector('#tpz').innerHTML = shown.map(n => { const list = labs.filter(l => (l.niveau || 1) === n), d = list.filter(l => l.done).length;
-        return `<section class="tp-sec"><header class="tp-sh"><span class="tp-sn">${n}</span><div><h3>Niveau ${n} · ${NIV[n][0]}</h3><p>${NIV[n][1]}</p></div><span class="tp-sc">${d} / ${list.length} faits</span></header>
+        return `<section class="tp-sec" style="${hs(n)}"><header class="tp-sh"><span class="tp-sn">${n}</span><div><h3>Niveau ${n} · ${NIV[n][0]}</h3><p>${NIV[n][1]}</p></div><span class="tp-sc">${d} / ${list.length} faits</span></header>
           <div class="tp-grid">${list.map(card).join('')}</div></section>`; }).join('');
       pane.querySelectorAll('[data-tp]').forEach(b => b.onclick = () => openStudent(pane, b.dataset.tp));
       pane.querySelectorAll('[data-lvf]').forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.lvf === filt)));

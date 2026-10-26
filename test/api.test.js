@@ -207,6 +207,31 @@ test('import en masse, mots de passe, suppression', async () => {
   } finally { ctx.close(); }
 });
 
+test('import d\'une liste de classe : classes créées et rangées par formation et niveau', async () => {
+  const ctx = boot();
+  try {
+    const { admin } = await school(ctx, 'u', 'superieur');
+    const ex = (await admin.post('/api/classes', { name: 'Informatique Licence 2', level: 'superieur' })).data;
+    const rows = [
+      { name: 'KOUASSI Aya', classe: 'Informatique Licence 2' }, { name: 'Bamba Ali', classe: 'informatique licence 2' },
+      { name: 'Traoré Awa', classe: 'Réseaux Master 1' }, { name: 'Yao Jean', classe: 'Informatique Licence 1', login: 'yjean' },
+      { name: 'Koné Paul', classe: '' }, { name: 'Traoré Awa', classe: 'Réseaux Master 1' }];
+    const dry = (await admin.post('/api/users/import', { rows, dry: true })).data;
+    assert.deepEqual(dry.classes.map(c => [c.name, c.exists, c.count]), [['Informatique Licence 1', false, 1], ['Informatique Licence 2', true, 2], ['Réseaux Master 1', false, 2]]);
+    assert.deepEqual(dry.skipped.map(s => s.reason), ['Classe manquante']); assert.equal(dry.homonyms.length, 1);
+    assert.equal(ctx.db.prepare("SELECT COUNT(*) n FROM users WHERE role='student'").get().n, 0, 'l\'aperçu n\'enregistre rien');
+    const r = (await admin.post('/api/users/import', { rows })).data;
+    assert.equal(r.created.length, 5); assert.equal(r.new_classes, 2);
+    const cls = (await admin.get('/api/classes')).data;
+    assert.deepEqual(cls.map(c => c.name), ['Informatique Licence 1', 'Informatique Licence 2', 'Réseaux Master 1']);
+    assert.equal(cls.find(c => c.id === ex.id).students, 2, 'classe existante réutilisée');
+    assert.ok(cls.every(c => c.level === 'superieur'));
+    const again = (await admin.post('/api/users/import', { rows: [{ name: 'Bamba Ali', classe: 'Informatique Licence 2' }] }));
+    assert.equal(again.status, 400); assert.equal(again.data.skipped[0].reason, 'Déjà inscrit dans cette classe');
+    assert.equal((await admin.post('/api/users/import', { rows: [{ name: 'Sans classe' }] })).status, 400);
+  } finally { ctx.close(); }
+});
+
 test('limite d\'élèves pendant l\'essai', async () => {
   const old = plans.TRIAL_MAX_STUDENTS; plans.TRIAL_MAX_STUDENTS = 3;
   const ctx = boot();
