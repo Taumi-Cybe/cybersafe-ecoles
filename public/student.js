@@ -112,7 +112,7 @@
         <div class="nav"><button class="sbtn sec" id="prev" ${pos === 0 ? 'disabled' : ''}>${icon('arrow-left', 18, 2)} Précédent</button>
         <button class="sbtn" id="next">${pos === S - 1 ? (Q ? 'Passer au quiz' : 'Terminer le cours') : 'Suivant'} ${icon('arrow-right', 18, 2)}</button></div>`);
       wireTools(() => `${s.title}. ${plain(s.text)} ${s.tip ? plain(s.tip) : ''}`);
-      if (s.kind && window.Play) Play.challenge({ ...s, module_id: m.id }, $('#chal'));
+      if (s.kind && window.Play) Play.challenge({ ...s, module_id: m.id, fiche: m.fiche }, $('#chal'));
       $('#prev').onclick = () => { pos--; showStep(); };
       $('#next').onclick = () => { pos++; pos < S ? showStep() : Q ? showQuestion() : finish(); };
       focusTitle();

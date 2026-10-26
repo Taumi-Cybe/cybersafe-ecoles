@@ -160,7 +160,8 @@
 
   /* ═════════ Introduction d'un cours ═════════ */
   function intro(s, el) {
-    el.innerHTML = `<div class="intro-grid">${s.objectives?.length ? `<div class="intro-box"><b>${icon('target', 16, 2)} Objectifs</b><ul>${s.objectives.map(o => `<li>${U().md(o).replace(/^<p>|<\/p>$/g, '')}</li>`).join('')}</ul></div>` : ''}
+    const fiche = s.fiche ? `<a class="fiche-dl" href="${s.fiche}" download>${icon('download', 18, 2)}<span><b>Fiche de cours (PDF)</b><small>Tout le cours détaillé, à lire ou imprimer</small></span></a>` : '';
+    el.innerHTML = `${fiche}<div class="intro-grid">${s.objectives?.length ? `<div class="intro-box"><b>${icon('target', 16, 2)} Objectifs</b><ul>${s.objectives.map(o => `<li>${U().md(o).replace(/^<p>|<\/p>$/g, '')}</li>`).join('')}</ul></div>` : ''}
       ${s.prerequisites?.length ? `<div class="intro-box"><b>${icon('layers', 16, 2)} Prérequis</b><ul>${s.prerequisites.map(o => `<li>${U().md(o).replace(/^<p>|<\/p>$/g, '')}</li>`).join('')}</ul></div>` : ''}</div>
       ${s.plan?.length ? `<div class="intro-plan"><b>Au programme</b><ol>${s.plan.map(p => `<li>${esc(p)}</li>`).join('')}</ol></div>` : ''}`;
   }

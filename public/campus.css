@@ -673,3 +673,9 @@ tr.ans td{padding-top:0}.answer{background:var(--bg);border-radius:8px;padding:1
 .cpl-top{display:flex;align-items:center;gap:8px;font-size:1rem}.cpl-top b{font-weight:600}.cpl-top .ic{margin-left:auto;color:#ababab}
 .cpl-fr{font:600 .66rem var(--font);letter-spacing:.03em;padding:1px 7px;border-radius:99px;background:#1d3a8a;color:#dbe4ff}
 .ctf-plat-card small{color:#ababab;font-size:.82rem;line-height:1.45}
+
+/* Fiche de cours PDF (bouton dans l'introduction du cours) */
+.fiche-dl{display:flex;align-items:center;gap:12px;margin:0 0 18px;padding:13px 16px;border:1px solid var(--line);border-radius:14px;background:var(--surface);color:var(--ink);text-decoration:none;box-shadow:var(--shadow);transition:border-color .15s,transform .15s}
+.fiche-dl:hover{border-color:var(--accent);transform:translateY(-1px)}
+.fiche-dl .ic{flex:none;color:var(--accent)}
+.fiche-dl b{display:block;font-size:.98rem}.fiche-dl small{display:block;color:var(--mute);font-size:.82rem}

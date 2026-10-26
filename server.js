@@ -4,6 +4,9 @@ const compression = require('compression');
 const cookieParser = require('cookie-parser');
 const jwt = require('jsonwebtoken');
 const path = require('path');
+const nodeFs = require('fs');
+// Fiches de cours PDF (public/fiches/manifest.json : titre du cours → nom de fichier).
+const FICHES = (() => { try { return JSON.parse(nodeFs.readFileSync(path.join(__dirname, 'public', 'fiches', 'manifest.json'), 'utf8')); } catch { return {}; } })();
 const { open, syncContent, startBackups } = require('./db');
 const plans = require('./plans');
 const { createBilling } = require('./billing');
@@ -559,7 +562,8 @@ function createApp(opts = {}) {
         return { ...publicExercise(x), saved: r ? { answer: r.answer, correct: r.correct == null ? null : !!r.correct, solution: r.correct !== 0 ? x.solution || '' : undefined } : null };
       }) });
     }
-    res.json({ id: m.id, level: m.level, title: m.title, summary: m.summary, icon: m.icon, category: m.category, duration: m.duration, steps, questions });
+    const fiche = FICHES[m.title] ? '/fiches/' + FICHES[m.title] : null;
+    res.json({ id: m.id, level: m.level, title: m.title, summary: m.summary, icon: m.icon, category: m.category, duration: m.duration, steps, questions, fiche });
   });
   const normTxt = v => String(v ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').replace(/[.;]+$/, '').trim();
   app.post('/api/modules/:id/exercises/:idx', auth(['student']), gate, (req, res) => {

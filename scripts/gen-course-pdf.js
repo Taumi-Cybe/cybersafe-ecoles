@@ -1,0 +1,280 @@
+'use strict';
+// Génère une « fiche de cours » PDF détaillée pour CHAQUE cours (content.js), dans public/fiches/<slug>.pdf.
+// Contenu : couverture (module, objectifs), chaque page du cours (texte + schéma rendu), illustrations
+// originales des outils, et un rappel des mots-clés. Les PDF sont servis en statique depuis public/fiches/.
+const fs = require('fs'), path = require('path');
+const PDFDocument = require('pdfkit');
+const SVGtoPDF = require('svg-to-pdfkit');
+const content = require('../content');
+const modmap = require('../public/modmap.js');
+const { schemaToSvg } = require('./schemasvg');
+
+const OUT = path.join(__dirname, '..', 'public', 'fiches');
+const FIG = path.join(__dirname, '..', 'public', 'figures');
+const FONTS = path.join(__dirname, '..', 'assets', 'fonts');
+fs.mkdirSync(OUT, { recursive: true });
+
+// Couleurs des modules (reprises de public/app.css).
+const MC = { m1: '#3466ff', m2: '#8a4dff', m3: '#12b07a', m4: '#ff9a1a', m5: '#f0428f' };
+const INK = '#141414', MUTE = '#5e5e5e', LINE = '#e2e2e2', SOFT = '#f5f6f8';
+const A4 = { w: 595.28, h: 841.89 }, M = 52, CW = A4.w - 2 * M;
+
+const slug = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '').toLowerCase() || 'cours';
+
+// Quelle illustration d'outil insérer dans quel cours (par titre).
+const TOOL = {
+  'Systèmes Linux : administration et durcissement': ['outil-terminal', 'Un terminal Debian : commandes réseau et services système.'],
+  'Python pour l : automatisation': ['outil-terminal', ''],
+  'Python pour l\'automatisation et l\'administration': ['outil-terminal', 'Un terminal : exécuter et automatiser des commandes.'],
+  'Backend : concevoir une API REST avec Node.js': ['outil-editeur', 'Un éditeur de code : une route d\'API sécurisée.'],
+  'Frontend moderne : composants, état et accessibilité': ['outil-editeur', 'Un éditeur de code moderne.'],
+  'Vibe coding : développer avec un assistant IA': ['outil-editeur', 'Un éditeur de code, où l\'assistant propose et où l\'on relit.'],
+  'Développement web : HTML, CSS, JavaScript et applications': ['outil-editeur', 'Un éditeur de code web.'],
+  'Créer sa première page web : HTML et CSS': ['outil-editeur', 'Un éditeur de code : HTML et CSS.'],
+  'Réseaux 2 : transport et services (TCP, DNS, HTTP, TLS)': ['outil-wireshark', 'Un analyseur de paquets : lire les échanges réseau.'],
+  'Détection et réponse aux incidents': ['outil-wireshark', 'Un analyseur de paquets : repérer une anomalie.'],
+  'Réseaux 1 : modèles en couches, adressage IPv4 et routage': ['outil-packettracer', 'Un simulateur réseau : construire et tester une topologie.'],
+  'Architecture et sécurité des infrastructures': ['outil-packettracer', 'Une topologie segmentée en zones.'],
+  'Internet et les réseaux : du câble au cloud': ['outil-packettracer', 'Une petite topologie réseau.'],
+  'Windows Server et Active Directory': ['outil-winserver', 'Active Directory : l\'annuaire et ses stratégies.'],
+  'Git, DevOps et intégration continue': ['outil-git', 'L\'historique Git : branches et fusion.'],
+  'Conteneurs et déploiement : Docker, CI/CD et supervision': ['outil-docker', 'Docker : d\'une image en couches à un conteneur.'],
+  'Bases de données relationnelles et SQL': ['outil-sql', 'Une console SQL : requête et résultat.'],
+  'Analyse de données avec Python : pandas et visualisation': ['outil-pandas', 'Une table de données et un graphique.'],
+  'Machine learning en pratique : de la donnée au modèle': ['outil-pandas', 'Des données tabulaires, point de départ d\'un modèle.']
+};
+
+function newDoc() {
+  const doc = new PDFDocument({ size: 'A4', margin: M, autoFirstPage: false, bufferPages: true });
+  doc.registerFont('R', path.join(FONTS, 'lexend-latin-400-normal.woff'));
+  doc.registerFont('B', path.join(FONTS, 'lexend-latin-600-normal.woff'));
+  doc.registerFont('M', '/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf');
+  return doc;
+}
+
+// Mesure/alloue l'espace : si le bloc de hauteur h ne tient pas, nouvelle page.
+const need = (doc, h) => { if (doc.y + h > A4.h - 64) doc.addPage(); };
+
+// Remplace les quelques glyphes absents de la police Lexend par un équivalent lisible.
+const lx = s => String(s).replace(/⟶|→/g, '->').replace(/⇒/g, '=>').replace(/↔/g, '<->').replace(/≤/g, '<=').replace(/≥/g, '>=').replace(/≠/g, '!=');
+
+// Rend une portion de texte avec **gras** et `code` en ligne (via runs « continued »).
+function inlineRuns(doc, s, opt = {}) {
+  const size = opt.size || 10.5, color = opt.color || INK;
+  const parts = lx(String(s)).split(/(\*\*[^*]+\*\*|`[^`]+`)/).filter(x => x !== '');
+  parts.forEach((p, i) => {
+    const last = i === parts.length - 1;
+    let font = 'R', col = color, txt = p;
+    if (/^\*\*[^*]+\*\*$/.test(p)) { font = 'B'; txt = p.slice(2, -2); }
+    else if (/^`[^`]+`$/.test(p)) { font = 'M'; col = '#b23a2e'; txt = p.slice(1, -1); }
+    doc.font(font).fontSize(size).fillColor(col).text(txt, { continued: !last, lineGap: 3 });
+  });
+}
+
+// Bloc de code en monospace dans un cadre gris.
+function codeBlock(doc, code) {
+  const lines = code.replace(/\n$/, '').split('\n');
+  const fs2 = 8.6, lh = 12.4, pad = 10, h = lines.length * lh + 2 * pad;
+  need(doc, h + 10);
+  const y = doc.y;
+  doc.roundedRect(M, y, CW, h, 7).fill('#0f1420');
+  doc.font('M').fontSize(fs2).fillColor('#d6dee8');
+  lines.forEach((l, i) => doc.text(l || ' ', M + pad, y + pad + i * lh, { width: CW - 2 * pad, lineBreak: false, ellipsis: false }));
+  doc.y = y + h + 10; doc.x = M;
+}
+
+// Rend un schéma (image figée ou schéma structuré) centré, à la bonne échelle.
+function drawSchema(doc, schema) {
+  let svg = null;
+  if (schema.type === 'img') { const f = path.join(FIG, path.basename(schema.src)); if (fs.existsSync(f)) svg = fs.readFileSync(f, 'utf8'); }
+  else svg = schemaToSvg(schema);
+  if (!svg) return;
+  const m = svg.match(/viewBox="0 0 ([\d.]+) ([\d.]+)"/) || svg.match(/width="([\d.]+)" height="([\d.]+)"/);
+  const vw = m ? +m[1] : 900, vh = m ? +m[2] : 400;
+  const w = Math.min(CW, vw), h = w * vh / vw;
+  // Retire les attributs width/height du <svg> racine : sinon svg-to-pdfkit ignore l'échelle demandée.
+  svg = svg.replace(/(<svg[^>]*?)\s(?:width|height)="[\d.]+"/g, '$1');
+  need(doc, h + 14);
+  try { SVGtoPDF(doc, svg, M + (CW - w) / 2, doc.y + 4, { width: w, height: h }); } catch {}
+  doc.y += h + 14; doc.x = M;
+}
+
+// Encadré « À retenir » / légende.
+function tipBox(doc, label, textStr, color) {
+  textStr = lx(textStr);
+  const inner = CW - 46;
+  doc.font('R').fontSize(10);
+  const th = doc.heightOfString(textStr, { width: inner, lineGap: 3 });
+  const h = th + 30;
+  need(doc, h + 8);
+  const y = doc.y;
+  doc.roundedRect(M, y, CW, h, 8).fillAndStroke(SOFT, LINE);
+  doc.rect(M, y, 4, h).fill(color);
+  doc.font('B').fontSize(9).fillColor(color).text(label.toUpperCase(), M + 18, y + 11);
+  doc.font('R').fontSize(10).fillColor(INK).text(textStr, M + 18, y + 24, { width: inner, lineGap: 3 });
+  doc.y = y + h + 12; doc.x = M;
+}
+
+// Rend un bloc markdown (paragraphes, listes, code).
+function markdown(doc, src) {
+  const blocks = [];
+  const s = String(src ?? '').replace(/```\n?([\s\S]*?)```/g, (_, c) => { blocks.push(c); return `\n\n\u0000${blocks.length - 1}\u0000\n\n`; });
+  for (const par of s.split(/\n{2,}/)) {
+    const lines = par.split('\n').filter(l => l.trim()); if (!lines.length) continue;
+    const ph = lines[0].match(/^\u0000(\d+)\u0000$/);
+    if (ph) { codeBlock(doc, blocks[+ph[1]]); continue; }
+    const isList = lines.every(l => /^\s*(-|\d+\.)\s/.test(l));
+    if (isList) {
+      lines.forEach((l, i) => {
+        const mUl = l.match(/^\s*-\s+(.*)/), mOl = l.match(/^\s*(\d+)\.\s+(.*)/);
+        const bullet = mUl ? '•' : (mOl[1] + '.'), txt = mUl ? mUl[1] : mOl[2];
+        const inner = CW - 22;
+        doc.font('R').fontSize(10.5);
+        const hh = doc.heightOfString(txt.replace(/\*\*|`/g, ''), { width: inner, lineGap: 3 });
+        need(doc, hh + 4);
+        const y = doc.y;
+        doc.font('B').fontSize(10.5).fillColor(MC._accent || INK).text(bullet, M, y, { width: 18 });
+        doc.x = M + 22; doc.y = y;
+        inlineRuns(doc, txt, { size: 10.5 });
+        doc.y += 3; doc.x = M;
+      });
+      doc.y += 4;
+    } else {
+      const txt = lines.join(' ');
+      const inner = CW;
+      doc.font('R').fontSize(10.5);
+      const hh = doc.heightOfString(txt.replace(/\*\*|`/g, ''), { width: inner, lineGap: 3 });
+      need(doc, Math.min(hh, 120) + 4);
+      doc.x = M; inlineRuns(doc, txt, { size: 10.5 });
+      doc.y += 8; doc.x = M;
+    }
+  }
+}
+
+// Collecte les mots-clés (termes en **gras**) uniques du cours.
+function keywords(course) {
+  const set = new Map();
+  for (const st of course.steps) {
+    for (const src of [st.text, st.tip]) {
+      if (!src) continue;
+      for (const m of String(src).matchAll(/\*\*([^*]{2,40})\*\*/g)) {
+        const t = m[1].trim().replace(/[.,:;]$/, '');
+        if (t.length >= 3 && !/^\d/.test(t) && !t.includes('`')) { const k = t.toLowerCase(); if (!set.has(k)) set.set(k, t); }
+      }
+    }
+  }
+  return [...set.values()].slice(0, 28);
+}
+
+function footer(doc, course, color) {
+  const range = doc.bufferedPageRange();
+  for (let i = 0; i < range.count; i++) {
+    doc.switchToPage(range.start + i);
+    const y = A4.h - 40;
+    doc.save();
+    doc.moveTo(M, y).lineTo(A4.w - M, y).strokeColor(LINE).lineWidth(0.8).stroke();
+    doc.font('R').fontSize(8).fillColor(MUTE);
+    doc.text('CyberSafe Écoles · Fiche de cours', M, y + 7, { width: CW / 2, lineBreak: false });
+    doc.text(`${i + 1} / ${range.count}`, M + CW / 2, y + 7, { width: CW / 2, align: 'right', lineBreak: false });
+    doc.restore();
+  }
+}
+
+function buildCourse(course) {
+  const mod = modmap.groupOf(course.level, course.category);
+  const theme = modmap.themeOf(course.level, course.category);
+  const hueKey = (modmap.MODULES[course.level].find(x => x[0] === mod) || [])[3] || 'm1';
+  const color = MC[hueKey];
+  MC._accent = color;
+  const doc = newDoc();
+  doc.addPage();
+
+  // ── Couverture ──
+  doc.rect(0, 0, A4.w, 10).fill(color);
+  doc.font('B').fontSize(10).fillColor(color).text(mod.toUpperCase() + '  ·  ' + theme.toUpperCase(), M, 54);
+  doc.font('B').fontSize(23).fillColor(INK).text(course.title, M, doc.y + 6, { width: CW, lineGap: 1 });
+  doc.font('R').fontSize(11.5).fillColor(MUTE).text(course.summary, M, doc.y + 8, { width: CW, lineGap: 3 });
+  const lvl = course.level === 'lycee' ? 'Lycée' : 'Université / Supérieur';
+  const pages = course.steps.filter(s => !s.kind).length;
+  doc.font('R').fontSize(9.5).fillColor(MUTE).text(`${lvl}  ·  ~${course.duration || 15} min  ·  ${pages} pages de cours`, M, doc.y + 10);
+  doc.moveDown(0.8);
+
+  const intro = course.steps.find(s => s.kind === 'intro');
+  const objectives = intro ? intro.objectives : course.objectives;
+  const prereq = intro ? intro.prerequisites : course.prerequisites;
+  if (objectives && objectives.length) {
+    doc.y += 6; const y = doc.y;
+    doc.font('B').fontSize(12).fillColor(INK).text('Objectifs', M, y);
+    doc.y += 4;
+    objectives.forEach(o => {
+      const inner = CW - 24; doc.font('R').fontSize(10.5);
+      const hh = doc.heightOfString(o.replace(/\*\*|`/g, ''), { width: inner, lineGap: 3 });
+      need(doc, hh + 5); const yy = doc.y;
+      doc.save(); doc.circle(M + 6, yy + 6, 5).lineWidth(1.5).strokeColor(color).stroke();
+      doc.moveTo(M + 3.5, yy + 6).lineTo(M + 5.5, yy + 8).lineTo(M + 9, yy + 3.5).strokeColor(color).lineWidth(1.4).stroke(); doc.restore();
+      doc.x = M + 24; doc.y = yy; inlineRuns(doc, o, { size: 10.5 }); doc.y += 5; doc.x = M;
+    });
+  }
+  if (prereq && prereq.length && !(prereq.length === 1 && /^aucun$/i.test(prereq[0]))) {
+    doc.y += 6;
+    tipBox(doc, 'Prérequis', prereq.join('  ·  '), MUTE);
+  }
+
+  // Illustration d'outil (le cas échéant), juste après la couverture.
+  const tool = TOOL[course.title];
+  if (tool && fs.existsSync(path.join(FIG, tool[0] + '.svg'))) {
+    doc.y += 4; drawSchema(doc, { type: 'img', src: tool[0] + '.svg' });
+    if (tool[1]) { doc.font('R').fontSize(9).fillColor(MUTE).text(tool[1], M, doc.y - 8, { width: CW, align: 'center' }); doc.y += 6; }
+  }
+
+  // ── Pages de cours ──
+  let n = 0;
+  for (const st of course.steps) {
+    if (st.kind) continue;   // on saute intro, exercices et défis interactifs
+    n++;
+    need(doc, 60);
+    doc.y += 6;
+    doc.font('B').fontSize(13.5).fillColor(color).text(`${n}. ${st.title}`, M, doc.y, { width: CW });
+    doc.y += 4;
+    if (st.text) markdown(doc, st.text);
+    if (st.schema) drawSchema(doc, st.schema);
+    if (st.tip) tipBox(doc, 'À retenir', String(st.tip).replace(/\*\*|`/g, ''), color);
+  }
+
+  // ── Mots-clés ──
+  const kw = keywords(course);
+  if (kw.length) {
+    need(doc, 90); doc.y += 10;
+    doc.font('B').fontSize(12).fillColor(INK).text('Mots-clés à retenir', M, doc.y); doc.y += 8;
+    let x = M, y = doc.y;
+    doc.font('R').fontSize(9.5);
+    for (const t of kw) {
+      const w = doc.widthOfString(t) + 20;
+      if (x + w > M + CW) { x = M; y += 26; }
+      if (y > A4.h - 70) { doc.addPage(); y = doc.y; x = M; }
+      doc.roundedRect(x, y, w, 20, 10).fillAndStroke(SOFT, LINE);
+      doc.fillColor(INK).text(t, x + 10, y + 5.5, { lineBreak: false });
+      x += w + 8;
+    }
+    doc.y = y + 28;
+  }
+
+  footer(doc, course, color);
+  return doc;
+}
+
+// ── Génération de tous les cours ──
+const manifest = {};
+let done = 0;
+const tasks = content.map(course => new Promise(resolve => {
+  const name = slug(course.title) + '.pdf';
+  const doc = buildCourse(course);
+  const stream = fs.createWriteStream(path.join(OUT, name));
+  doc.pipe(stream);
+  doc.end();
+  stream.on('finish', () => { manifest[course.title] = name; done++; resolve(); });
+}));
+Promise.all(tasks).then(() => {
+  fs.writeFileSync(path.join(OUT, 'manifest.json'), JSON.stringify(manifest, null, 0));
+  console.log(`${done} fiches de cours PDF écrites dans public/fiches/`);
+});
