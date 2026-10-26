@@ -53,6 +53,11 @@ CREATE TABLE IF NOT EXISTS lab_reports (
   user_id INTEGER NOT NULL REFERENCES users(id), lab_id TEXT NOT NULL, file_id INTEGER NOT NULL REFERENCES files(id),
   submitted_at TEXT NOT NULL, PRIMARY KEY(user_id, lab_id)
 );
+-- Note de l'enseignant sur le compte rendu d'un TP qui n'a pas été donné en devoir (sinon : assignment_grades).
+CREATE TABLE IF NOT EXISTS lab_report_grades (
+  user_id INTEGER NOT NULL REFERENCES users(id), lab_id TEXT NOT NULL, score REAL NOT NULL, max_score REAL NOT NULL DEFAULT 20,
+  feedback TEXT, grader_id INTEGER, graded_at TEXT NOT NULL, PRIMARY KEY(user_id, lab_id)
+);
 CREATE TABLE IF NOT EXISTS appreciations (
   user_id INTEGER PRIMARY KEY REFERENCES users(id), text TEXT NOT NULL, author_id INTEGER, updated_at TEXT DEFAULT CURRENT_TIMESTAMP
 );

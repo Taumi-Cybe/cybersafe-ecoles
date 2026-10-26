@@ -624,3 +624,6 @@ tr.ans td{padding-top:0}.answer{background:var(--bg);border-radius:8px;padding:1
 .tp-lv i.on{background:var(--mc,var(--ink))}.tp-lv b{color:var(--mc-ink,inherit)}
 .tp-sec .tp-sn{background:var(--mc);color:#fff}
 .tp-sec .tp-card,.tp-sec .tp-c{border-top:3px solid var(--mc)}
+.tp-cr-grade{display:grid;gap:4px;margin-top:10px;padding:12px 14px;border-radius:12px;background:var(--surface);border:1px solid var(--line)}
+.tp-cr-grade span{font-size:.8rem;color:var(--mute)}.tp-cr-grade b{font:600 1.5rem var(--font)}.tp-cr-grade b small{font-size:.6em;color:var(--mute)}
+.tp-cr-grade p{margin:4px 0 0;white-space:pre-line}

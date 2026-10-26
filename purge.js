@@ -41,7 +41,7 @@ function deleteSchool(db, schoolId, { uploadDir } = {}) {
     db.prepare(`DELETE FROM progress WHERE user_id IN (${users}) OR module_id IN (${mods})`).run(sid, sid);
     db.prepare(`DELETE FROM questions WHERE module_id IN (${mods})`).run(sid);
     db.prepare('DELETE FROM modules WHERE school_id=?').run(sid);
-    for (const t of ['ctf_state', 'exams', 'appreciations', 'password_resets', 'report_comments', 'grades_history', 'lab_state', 'lab_reports']) db.prepare(`DELETE FROM ${t} WHERE user_id IN (${users})`).run(sid);
+    for (const t of ['ctf_state', 'exams', 'appreciations', 'password_resets', 'report_comments', 'grades_history', 'lab_state', 'lab_reports', 'lab_report_grades']) db.prepare(`DELETE FROM ${t} WHERE user_id IN (${users})`).run(sid);
     // Les fichiers en dernier : rendus de devoirs et comptes rendus de TP y font référence (clés étrangères).
     db.prepare('DELETE FROM files WHERE school_id=?').run(sid);
     db.prepare('DELETE FROM users WHERE school_id=?').run(sid);
