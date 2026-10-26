@@ -309,12 +309,14 @@ function lycee(list) {
       summary: 'Données personnelles et RGPD, arnaques, deepfakes et infox, cyberharcèlement et droit à l\'image.',
       intro: "En ligne, tes données ont de la valeur, les informations ne sont pas toutes fiables et les comportements ont des conséquences bien réelles. Ce cours t'apprend à protéger tes données personnelles et à connaître tes droits, à repérer arnaques, deepfakes et fausses informations, et à réagir face au cyberharcèlement.",
       objectives: ["Protéger ses **données personnelles** et connaître ses droits (**RGPD**)", "Repérer les **arnaques**, les **deepfakes** et les **infox**", "Réagir face au **cyberharcèlement**, pour soi ou pour un autre", "Respecter le **droit à l'image** des autres"] },
-      pick('Données personnelles et RGPD', 'Arnaques, deepfakes et infox', 'Cyberharcèlement et droit à l\'image'))
+      pick('Données personnelles et RGPD', 'Arnaques, deepfakes et infox', 'Cyberharcèlement et droit à l\'image')),
+    // Modules « IA & Data » et « Développement » : cours ajoutés en fin de parcours.
+    ...require('./courses-lycee-2').map(build)
   ];
 }
 const sensib = module.exports.map(m => ({ ...m, category: 'Sensibilisation', duration: m.duration || 15 }));
 module.exports = [
   ...lycee([...require('./courses-lycee'), ...sensib.filter(m => m.level === 'lycee')].map(build)),
   ...[...require('./courses-superieur'), ...sensib.filter(m => m.level === 'superieur'),
-    ...require('./courses-superieur-2'), ...require('./courses-superieur-3')].map(build)
+    ...require('./courses-superieur-2'), ...require('./courses-superieur-3'), ...require('./courses-dev-ia')].map(build)
 ];

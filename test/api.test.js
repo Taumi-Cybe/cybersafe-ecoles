@@ -1481,12 +1481,12 @@ test('carnet de notes : saisie manuelle, modification, bulletin par module', asy
     assert.equal(g.averages.homework, 18); assert.equal(g.averages.labs, 14);
     assert.equal(g.labs.list[0].by, 'enseignant');
     // bulletin par module : 5 modules au lieu de 22 cours ; un cours fait donne la note de son module
-    assert.equal(g.modules.length, 5); assert.equal(g.modules.reduce((a, m) => a + m.total, 0), g.courses.length);
+    assert.deepEqual(g.modules.map(m => m.name), ['Cybersécurité', 'IA & Data', 'Développement']); assert.equal(g.modules.reduce((a, m) => a + m.total, 0), g.courses.length);
     const mod = ctx.db.prepare("SELECT id FROM modules WHERE level='superieur' AND category='Cryptographie' LIMIT 1").get().id;
     const qs = (await sa.get('/api/modules/' + mod)).data.questions;
     await sa.post(`/api/modules/${mod}/submit`, { answers: {} });
     g = (await sa.get('/api/reports/me')).data;
-    const sec = g.modules.find(m => m.name === 'Sécurité'); assert.equal(sec.done, 1); assert.equal(g.averages.courses, sec.note);
+    const sec = g.modules.find(m => m.name === 'Cybersécurité'); assert.equal(sec.done, 1); assert.equal(g.averages.courses, sec.note);
     // effacer une note
     await tc.post('/api/gradebook/grade', { class_id: cls.id, eval: 'lab:tp-s-nmap', student_id: awa.id, score: '' });
     assert.equal((await sa.get('/api/reports/me')).data.averages.labs, null);

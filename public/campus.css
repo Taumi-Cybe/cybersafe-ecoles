@@ -651,3 +651,7 @@ tr.ans td{padding-top:0}.answer{background:var(--bg);border-radius:8px;padding:1
 .gm-list li:last-child{border-bottom:0}.gm-list b{text-align:right;font-variant-numeric:tabular-nums}
 @media (max-width:620px){.gmod>summary{grid-template-columns:auto minmax(0,1fr) 56px}.gm-bar{display:none}.gsum-parts{margin-left:0}.gm-list{padding-left:16px}.gm-list li{grid-template-columns:1fr 44px}.gm-list li>.mute{display:none}}
 .gsum{margin-bottom:16px}
+/* thèmes à l'intérieur d'un grand module */
+.mpath li.mtheme{display:flex;align-items:baseline;gap:10px;margin:22px 0 8px 60px;font-weight:600;font-size:1.02rem;color:var(--mc-ink,var(--ink))}
+.mpath li.mtheme:first-child{margin-top:0}.mpath li.mtheme small{font-weight:400;color:var(--mute);font-size:.8rem}
+@media (max-width:720px){.mpath li.mtheme{margin-left:54px}}
