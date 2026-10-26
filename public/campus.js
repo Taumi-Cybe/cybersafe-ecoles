@@ -41,13 +41,14 @@
     const [hw, sum, g] = await Promise.all([api('/api/assignments'), api('/api/summary'), api('/api/reports/me')]);
     const pending = hw.filter(a => !a.done).sort((a, b) => a.due_at.localeCompare(b.due_at));
     const next = mods.find(m => !m.progress);
+    const lv = mods[0] ? mods[0].level : 'lycee';
     pane.innerHTML = `<div class="tiles">
-        <div class="tile"><span>Cours terminés</span><b>${g.progress.done}<small> / ${g.progress.total}</small></b><div class="meter"><i style="width:${100 * g.progress.done / Math.max(1, g.progress.total)}%"></i></div></div>
-        <div class="tile"><span>Moyenne générale</span><b>${fmtNote(g.averages.general)}${g.averages.general == null ? '' : '<small> / 20</small>'}</b></div>
-        <div class="tile"><span>Devoirs à rendre</span><b>${pending.length}</b>${pending.some(a => a.status === 'late') ? '<em class="late-t">dont en retard</em>' : ''}</div>
-        <div class="tile"><span>Points CTF</span><b>${sum.ctf.points}<small> / ${sum.ctf.max}</small></b></div></div>
+        <div class="tile" style="${hueStyle('m1')}"><span><i class="t-ic">${icon('graduation-cap', 16, 2)}</i>Cours terminés</span><b>${g.progress.done}<small> / ${g.progress.total}</small></b><div class="meter"><i style="width:${100 * g.progress.done / Math.max(1, g.progress.total)}%"></i></div></div>
+        <div class="tile" style="${hueStyle('m3')}"><span><i class="t-ic">${icon('trending-up', 16, 2)}</i>Moyenne générale</span><b>${fmtNote(g.averages.general)}${g.averages.general == null ? '' : '<small> / 20</small>'}</b></div>
+        <div class="tile" style="${hueStyle('m4')}"><span><i class="t-ic">${icon('clock', 16, 2)}</i>Devoirs à rendre</span><b>${pending.length}</b>${pending.some(a => a.status === 'late') ? '<em class="late-t">dont en retard</em>' : ''}</div>
+        <div class="tile" style="${hueStyle('m2')}"><span><i class="t-ic">${icon('flag', 16, 2)}</i>Points CTF</span><b>${sum.ctf.points}<small> / ${sum.ctf.max}</small></b></div></div>
       <div class="cp-grid">
-        <section class="card">${next ? `<span class="kicker">Reprendre</span><h2>${esc(next.title)}</h2><p class="mute">${esc(next.summary)}</p>
+        <section class="card ${next ? 'resume-card' : ''}" style="${next ? hueStyle(hueOf(lv, next.category)) : ''}">${next ? `<span class="kicker">Reprendre</span><h2>${esc(next.title)}</h2><p class="mute">${esc(next.summary)}</p>
           <p class="meta">${esc(next.category)} · ${next.duration} min</p><button class="btn" id="resume">Continuer ${icon('arrow-right', 18, 2)}</button>`
           : `<span class="kicker">Bravo</span><h2>Tous les cours sont terminés</h2><p class="mute">Passe le quiz final ou attaque les défis CTF.</p><button class="btn" id="toplay">Aller aux défis</button>`}</section>
         <section class="card"><div class="toolbar"><h2>Prochains devoirs</h2><button class="mini-btn" data-go="homework">Tout voir</button></div>
@@ -68,16 +69,19 @@
   // Présentation des modules : ordre du parcours, icône et description courte.
   const MODULES = {
     lycee: [
-      ['Culture numérique', 'globe', 'Internet, le Web, les données, les réseaux sociaux, la photo et les objets connectés : comprendre le numérique de tous les jours.'],
-      ['Cybersécurité au quotidien', 'shield-check', 'Protéger ses comptes, ses appareils et sa vie privée : les bons réflexes en ligne.'],
-      ['Programmation', 'code', 'Des langages aux premiers programmes en Python, pas à pas.']],
+      ['Culture numérique', 'globe', 'Internet, le Web, les données, les réseaux sociaux, la photo et les objets connectés : comprendre le numérique de tous les jours.', 'm1'],
+      ['Cybersécurité au quotidien', 'shield-check', 'Protéger ses comptes, ses appareils et sa vie privée : les bons réflexes en ligne.', 'm3'],
+      ['Programmation', 'code', 'Des langages aux premiers programmes en Python, pas à pas.', 'm4']],
     superieur: [
-      ['Réseaux et systèmes', 'network', 'Modèles en couches, TCP/IP, Linux, Windows Server et cloud : les fondations de toute infrastructure.'],
-      ['Sécurité', 'lock', 'Cryptographie, sécurité des applications web, détection et réponse aux incidents.'],
-      ['Cybersécurité et hygiène', 'shield-check', 'Mots de passe, phishing, ingénierie sociale, vie privée : les réflexes d\'un professionnel.'],
-      ['Développement et données', 'code', 'Python, bases de données et SQL, développement web, intelligence artificielle.'],
-      ['Gouvernance et méthodes', 'graduation-cap', 'Gouvernance, risques et conformité, DevOps, gestion de projet et de services.']]
+      ['Réseaux et systèmes', 'network', 'Modèles en couches, TCP/IP, Linux, Windows Server et cloud : les fondations de toute infrastructure.', 'm1'],
+      ['Sécurité', 'lock', 'Cryptographie, sécurité des applications web, détection et réponse aux incidents.', 'm2'],
+      ['Cybersécurité et hygiène', 'shield-check', 'Mots de passe, phishing, ingénierie sociale, vie privée : les réflexes d\'un professionnel.', 'm3'],
+      ['Développement et données', 'code', 'Python, bases de données et SQL, développement web, intelligence artificielle.', 'm4'],
+      ['Gouvernance et méthodes', 'graduation-cap', 'Gouvernance, risques et conformité, DevOps, gestion de projet et de services.', 'm5']]
   };
+  // Chaque module a sa couleur (jetons --m1 … --m5 de app.css) : on la retrouve sur sa tuile, sa page et ses cours.
+  const hueStyle = h => h ? `--mc:var(--${h});--mc-ink:var(--${h}-ink);--mc-soft:var(--${h}-soft)` : '';
+  const hueOf = (level, cat) => ((MODULES[level] || []).find(x => x[0] === groupOf(level, cat)) || [])[3] || 'm1';
   const fmtDur = min => min < 60 ? `${min} min` : `${Math.floor(min / 60)} h${min % 60 ? ' ' + String(min % 60).padStart(2, '0') : ''}`;
   const norm = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
   const noteOf = m => m.progress ? Math.round(200 * m.progress.score / m.progress.total) / 10 : null;
@@ -92,8 +96,8 @@
     const meta = MODULES[level] || [], order = meta.map(x => x[0]);
     const names = [...by.keys()].sort((a, b) => (order.indexOf(a) + 1 || 99) - (order.indexOf(b) + 1 || 99));
     return names.map((name, i) => {
-      const courses = by.get(name), info = meta.find(x => x[0] === name) || [name, 'graduation-cap', ''];
-      return { name, icon: info[1], desc: info[2], courses, num: String(i + 1).padStart(2, '0'), done: courses.filter(c => c.progress).length, minutes: courses.reduce((s, c) => s + (c.duration || 0), 0) };
+      const courses = by.get(name), info = meta.find(x => x[0] === name) || [name, 'graduation-cap', '', 'm' + (i % 5 + 1)];
+      return { name, icon: info[1], desc: info[2], hue: info[3] || 'm' + (i % 5 + 1), courses, num: String(i + 1).padStart(2, '0'), done: courses.filter(c => c.progress).length, minutes: courses.reduce((s, c) => s + (c.duration || 0), 0) };
     });
   }
   const statusOf = M => M.done === M.courses.length ? ['Terminé', 'ok'] : M.done ? ['En cours', 'now'] : ['À découvrir', ''];
@@ -110,8 +114,8 @@
     const next = current && current.courses.find(c => !c.progress);
     pane.innerHTML = `<div class="mhead"><div><h2>Mes modules</h2><p class="mute">${list.length} modules · ${doneTotal} / ${mods.length} cours terminés</p></div>
         <label class="msearch">${icon('search', 18, 2)}<input id="csearch" type="search" placeholder="Rechercher un cours…" autocomplete="off" aria-label="Rechercher un cours"></label></div>
-      ${next ? `<button class="mresume" data-id="${next.id}"><span class="mr-k">Reprendre · ${esc(current.name)}</span><b>${esc(next.title)}</b><span class="mr-go">${icon('arrow-right', 18, 2)}</span></button>` : ''}
-      <div id="mzone"><div class="mgrid">${list.map(x => { const [st, sc] = statusOf(x); return `<div class="mstack ${x === current ? 'current' : ''}"><button class="mtile ${x === current ? 'current' : ''}" data-mod="${esc(x.name)}">
+      ${next ? `<button class="mresume" data-id="${next.id}" style="${hueStyle(current.hue)}"><span class="mr-k">Reprendre · ${esc(current.name)}</span><b>${esc(next.title)}</b><span class="mr-go">${icon('arrow-right', 18, 2)}</span></button>` : ''}
+      <div id="mzone"><div class="mgrid">${list.map(x => { const [st, sc] = statusOf(x); return `<div class="mstack ${x === current ? 'current' : ''}" style="${hueStyle(x.hue)}"><button class="mtile ${x === current ? 'current' : ''}" data-mod="${esc(x.name)}">
         <span class="mt-top"><span class="mt-num">${x.num}</span><span class="mt-ring">${ring(x.done, x.courses.length, 58)}<small>${x.done}/${x.courses.length}</small></span></span>
         <span class="mt-ic">${icon(x.icon, 22, 1.9)}</span><h3>${esc(x.name)}</h3><p>${esc(x.desc)}</p>
         <span class="mt-foot"><span>${x.courses.length} cours</span><span>${icon('clock', 14, 2)} ${fmtDur(x.minutes)}</span><span class="mt-st ${sc}">${sc === 'ok' ? icon('check', 13, 2.4) : ''}${st}</span></span></button></div>`; }).join('')}</div></div>`;
@@ -124,7 +128,7 @@
       if (q.length < 2) { zone.innerHTML = grid; $$('.mtile').forEach(b => b.onclick = () => { openGroup = b.dataset.mod; scrollTo(0, 0); coursesPane(pane); }); return; }
       const words = q.split(/\s+/).filter(Boolean);   // chaque mot doit apparaître (« mot de passe » trouve « Mots de passe »)
       const hits = list.flatMap(x => x.courses.filter(c => { const h = norm(c.title + ' ' + c.summary + ' ' + c.category + ' ' + x.name); return words.every(w => h.includes(w)); }).map(c => [x, c]));
-      zone.innerHTML = hits.length ? `<ul class="sresults">${hits.map(([x, c]) => `<li><button data-id="${c.id}" data-mod="${esc(x.name)}"><span class="sr-t"><b>${esc(c.title)}</b><small>${esc(x.name)} · ${fmtDur(c.duration)}</small></span>${c.progress ? `<span class="mt-st ok">${icon('check', 13, 2.4)}Fait</span>` : icon('arrow-right', 16, 2)}</button></li>`).join('')}</ul>`
+      zone.innerHTML = hits.length ? `<ul class="sresults">${hits.map(([x, c]) => `<li><button data-id="${c.id}" data-mod="${esc(x.name)}" style="${hueStyle(x.hue)}"><span class="sr-dot"></span><span class="sr-t"><b>${esc(c.title)}</b><small>${esc(x.name)} · ${fmtDur(c.duration)}</small></span>${c.progress ? `<span class="mt-st ok">${icon('check', 13, 2.4)}Fait</span>` : icon('arrow-right', 16, 2)}</button></li>`).join('')}</ul>`
         : `<div class="empty">Aucun cours ne correspond à « ${esc(inp.value.trim())} ».</div>`;
       $$('.sresults button').forEach(b => b.onclick = () => { openGroup = b.dataset.mod; Student.lesson(+b.dataset.id); });
     };
@@ -133,7 +137,7 @@
   function modulePage(pane, M, list) {
     const pct = Math.round(100 * M.done / M.courses.length), next = M.courses.find(c => !c.progress);
     const idx = list.indexOf(M), after = list[idx + 1];
-    pane.innerHTML = `<button class="btn secondary sm mback">${icon('arrow-left', 16, 2)} Tous les modules</button>
+    pane.innerHTML = `<div class="mpage" style="${hueStyle(M.hue)}"><button class="btn secondary sm mback">${icon('arrow-left', 16, 2)} Tous les modules</button>
       <section class="mhero"><div class="mh-txt"><span class="mh-k">Module ${M.num} · ${M.courses.length} cours · ${fmtDur(M.minutes)}</span><h2>${esc(M.name)}</h2><p>${esc(M.desc)}</p>
         ${next ? `<button class="mh-go" data-id="${next.id}">${M.done ? 'Continuer' : 'Commencer'} : ${esc(next.title)} ${icon('arrow-right', 18, 2)}</button>` : `<span class="mh-done">${icon('check', 16, 2.4)} Module terminé</span>`}</div>
         <div class="mh-ring">${ring(M.done, M.courses.length, 132, 'big')}<span><b>${pct}%</b><small>${M.done} / ${M.courses.length} terminés</small></span></div></section>
@@ -143,7 +147,7 @@
           <span class="mp-b"><b>${esc(c.title)}</b><small>${esc(c.summary)}</small></span>
           <span class="mp-m"><span>${icon('clock', 14, 2)} ${fmtDur(c.duration)}</span>${c.progress ? `<span class="stars">${U().starsHTML(U().stars(c.progress.score, c.progress.total), 15)}</span><b>${fmtNote(n)} / 20</b>` : `<span class="mp-go">${isNext ? 'Commencer' : 'Ouvrir'} ${icon('arrow-right', 15, 2)}</span>`}</span>
         </button></li>`; }).join('')}</ol>
-      ${after ? `<button class="mnext" data-mod="${esc(after.name)}"><span><small>Module suivant</small><b>${after.num} · ${esc(after.name)}</b></span>${icon('arrow-right', 20, 2)}</button>` : ''}`;
+      ${after ? `<button class="mnext" data-mod="${esc(after.name)}" style="${hueStyle(after.hue)}"><span><small>Module suivant</small><b>${after.num} · ${esc(after.name)}</b></span>${icon('arrow-right', 20, 2)}</button>` : ''}</div>`;
     $('.mback').onclick = () => { openGroup = null; scrollTo(0, 0); coursesPane(pane); };
     $$('.mpath button, .mh-go').forEach(b => b.onclick = () => Student.lesson(+b.dataset.id));
     const nx = $('.mnext'); if (nx) nx.onclick = () => { openGroup = nx.dataset.mod; scrollTo(0, 0); coursesPane(pane); };

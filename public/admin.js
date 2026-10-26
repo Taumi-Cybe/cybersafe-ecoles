@@ -148,7 +148,7 @@
       <div class="card hint"><h2>Comment ça marche</h2><p class="mute">Votre établissement suit le parcours <b>${LV[me.school_type] || ''}</b>${(window.LEVEL_STATS || {})[me.school_type] ? ` (${LEVEL_STATS[me.school_type].courses} cours)` : ''} : toutes vos classes reçoivent ses cours, son quiz final et ses défis. Une classe peut avoir <b>plusieurs enseignants</b> : chacun suit la classe, donne des devoirs, masque ou affiche des cours et rédige les appréciations.</p></div></div>
       ${without.length ? `<p class="notice warn" role="status">${without.length === 1 ? `<b>${esc(without[0].name)}</b> n'est associé à aucune classe` : `${without.length} enseignants ne sont associés à aucune classe (${without.map(t => esc(t.name)).join(', ')})`} : sans classe, un enseignant ne peut ni donner de devoirs ni suivre d'élèves. Cliquez sur <b>Enseignants</b> à côté d'une classe pour l'y ajouter.</p>` : ''}
       <section class="card"><h2>Vos classes</h2>${classes.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Classe</th><th>Niveau</th><th>Enseignants</th><th>Élèves</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>
-      ${classes.map(c => `<tr><td>${esc(c.name)}</td><td><span class="tag">${LV[c.level] || ''}</span></td>
+      ${classes.map(c => `<tr><td><span class="cls-dot" style="--mc:var(--${classHue(c)})"></span>${esc(c.name)}</td><td><span class="tag">${LV[c.level] || ''}</span></td>
         <td>${c.teachers.length ? c.teachers.map(t => esc(t.name)).join(', ') : '<span class="mute">Aucun</span>'}</td><td>${c.students}</td>
         <td class="right nowrap"><button class="btn secondary sm" data-team="${c.id}">Enseignants</button> <button class="btn secondary sm" data-del="${c.id}" data-name="${esc(c.name)}">Supprimer</button></td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">Aucune classe : créez la première ci-dessus.</div>'}</section>`;
     $('#cf').onsubmit = async e => {
@@ -176,12 +176,12 @@
     });
   }
 
-  // Une ligne par élève : « Nom Prénom » ou « Nom Prénom ; identifiant » (séparateur ; , ou tabulation).
-  function parseRows(txt) {
-    const rows = txt.split(/\r?\n/).map(l => l.trim()).filter(Boolean).map(l => { const p = l.split(/[;\t]/).map(x => x.trim()); return { name: p[0], login: p[1] || '' }; });
-    if (rows.length && /^(nom|name|élève|eleve)\b/i.test(rows[0].name) && /^(identifiant|login|id)?$/i.test(rows[0].login)) rows.shift();
-    return rows;
-  }
+  const IMPORT_MAX = 1000;
+  // Couleur d'une classe : par niveau au lycée (Seconde, Première, Terminale), par formation dans le supérieur.
+  const classHue = c => {
+    if (c.year_rank < 30) return ['m1', 'm2', 'm5', 'm4', 'm3'][(c.year_rank % 10) % 5];
+    let h = 0; for (const ch of c.formation_key || c.name) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return 'm' + (h % 5 + 1);
+  };
 
   async function accountsPane(pane) {
     const [classes, users] = await Promise.all([api('/api/classes'), api('/api/users')]);
@@ -192,11 +192,15 @@
         ${sel('uc', 'class_id', cOpts(0), 'Classe (pour un élève)')}
         <p class="note">Un mot de passe provisoire est généré et affiché une seule fois.</p>
         <div class="err" id="uerr" role="alert"></div><button class="btn">Créer le compte</button></form>
-      <form class="card" id="imp"><h2>Importer une liste d'élèves</h2>
-        ${sel('ic', 'class_id', cOpts(0, 'Choisir une classe'), 'Classe')}
-        <div class="field"><label for="itx">Un élève par ligne</label><textarea id="itx" rows="6" placeholder="Martin Léa&#10;Durand Hugo ; hdurand&#10;(identifiant facultatif après un point-virgule)"></textarea></div>
-        <p class="note">Collez la colonne « Nom » d'un tableur. 500 élèves maximum par import.</p>
-        <div class="err" id="ierr" role="alert"></div><button class="btn">Importer</button></form></div>
+      <form class="card" id="imp"><h2>Importer une liste de classe</h2>
+        <p class="mute">Déposez le fichier exporté du logiciel de scolarité ou du tableur : les élèves sont enregistrés et répartis automatiquement dans leurs classes, par formation et par niveau.</p>
+        <label class="roster-drop" id="rdrop"><input type="file" id="rfile" accept=".xlsx,.csv,.txt,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" class="sr-only">
+          <span class="roster-ic">${icon('file-spreadsheet', 26)}</span><span><b id="rname">Choisir un fichier Excel ou CSV</b><small>ou le glisser ici · plusieurs onglets acceptés (un par classe)</small></span></label>
+        <details class="roster-paste"><summary>Ou coller la liste</summary>
+          <div class="field"><label for="itx" class="sr-only">Liste collée</label><textarea id="itx" rows="5" placeholder="Copiez les colonnes depuis Excel, en-têtes compris&#10;Nom	Prénoms	Formation	Niveau&#10;KOUASSI	Aya	Informatique	Licence 1"></textarea></div></details>
+        ${sel('ic', 'class_id', cOpts(0, 'Aucune : ligne ignorée'), 'Classe à utiliser si le fichier n\'en indique pas')}
+        <p class="note">Colonnes reconnues : Nom, Prénom(s), Classe, Formation ou Filière, Niveau, Matricule ou e-mail (devient l'identifiant). ${IMPORT_MAX} élèves maximum par import. <a href="#" id="rmodel">Télécharger un modèle</a></p>
+        <div class="err" id="ierr" role="alert"></div><button class="btn">Analyser la liste</button></form></div>
       <section class="card"><div class="toolbar"><h2>Comptes</h2><input id="q" type="search" placeholder="Rechercher…" aria-label="Rechercher" class="search"></div>
       <div class="tbl-wrap"><table class="tbl" id="ut"><thead><tr><th>Nom</th><th>Rôle</th><th>Identifiant</th><th>Classe</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>
       ${users.map(u => `<tr data-s="${esc((u.name + ' ' + u.email).toLowerCase())}"><td>${esc(u.name)}</td><td>${ROLE[u.role] || ''}</td><td><code>${esc(u.email)}</code></td>
@@ -211,15 +215,36 @@
         await credBox('Compte créé', [[e.target.name.value, r.login, r.password || '']]); adminView('accounts');
       } catch (x) { if (!x.handled) $('#uerr').textContent = x.message; }
     };
+    let picked = null;
+    const fileIn = $('#rfile'), drop = $('#rdrop');
+    const pick = f => { picked = f || null; $('#rname').textContent = f ? f.name : 'Choisir un fichier Excel ou CSV'; drop.classList.toggle('on', !!f); $('#ierr').textContent = ''; };
+    fileIn.onchange = () => pick(fileIn.files[0]);
+    ['dragenter', 'dragover'].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.add('over'); }));
+    ['dragleave', 'drop'].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.remove('over'); }));
+    drop.addEventListener('drop', e => pick(e.dataTransfer.files[0]));
+    $('#rmodel').onclick = e => { e.preventDefault(); download('modele-liste-eleves.csv', [['Nom', 'Prénoms', 'Formation', 'Niveau', 'Matricule'], ['KOUASSI', 'Aya Marie', 'Informatique', 'Licence 1', '24INF001'], ['BAMBA', 'Ali', 'Informatique', 'Licence 2', '23INF042'], ['TRAORÉ', 'Awa', 'Réseaux et télécoms', 'Master 1', '']]); };
     $('#imp').onsubmit = async e => {
-      e.preventDefault(); $('#ierr').textContent = '';
-      const rows = parseRows($('#itx').value);
-      if (!$('#ic').value) return $('#ierr').textContent = 'Choisissez une classe.';
-      if (!rows.length) return $('#ierr').textContent = 'Collez au moins un nom.';
+      e.preventDefault(); const err = $('#ierr'); err.textContent = '';
+      let sheets;
       try {
-        const r = await api('/api/users/import', 'POST', { class_id: Number($('#ic').value), rows });
-        showImport(r);
-      } catch (x) { if (!x.handled) { $('#ierr').textContent = x.message; if (x.data?.skipped?.length) $('#ierr').textContent += ' ' + x.data.skipped.map(s => `Ligne ${s.line} : ${s.reason}.`).join(' '); } }
+        if (picked) sheets = await Roster.read(picked);
+        else if ($('#itx').value.trim()) sheets = [{ name: '', rows: Roster.parseDelimited($('#itx').value) }];
+        else return err.textContent = 'Choisissez un fichier ou collez la liste.';
+      } catch (x) { return err.textContent = x.message; }
+      const R = Roster.extract(sheets);
+      if (!R.rows.length) return err.textContent = 'Aucun élève trouvé dans ce fichier. Vérifiez qu\'il contient une colonne « Nom ».';
+      const class_id = Number($('#ic').value) || undefined;
+      try {
+        const dry = await api('/api/users/import', 'POST', { rows: R.rows, class_id, dry: true });
+        if (!await rosterPreview(dry, R)) return;
+        const btn = e.target.querySelector('button.btn'); btn.disabled = true;
+        btn.textContent = dry.total > 100 ? `Création de ${dry.total} comptes… (jusqu'à une minute)` : 'Création des comptes…';
+        try { showImport(await api('/api/users/import', 'POST', { rows: R.rows, class_id })); } finally { btn.disabled = false; btn.textContent = 'Analyser la liste'; }
+      } catch (x) {
+        if (x.handled) return;
+        err.textContent = x.message;
+        if (x.data?.skipped?.length) err.textContent += ' ' + x.data.skipped.slice(0, 8).map(s => `Ligne ${s.line} : ${s.reason}.`).join(' ');
+      }
     };
     $('#q').oninput = e => { const v = e.target.value.trim().toLowerCase(); pane.querySelectorAll('#ut tbody tr').forEach(tr => tr.hidden = v && !tr.dataset.s.includes(v)); };
     pane.querySelectorAll('[data-mv]').forEach(s => s.onchange = async () => {
@@ -235,11 +260,24 @@
     });
   }
 
+  const plural = (n, w) => `${n} ${w}${n > 1 ? 's' : ''}`;
+  function rosterPreview(d, R) {
+    const fresh = d.classes.filter(c => !c.exists).length;
+    const body = `<p>${plural(d.total, 'élève')} réparti${d.total > 1 ? 's' : ''} dans ${plural(d.classes.length, 'classe')}${fresh ? `, dont ${fresh} à créer` : ''}. Les classes sont rangées par formation et par niveau.</p>
+      <ol class="roster-cls">${d.classes.map(c => `<li><div><b>${esc(c.name)}</b> <span class="pill ${c.exists ? '' : 'good'}">${c.exists ? 'Existante' : 'Nouvelle'}</span><small>${c.sample.map(esc).join(', ')}${c.count > c.sample.length ? '…' : ''}</small></div><span class="roster-n">${c.count}</span></li>`).join('')}</ol>
+      ${R.cols.length ? `<p class="note">Colonnes lues : ${R.cols.map(esc).join(', ')}.</p>` : ''}${R.notes.map(n => `<p class="note">${esc(n)}</p>`).join('')}
+      ${d.homonyms.length ? `<p class="notice">${plural(d.homonyms.length, 'homonyme')} dans la même classe (${d.homonyms.slice(0, 3).map(h => esc(h.name)).join(', ')}) : ${d.homonyms.length > 1 ? 'ils recevront' : 'il recevra'} un identifiant distinct.</p>` : ''}
+      ${d.skipped.length ? `<p class="notice warn">${plural(d.skipped.length, 'ligne')} ignorée${d.skipped.length > 1 ? 's' : ''} : ${d.skipped.slice(0, 6).map(s => `ligne ${s.line}${s.name ? ' (' + esc(s.name) + ')' : ''} : ${esc(s.reason.toLowerCase())}`).join(' ; ')}${d.skipped.length > 6 ? '…' : ''}.</p>` : ''}`;
+    return modal('Vérifier avant l\'import', body, [{ label: 'Annuler', value: 'no' }, { label: `Importer ${plural(d.total, 'élève')}`, value: 'yes', cls: '' }]).then(v => v === 'yes');
+  }
+
   async function showImport(r) {
-    const rows = [['Nom', 'Identifiant', 'Mot de passe', 'Classe'], ...r.created.map(c => [c.name, c.login, c.password, c.class])];
-    const skipped = r.skipped.length ? `<p class="notice warn">${r.skipped.length} ligne(s) ignorée(s) : ${r.skipped.map(s => `ligne ${s.line} (${esc(s.reason)})`).join(', ')}.</p>` : '';
-    const p = modal(`${r.created.length} compte${r.created.length > 1 ? 's' : ''} créé${r.created.length > 1 ? 's' : ''}`, `${skipped}<p class="mute">Téléchargez la liste maintenant : les mots de passe ne seront plus affichés. Ce sont des mots de passe provisoires : chaque élève choisira le sien à sa première connexion.</p>
-      <div class="tbl-wrap short"><table class="tbl"><tbody>${r.created.map(c => `<tr><td>${esc(c.name)}</td><td><code>${esc(c.login)}</code></td><td><code>${esc(c.password)}</code></td></tr>`).join('')}</tbody></table></div>`,
+    const rows = [['Classe', 'Nom', 'Identifiant', 'Mot de passe'], ...r.created.map(c => [c.class, c.name, c.login, c.password])];
+    const skipped = r.skipped.length ? `<p class="notice warn">${r.skipped.length} ligne(s) ignorée(s) : ${r.skipped.slice(0, 10).map(s => `ligne ${s.line} (${esc(s.reason)})`).join(', ')}${r.skipped.length > 10 ? '…' : ''}.</p>` : '';
+    const byClass = []; r.created.forEach(c => { const g = byClass.at(-1); if (g && g.name === c.class) g.list.push(c); else byClass.push({ name: c.class, list: [c] }); });
+    const head = r.new_classes ? `<p>${plural(r.new_classes, 'classe')} créée${r.new_classes > 1 ? 's' : ''} automatiquement.</p>` : '';
+    const p = modal(`${plural(r.created.length, 'compte')} créé${r.created.length > 1 ? 's' : ''}`, `${head}${skipped}<p class="mute">Téléchargez la liste maintenant : les mots de passe ne seront plus affichés. Ce sont des mots de passe provisoires : chaque élève choisira le sien à sa première connexion.</p>
+      <div class="tbl-wrap short"><table class="tbl"><tbody>${byClass.map(g => `<tr class="grp"><th colspan="3">${esc(g.name)} · ${g.list.length}</th></tr>` + g.list.map(c => `<tr><td>${esc(c.name)}</td><td><code>${esc(c.login)}</code></td><td><code>${esc(c.password)}</code></td></tr>`).join('')).join('')}</tbody></table></div>`,
       [{ label: 'Télécharger (CSV)', value: 'dl', cls: '' }, { label: 'Fermer', value: 'ok' }]);
     const v = await p; if (v === 'dl') download('identifiants-eleves.csv', rows);
     adminView('accounts');

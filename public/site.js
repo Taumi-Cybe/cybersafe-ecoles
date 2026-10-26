@@ -41,7 +41,7 @@
       <circle class="ring-core" cx="500" cy="150" r="66"/>
       <g class="chip-core"><rect x="435" y="85" width="130" height="130" rx="28"/>
         <g style="color:#ffffff">${nsvg('shield-check', 468, 118, 64)}</g></g>
-      ${nodes.map(n => `<g class="node"><rect x="${n[1] - 32}" y="${n[2] - 32}" width="64" height="64" rx="18"/><g style="color:#ebebeb">${nsvg(n[3], n[1] - 14, n[2] - 14, 28)}</g><text class="lbl" x="${n[1]}" y="${n[2] + 54}" text-anchor="middle">${n[4]}</text></g>`).join('')}
+      ${nodes.map((n, i) => `<g class="node" style="--nc:${['#6f93ff', '#a983ff', '#ffb44f', '#3fd69a', '#ff6fb0'][i % 5]}"><rect x="${n[1] - 32}" y="${n[2] - 32}" width="64" height="64" rx="18"/><g style="color:var(--nc)">${nsvg(n[3], n[1] - 14, n[2] - 14, 28)}</g><text class="lbl" x="${n[1]}" y="${n[2] + 54}" text-anchor="middle">${n[4]}</text></g>`).join('')}
       ${pulses}</svg>`;
   }
 

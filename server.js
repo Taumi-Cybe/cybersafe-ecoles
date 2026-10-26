@@ -8,6 +8,7 @@ const { open, syncContent, startBackups } = require('./db');
 const plans = require('./plans');
 const { createBilling } = require('./billing');
 const { hashPassword, verifyPassword, genPassword } = require('./auth');
+const classOrder = require('./classorder');
 const ctf = require('./ctf');
 const labs = require('./labs');
 const report = require('./report');
@@ -343,7 +344,7 @@ function createApp(opts = {}) {
   app.get('/api/classes', auth(['admin', 'teacher']), gate, (req, res) => {
     res.json(db.prepare(`SELECT c.*, (SELECT COUNT(*) FROM users WHERE class_id=c.id AND role='student') students FROM classes c
       WHERE c.school_id=? AND (?='admin' OR ${TEACHES('c')}) ORDER BY c.name`).all(req.user.school_id, req.user.role, req.user.id)
-      .map(c => { const t = teachersOf(c.id); return { ...c, teachers: t, teacher_ids: t.map(x => x.id) }; }));
+      .sort((a, b) => classOrder.compare(a.name, b.name)).map(c => { const t = teachersOf(c.id), o = classOrder.rank(c.name); return { ...c, teachers: t, teacher_ids: t.map(x => x.id), formation_key: o.formation, year_rank: o.rank }; }));
   });
   app.post('/api/classes', auth(['admin']), gate, (req, res) => {
     // Le niveau des classes est celui de l'établissement : un lycée n'a que des classes de lycée, une université que du supérieur.
@@ -395,28 +396,59 @@ function createApp(opts = {}) {
     res.json({ id, login, password: given ? undefined : password });
   }));
   // Import en masse : une ligne par élève, identifiant et mot de passe générés au besoin.
+  // Chaque ligne peut porter sa propre classe (`classe`, issue des colonnes Formation/Niveau/Classe d'un tableur) :
+  // les classes absentes sont créées, celles qui existent déjà (même nom, accents et casse ignorés) sont réutilisées.
+  // `dry: true` renvoie seulement l'aperçu, sans rien enregistrer.
+  const IMPORT_MAX = 1000;
   app.post('/api/users/import', auth(['admin']), gate, wrap(async (req, res) => {
-    const cls = ownClass(req, Number(req.body?.class_id)); if (!cls) return res.status(400).json({ error: 'Choisissez une classe.' });
+    const def = req.body?.class_id ? ownClass(req, Number(req.body.class_id)) : null;
+    if (req.body?.class_id && !def) return res.status(400).json({ error: 'Classe inconnue.' });
     const rows = Array.isArray(req.body?.rows) ? req.body.rows : [];
     if (!rows.length) return res.status(400).json({ error: 'Aucune ligne à importer.' });
-    if (rows.length > 500) return res.status(400).json({ error: '500 élèves maximum par import.' });
+    if (rows.length > IMPORT_MAX) return res.status(400).json({ error: `${IMPORT_MAX} élèves maximum par import.` });
+    const existing = db.prepare('SELECT id,name FROM classes WHERE school_id=?').all(req.user.school_id);
+    const byKey = new Map(existing.map(c => [classOrder.key(c.name), c]));
+    const groups = new Map();                       // clé → { name, id|null, rows: [] }
+    const groupFor = raw => {
+      const name = text(raw, 80).replace(/\s+/g, ' ');
+      if (!name) return def ? groupFor(def.name) : null;
+      const key = classOrder.key(name);
+      if (!groups.has(key)) { const c = byKey.get(key); groups.set(key, { name: c ? c.name : name, id: c ? c.id : null, rows: [] }); }
+      return groups.get(key);
+    };
     const taken = new Set(), isTaken = l => taken.has(l) || !!db.prepare('SELECT 1 FROM users WHERE email=?').get(l);
-    const todo = [], skipped = [];
+    const seen = new Set(), todo = [], skipped = [], homonyms = [];
     rows.forEach((r, i) => {
-      const name = text(r?.name, 100); if (!name) return skipped.push({ line: i + 1, name: '', reason: 'Nom manquant' });
+      const line = Number(r?.line) || i + 1;
+      const name = text(r?.name, 100).replace(/\s+/g, ' '); if (!name) return skipped.push({ line, name: '', reason: 'Nom manquant' });
+      const g = groupFor(r?.classe); if (!g) return skipped.push({ line, name, reason: 'Classe manquante' });
+      const dup = classOrder.plain(name) + '|' + classOrder.plain(g.name);   // homonymes : gardés (cela arrive), mais signalés dans l'aperçu
+      if (seen.has(dup)) homonyms.push({ line, name, class: g.name }); seen.add(dup);
+      if (g.id && db.prepare("SELECT 1 FROM users WHERE class_id=? AND role='student' AND lower(name)=lower(?)").get(g.id, name)) return skipped.push({ line, name, reason: 'Déjà inscrit dans cette classe' });
       let login = norm(r?.login);
-      if (login) { if (!LOGIN.test(login)) return skipped.push({ line: i + 1, name, reason: 'Identifiant invalide' }); if (isTaken(login)) return skipped.push({ line: i + 1, name, reason: 'Identifiant déjà utilisé' }); }
+      if (login) { if (!LOGIN.test(login)) return skipped.push({ line, name, reason: 'Identifiant invalide' }); if (isTaken(login)) return skipped.push({ line, name, reason: 'Identifiant déjà utilisé' }); }
       else { const base = slug(name) || 'eleve'; login = base; for (let k = 2; isTaken(login); k++) login = base + k; }
-      taken.add(login); todo.push({ name, login, password: genPassword() });
+      taken.add(login); const t = { name, login, group: g }; g.rows.push(t); todo.push(t);
     });
+    const summary = [...groups.values()].filter(g => g.rows.length).sort((a, b) => classOrder.compare(a.name, b.name))
+      .map(g => ({ name: g.name, exists: !!g.id, count: g.rows.length, sample: g.rows.slice(0, 4).map(t => t.name) }));
     if (!todo.length) return res.status(400).json({ error: 'Aucune ligne valide.', skipped });
+    if (req.body?.dry) return res.json({ dry: true, total: todo.length, classes: summary, skipped, homonyms });
     const f = seatCheck(req, todo.length); if (f) return res.status(f.status).json(f.body);
-    const hashes = await Promise.all(todo.map(t => hashPassword(t.password)));
+    todo.forEach(t => t.password = genPassword());
+    // Hachage par petits lots : laisse des fils libres pour les connexions des autres utilisateurs pendant un gros import.
+    const hashes = [];
+    for (let i = 0; i < todo.length; i += 3) hashes.push(...await Promise.all(todo.slice(i, i + 3).map(t => hashPassword(t.password))));
+    const level = req.school.type;
     db.transaction(() => {
+      const mk = db.prepare('INSERT INTO classes (school_id,name,level) VALUES (?,?,?)');
+      for (const g of groups.values()) if (g.rows.length && !g.id) g.id = Number(mk.run(req.user.school_id, g.name, level).lastInsertRowid);
       const ins = db.prepare("INSERT INTO users (school_id,role,name,email,password_hash,class_id,must_change_password) VALUES (?,'student',?,?,?,?,1)");
-      todo.forEach((t, i) => ins.run(req.user.school_id, t.name, t.login, hashes[i], cls.id));
+      todo.forEach((t, i) => ins.run(req.user.school_id, t.name, t.login, hashes[i], t.group.id));
     })();
-    res.json({ created: todo.map(t => ({ ...t, class: cls.name })), skipped });
+    const created = todo.map(t => ({ name: t.name, login: t.login, password: t.password, class: t.group.name }))
+      .sort((a, b) => classOrder.compare(a.class, b.class) || a.name.localeCompare(b.name, 'fr'));
+    res.json({ created, skipped, classes: summary, new_classes: summary.filter(c => !c.exists).length });
   }));
   app.patch('/api/users/:id', auth(['admin']), gate, (req, res) => {
     const u = ownUser(req, Number(req.params.id)); if (!u) return res.status(404).json({ error: 'Compte introuvable.' });
@@ -1310,7 +1342,7 @@ function createApp(opts = {}) {
           average: g?.averages.general ?? null, homework: g?.averages.homework ?? null });
       }
     }
-    res.json([...out.values()].map(c => {
+    res.json([...out.values()].sort((a, b) => classOrder.compare(a.name, b.name)).map(c => {
       const scored = c.students.filter(s => s.avgScore !== null), n = Math.max(0, (perLevel[c.level] || 0) - hiddenN.get(c.id));
       const avgs = c.students.map(s => s.average).filter(x => x != null);
       c.average = avgs.length ? Math.round(10 * avgs.reduce((a, b) => a + b, 0) / avgs.length) / 10 : null;
