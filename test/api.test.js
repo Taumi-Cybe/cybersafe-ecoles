@@ -1451,3 +1451,47 @@ test('rendus à corriger : boîte de l\'enseignant, identité, heure, retard, no
     assert.equal((await tc.post('/api/rendus/grade', { key: `lab:tp-s-nmap:${zoe.id}`, score: 10 })).status, 404);
   } finally { ctx.close(); }
 });
+
+test('carnet de notes : saisie manuelle, modification, bulletin par module', async () => {
+  const ctx = boot();
+  try {
+    const { admin, schoolId } = await school(ctx, 'cn', 'superieur');
+    ctx.db.prepare("UPDATE schools SET status='active', plan='ecole', period_end=? WHERE id=?").run(new Date(Date.now() + 1e10).toISOString(), schoolId);
+    const teacher = (await admin.post('/api/users', { role: 'teacher', name: 'Prof', email: 'prof-cn' })).data;
+    const cls = (await admin.post('/api/classes', { name: 'Informatique Licence 1', teacher_id: teacher.id })).data;
+    const other = (await admin.post('/api/classes', { name: 'Réseaux Master 1' })).data;
+    const awa = (await admin.post('/api/users', { role: 'student', name: 'Awa', email: 'awa-cn', class_id: cls.id })).data;
+    const out = (await admin.post('/api/users', { role: 'student', name: 'Hors', email: 'hors-cn', class_id: other.id })).data;
+    const login = async (email, password) => { const c = ctx.client(); await c.post('/api/login', { email, password }); return c; };
+    const tc = await login('prof-cn', teacher.password), sa = await login('awa-cn', awa.password);
+    const hw = (await tc.post('/api/assignments', { class_id: cls.id, kind: 'text', title: 'Exposé oral', due_at: new Date(Date.now() + 864e5).toISOString(), max_score: 10 })).data;
+    const book = (await tc.get('/api/gradebook?class_id=' + cls.id)).data;
+    assert.ok(book.evaluations.find(e => e.key === 'hw:' + hw.id)); assert.ok(book.evaluations.find(e => e.key === 'lab:tp-s-nmap' && !e.assigned));
+    assert.equal((await tc.get('/api/gradebook?class_id=' + other.id)).status, 404, 'pas une de ses classes');
+    // note saisie sans rendu en ligne (exposé oral), puis modifiée
+    assert.equal((await tc.post('/api/gradebook/grade', { class_id: cls.id, eval: 'hw:' + hw.id, student_id: awa.id, score: 11 })).status, 400);
+    assert.equal((await tc.post('/api/gradebook/grade', { class_id: cls.id, eval: 'hw:' + hw.id, student_id: awa.id, score: '7,5' })).data.grade.on20, 15);
+    assert.equal((await tc.post('/api/gradebook/grade', { class_id: cls.id, eval: 'hw:' + hw.id, student_id: awa.id, score: 9, feedback: 'Très clair.' })).data.grade.score, 9);
+    assert.equal((await tc.post('/api/gradebook/grade', { class_id: cls.id, eval: 'hw:' + hw.id, student_id: out.id, score: 5 })).status, 404);
+    // TP libre noté à la main : compte dans le bulletin
+    await tc.post('/api/gradebook/grade', { class_id: cls.id, eval: 'lab:tp-s-nmap', student_id: awa.id, score: 14 });
+    const sheet = (await tc.get(`/api/gradebook/sheet?class_id=${cls.id}&eval=lab:tp-s-nmap`)).data;
+    assert.equal(sheet.students[0].grade.score, 14); assert.equal(sheet.students[0].submitted, null);
+    let g = (await sa.get('/api/reports/me')).data;
+    assert.equal(g.averages.homework, 18); assert.equal(g.averages.labs, 14);
+    assert.equal(g.labs.list[0].by, 'enseignant');
+    // bulletin par module : 5 modules au lieu de 22 cours ; un cours fait donne la note de son module
+    assert.equal(g.modules.length, 5); assert.equal(g.modules.reduce((a, m) => a + m.total, 0), g.courses.length);
+    const mod = ctx.db.prepare("SELECT id FROM modules WHERE level='superieur' AND category='Cryptographie' LIMIT 1").get().id;
+    const qs = (await sa.get('/api/modules/' + mod)).data.questions;
+    await sa.post(`/api/modules/${mod}/submit`, { answers: {} });
+    g = (await sa.get('/api/reports/me')).data;
+    const sec = g.modules.find(m => m.name === 'Sécurité'); assert.equal(sec.done, 1); assert.equal(g.averages.courses, sec.note);
+    // effacer une note
+    await tc.post('/api/gradebook/grade', { class_id: cls.id, eval: 'lab:tp-s-nmap', student_id: awa.id, score: '' });
+    assert.equal((await sa.get('/api/reports/me')).data.averages.labs, null);
+    // le PDF du bulletin se génère
+    assert.equal((await sa.getRaw('/api/report/me.pdf')).status, 200);
+    void qs;
+  } finally { ctx.close(); }
+});

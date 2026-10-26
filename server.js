@@ -1067,7 +1067,7 @@ function createApp(opts = {}) {
         const a = labAssign(r.cid, r.lab_id); r.due_at = a ? a.due_at : null;
         const st = db.prepare('SELECT score,total,submitted_at FROM lab_state WHERE user_id=? AND lab_id=?').get(r.uid, r.lab_id);
         out.push({ ...base(r, 'lab', `lab:${r.lab_id}:${r.uid}`), title: l.title, tool: l.tool, niveau: l.niveau || 1, assignment_id: a ? a.id : null, max_score: a ? (a.max_score || 20) : 20,
-          in_report: !!a, auto: st ? { score: st.score, total: st.total, submitted_at: st.submitted_at } : null, grade: labGrade(r.uid, r.lab_id, a) });
+          in_report: true, auto: st ? { score: st.score, total: st.total, submitted_at: st.submitted_at } : null, grade: labGrade(r.uid, r.lab_id, a) });
       }
     }
     if (!only || only.type === 'hw') {
@@ -1146,6 +1146,61 @@ function createApp(opts = {}) {
     else db.prepare('DELETE FROM lab_report_grades WHERE user_id=? AND lab_id=?').run(k.uid, k.ref);
     report.recordHistory(db, k.uid);
     res.json({ ok: true, item: renduItems(req, k)[0] });
+  });
+
+  /* ───── Carnet de notes : saisie manuelle par l'enseignant ─────
+     Pour une classe et une évaluation (devoir ou TP), l'enseignant saisit ou corrige la note de chaque élève,
+     qu'il ait rendu son travail en ligne ou non (copie papier, oral…). La note part directement au bulletin. */
+  const evalOf = (req, c, ev) => {
+    const m = /^(hw|lab):(.{1,80})$/.exec(String(ev || '')); if (!m) return null;
+    if (m[1] === 'hw') { const a = db.prepare('SELECT * FROM assignments WHERE id=? AND class_id=?').get(Number(m[2]), c.id); return a && a.kind !== 'lab' ? { type: 'hw', a, max: a.max_score || 20, title: a.title } : null; }
+    const l = labs.byId.get(m[2]); if (!l || l.level !== c.level) return null;
+    const a = labAssign(c.id, l.id); return { type: 'lab', l, a, max: a ? (a.max_score || 20) : 20, title: l.title };
+  };
+  app.get('/api/gradebook', auth(['admin', 'teacher']), gate, (req, res) => {
+    const c = staffClass(req, req.query.class_id); if (!c) return res.status(404).json({ error: 'Classe introuvable.' });
+    const hw = db.prepare("SELECT id,title,kind,due_at,max_score FROM assignments WHERE class_id=? AND kind<>'lab' ORDER BY due_at DESC").all(c.id)
+      .map(a => ({ key: 'hw:' + a.id, type: 'hw', title: a.title, kind: a.kind, due_at: a.due_at, max_score: a.max_score || 20 }));
+    const tps = labs.LABS.filter(l => l.level === c.level).map(l => { const a = labAssign(c.id, l.id); return { key: 'lab:' + l.id, type: 'lab', title: l.title, niveau: l.niveau || 1, assigned: !!a, due_at: a ? a.due_at : null, max_score: a ? (a.max_score || 20) : 20 }; });
+    res.json({ class: { id: c.id, name: c.name }, evaluations: [...hw, ...tps] });
+  });
+  app.get('/api/gradebook/sheet', auth(['admin', 'teacher']), gate, (req, res) => {
+    const c = staffClass(req, req.query.class_id); if (!c) return res.status(404).json({ error: 'Classe introuvable.' });
+    const e = evalOf(req, c, req.query.eval); if (!e) return res.status(404).json({ error: 'Évaluation introuvable pour cette classe.' });
+    const students = db.prepare("SELECT id,name,email FROM users WHERE class_id=? AND role='student'").all(c.id).sort((x, y) => x.name.localeCompare(y.name, 'fr'));
+    res.json({ title: e.title, type: e.type, max_score: e.max, due_at: e.a ? e.a.due_at : null, students: students.map(u => {
+      let sub = null, grade = null, auto = null;
+      if (e.type === 'hw') {
+        const s = db.prepare('SELECT submitted_at, file_id FROM submissions WHERE assignment_id=? AND user_id=?').get(e.a.id, u.id); if (s) sub = { at: s.submitted_at, file: !!s.file_id };
+        grade = report.assignmentGrade(db, e.a, u.id);
+      } else {
+        const r = db.prepare('SELECT submitted_at FROM lab_reports WHERE user_id=? AND lab_id=?').get(u.id, e.l.id); if (r) sub = { at: r.submitted_at, file: true };
+        const st = db.prepare('SELECT score,total FROM lab_state WHERE user_id=? AND lab_id=?').get(u.id, e.l.id); if (st) auto = { score: st.score, total: st.total };
+        grade = labGrade(u.id, e.l.id, e.a);
+      }
+      return { id: u.id, name: u.name, login: u.email, submitted: sub, auto, grade, key: sub ? `${e.type}:${e.type === 'hw' ? e.a.id : e.l.id}:${u.id}` : null };
+    }) });
+  });
+  app.post('/api/gradebook/grade', auth(['admin', 'teacher']), gate, (req, res) => {
+    const c = staffClass(req, req.body?.class_id); if (!c) return res.status(404).json({ error: 'Classe introuvable.' });
+    const e = evalOf(req, c, req.body?.eval); if (!e) return res.status(404).json({ error: 'Évaluation introuvable pour cette classe.' });
+    const u = db.prepare("SELECT id FROM users WHERE id=? AND class_id=? AND role='student'").get(Number(req.body?.student_id), c.id);
+    if (!u) return res.status(404).json({ error: 'Élève introuvable dans cette classe.' });
+    const raw = req.body?.score, clear = raw === '' || raw == null;
+    const score = Number(String(raw ?? '').replace(',', '.').trim());
+    if (!clear && (isNaN(score) || score < 0 || score > e.max)) return res.status(400).json({ error: `Note entre 0 et ${String(e.max).replace('.', ',')}.` });
+    const fb = text(req.body?.feedback, 4000) || null, now = new Date().toISOString(), sc = Math.round(score * 100) / 100;
+    const aid = e.type === 'hw' ? e.a.id : e.a ? e.a.id : null;
+    if (clear) {
+      if (aid) db.prepare('DELETE FROM assignment_grades WHERE assignment_id=? AND user_id=?').run(aid, u.id);
+      else db.prepare('DELETE FROM lab_report_grades WHERE user_id=? AND lab_id=?').run(u.id, e.l.id);
+    } else if (aid) db.prepare(`INSERT INTO assignment_grades (assignment_id,user_id,score,feedback,grader_id,graded_at) VALUES (?,?,?,?,?,?)
+      ON CONFLICT(assignment_id,user_id) DO UPDATE SET score=excluded.score, feedback=excluded.feedback, grader_id=excluded.grader_id, graded_at=excluded.graded_at`).run(aid, u.id, sc, fb, req.user.id, now);
+    else db.prepare(`INSERT INTO lab_report_grades (user_id,lab_id,score,max_score,feedback,grader_id,graded_at) VALUES (?,?,?,?,?,?,?)
+      ON CONFLICT(user_id,lab_id) DO UPDATE SET score=excluded.score, max_score=excluded.max_score, feedback=excluded.feedback, grader_id=excluded.grader_id, graded_at=excluded.graded_at`).run(u.id, e.l.id, sc, e.max, fb, req.user.id, now);
+    report.recordHistory(db, u.id);
+    const g = report.grades(db, u.id);
+    res.json({ ok: true, grade: e.type === 'hw' ? report.assignmentGrade(db, e.a, u.id) : labGrade(u.id, e.l.id, e.a), general: g.averages.general });
   });
 
   /* ───── Bulletins : appréciations par période ───── */

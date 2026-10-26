@@ -4,6 +4,7 @@ const path = require('path');
 const PDFDocument = require('pdfkit');
 const ctf = require('./ctf');
 const labs = require('./labs');
+const modmap = require('./public/modmap.js');
 
 const LEVEL_NAME = { lycee: 'Lycée', superieur: 'Université / Supérieur' };
 const on20 = (s, t) => t ? Math.round(200 * s / t) / 10 : null;
@@ -57,15 +58,31 @@ function grades(db, uid) {
   const list = ctf.CHALLENGES.filter(c => c.level === u.level), max = list.reduce((a, c) => a + c.points, 0);
   const st = db.prepare('SELECT COUNT(*) n, COALESCE(SUM(points),0) p FROM ctf_state WHERE user_id=? AND solved_at IS NOT NULL').get(uid);
   const tried = db.prepare('SELECT COUNT(*) n FROM ctf_state WHERE user_id=?').get(uid).n;
-  const coursesAvg = mean(courses.map(c => c.note));
+  // Bulletin par module : les cours sont regroupés dans leurs grands modules ; la note d'un module est la moyenne
+  // des cours faits, et la moyenne « Cours » est la moyenne des modules (chaque module pèse autant).
+  const meta = modmap.MODULES[u.level] || [], order = meta.map(x => x[0]), byMod = new Map();
+  courses.forEach(c => { const n = modmap.groupOf(u.level, c.category); if (!byMod.has(n)) byMod.set(n, []); byMod.get(n).push(c); });
+  const modules = [...byMod.entries()].sort((a, b) => (order.indexOf(a[0]) + 1 || 99) - (order.indexOf(b[0]) + 1 || 99))
+    .map(([name, list]) => ({ name, hue: (meta.find(x => x[0] === name) || [])[3] || null, done: list.filter(c => c.total).length, total: list.length, note: mean(list.map(c => c.note)),
+      courses: list.map(c => ({ title: c.title, note: c.note, score: c.score, total: c.total })) }));
+  const coursesAvg = mean(modules.map(m => m.note));
   const exam = ex ? { best: ex.best, total: ex.total, attempts: ex.attempts, note: on20(ex.best, ex.total) } : null;
   const ctfRes = { points: st.p, max, solved: st.n, count: list.length, note: (st.n || tried) && max ? on20(st.p, max) : null };
+  // Travaux pratiques : la note saisie par l'enseignant (TP donné en devoir ou compte rendu noté) prime sur le score automatique des questions.
   const labList = labs.LABS.filter(l => l.level === u.level);
-  const labDone = db.prepare('SELECT COALESCE(SUM(score),0) s, COALESCE(SUM(total),0) t, COUNT(*) n FROM lab_state WHERE user_id=? AND lab_id IN (' + labList.map(() => '?').join(',') + ')').get(uid, ...labList.map(l => l.id));
-  const labsRes = { done: labDone.n, count: labList.length, score: labDone.s, total: labDone.t, note: labDone.t ? on20(labDone.s, labDone.t) : null };
+  const auto = new Map(db.prepare('SELECT lab_id,score,total FROM lab_state WHERE user_id=?').all(uid).map(r => [r.lab_id, r]));
+  const freeG = new Map(db.prepare('SELECT lab_id,score,max_score,feedback FROM lab_report_grades WHERE user_id=?').all(uid).map(r => [r.lab_id, r]));
+  const labAssigned = new Map(u.class_id ? db.prepare("SELECT ref, id, max_score FROM assignments WHERE class_id=? AND kind='lab' ORDER BY due_at").all(u.class_id).map(a => [a.ref, a]) : []);
+  const labItems = labList.map(l => {
+    const a = labAssigned.get(l.id), ag = a ? assignmentGrade(db, a, uid) : null, fg = freeG.get(l.id), at = auto.get(l.id);
+    const teacher = ag ? { score: ag.score, max: ag.max_score, feedback: ag.feedback } : fg ? { score: fg.score, max: fg.max_score, feedback: fg.feedback || '' } : null;
+    const note = teacher ? on20(teacher.score, teacher.max) : at ? on20(at.score, at.total) : null;
+    return note == null ? null : { id: l.id, title: l.title, note, by: teacher ? 'enseignant' : 'auto', score: teacher ? teacher.score : at.score, max: teacher ? teacher.max : at.total, feedback: teacher ? teacher.feedback : '' };
+  }).filter(Boolean);
+  const labsRes = { done: labItems.length, count: labList.length, note: mean(labItems.map(x => x.note)), list: labItems };
   const assigns = u.class_id ? db.prepare('SELECT * FROM assignments WHERE class_id=? ORDER BY due_at').all(u.class_id) : [];
   const stats = assigns.map(a => assignmentStatus(db, a, uid));
-  const graded = assigns.map(a => ({ a, g: assignmentGrade(db, a, uid) })).filter(x => x.g);
+  const graded = assigns.filter(a => a.kind !== 'lab').map(a => ({ a, g: assignmentGrade(db, a, uid) })).filter(x => x.g);   // TP en devoir : comptés avec les TP
   const homeworkAvg = mean(graded.map(x => x.g.on20));
   const comments = db.prepare('SELECT period, text, updated_at FROM report_comments WHERE user_id=?').all(uid);
   const periods = periodsFor(db.prepare('SELECT type, period_scheme FROM schools WHERE id=?').get(u.school_id));
@@ -75,7 +92,7 @@ function grades(db, uid) {
     student: { id: u.id, name: u.name, login: u.email, class_name: u.class_name, level: u.level, level_name: LEVEL_NAME[u.level] || '' },
     school: { name: school.name, city: school.city || '', director_name: school.director_name || '', director_title: school.director_title || 'Le chef d\'établissement',
       school_year: school.school_year || schoolYear(), signature: school.signature || null },
-    courses, exam, ctf: ctfRes, labs: labsRes,
+    courses, modules, exam, ctf: ctfRes, labs: labsRes,
     homework: graded.map(({ a, g }) => ({ id: a.id, title: a.title, due_at: a.due_at, ...g })),
     averages: { courses: coursesAvg, homework: homeworkAvg, exam: exam ? exam.note : null, ctf: ctfRes.note, labs: labsRes.note, general: mean([coursesAvg, homeworkAvg, exam ? exam.note : null, ctfRes.note, labsRes.note]) },
     progress: { done: courses.filter(c => c.total).length, total: courses.length },
@@ -119,7 +136,7 @@ function page(doc, g) {
   const cx = [L, L + W * 0.55, L + W * 0.78, L + W * 0.9];
   const head = () => {
     doc.font('B').fontSize(8).fillColor(MUTE);
-    doc.text('COURS', cx[0] + 6, y, { width: W * 0.5 }); doc.text('DOMAINE', cx[1], y); doc.text('RÉSULTAT', cx[2], y); doc.text('NOTE /20', cx[3], y, { width: W * 0.1, align: 'right' });
+    doc.text('MODULE', cx[0] + 6, y, { width: W * 0.5 }); doc.text('TYPE', cx[1], y); doc.text('RÉSULTAT', cx[2], y); doc.text('NOTE /20', cx[3], y, { width: W * 0.1, align: 'right' });
     y += 14; doc.moveTo(L, y).lineTo(L + W, y).strokeColor(LINE).lineWidth(1).stroke(); y += 5;
   };
   head();
@@ -133,11 +150,11 @@ function page(doc, g) {
     doc.font('B').fillColor(note == null ? MUTE : INK).text(fmt(note), cx[3], y, { width: W * 0.1, align: 'right' });
     y += Math.max(16, h + 6); doc.moveTo(L, y - 4).lineTo(L + W, y - 4).strokeColor('#eeeeee').lineWidth(.6).stroke();
   };
-  g.courses.forEach(c => row(c.title, c.category, c.total ? `${c.score}/${c.total}` : 'Non fait', c.note));
+  (g.modules || []).forEach(m => row(m.name, 'Module', `${m.done}/${m.total} cours`, m.note));
   y += 4;
   row('Quiz final du niveau', 'Évaluation', g.exam ? `${g.exam.best}/${g.exam.total}` : 'Non passé', g.averages.exam, true);
   row('Défis CTF', 'Pratique', `${g.ctf.points}/${g.ctf.max} pts`, g.averages.ctf, true);
-  if (g.labs && g.labs.count) row('Travaux pratiques', 'Pratique', `${g.labs.done}/${g.labs.count} TP`, g.averages.labs, true);
+  if (g.labs && g.labs.count) row('Travaux pratiques', 'Pratique', `${g.labs.done}/${g.labs.count} TP notés`, g.averages.labs, true);
   if (g.homework.length) row(`Devoirs notés (${g.homework.length})`, 'Travail personnel', '', g.averages.homework, true);
   // Synthèse
   y += 10;
@@ -173,7 +190,7 @@ function page(doc, g) {
   doc.font('R').fontSize(9.5).fillColor(INK).text(g.school.director_name || '', sx, sy + 64, { width: sw });
   // Pied de page (écrit dans la marge basse : on la libère pour éviter une page blanche)
   const mb = doc.page.margins.bottom; doc.page.margins.bottom = 0;
-  doc.font('R').fontSize(7).fillColor(MUTE).text('Document édité par CyberSafe Écoles à partir des résultats enregistrés sur la plateforme. Notes ramenées sur 20 ; moyenne générale = moyenne des cours, des devoirs notés, du quiz final et des défis CTF disponibles.',
+  doc.font('R').fontSize(7).fillColor(MUTE).text('Document édité par CyberSafe Écoles à partir des résultats enregistrés sur la plateforme. Notes ramenées sur 20. Note d’un module = moyenne de ses cours faits ; moyenne générale = moyenne des modules, des devoirs, des TP, du quiz final et des défis CTF disponibles.',
     L, doc.page.height - 44, { width: W, align: 'center', lineBreak: true });
   doc.page.margins.bottom = mb;
 }

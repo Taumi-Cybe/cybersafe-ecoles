@@ -104,7 +104,7 @@
 
   /* ── Espace établissement ── */
   let tab = 'follow';
-  const TABS = [['follow', 'Suivi'], ['classes', 'Classes'], ['accounts', 'Comptes'], ['courses', 'Cours'], ['homework', 'Devoirs'], ['labs', 'TP'], ['rendus', 'Rendus'], ['reports', 'Bulletins'], ['billing', 'Facturation']];
+  const TABS = [['follow', 'Suivi'], ['classes', 'Classes'], ['accounts', 'Comptes'], ['courses', 'Cours'], ['homework', 'Devoirs'], ['labs', 'TP'], ['rendus', 'Rendus et notes'], ['reports', 'Bulletins'], ['billing', 'Facturation']];
 
   async function adminView(want, notice) {
     if (want) tab = want;
@@ -400,7 +400,7 @@
   let ttab = 'follow';
   async function teacherView(want) {
     if (want) ttab = want;
-    const T = [['follow', 'Suivi'], ['rendus', 'Rendus à corriger'], ['courses', 'Mes cours'], ['homework', 'Devoirs'], ['labs', 'TP'], ['reports', 'Bulletins']];
+    const T = [['follow', 'Suivi'], ['rendus', 'Rendus et notes'], ['courses', 'Mes cours'], ['homework', 'Devoirs'], ['labs', 'TP'], ['reports', 'Bulletins']];
     app.innerHTML = `<div class="container stack"><div class="page-title"><h1>Espace enseignant</h1><p class="mute">Suivez vos classes, donnez des devoirs, rédigez les appréciations.</p></div>
       <div class="atabs" role="tablist">${T.map(([k, v]) => `<button role="tab" data-tt="${k}" aria-selected="${k === ttab}">${v}</button>`).join('')}</div><div id="pane" class="stack"></div></div>`;
     app.querySelectorAll('[data-tt]').forEach(b => b.onclick = () => teacherView(b.dataset.tt));
