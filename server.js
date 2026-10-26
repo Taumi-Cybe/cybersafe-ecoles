@@ -480,6 +480,7 @@ function createApp(opts = {}) {
       db.prepare('DELETE FROM submissions WHERE user_id=?').run(u.id);
       rmLabReports('user_id=?', u.id);
       db.prepare('DELETE FROM lab_state WHERE user_id=?').run(u.id);
+      db.prepare('DELETE FROM lab_report_grades WHERE user_id=?').run(u.id);
       db.prepare('DELETE FROM password_resets WHERE user_id=?').run(u.id);
       db.prepare('DELETE FROM appreciations WHERE user_id=?').run(u.id);
       for (const t of ['assignment_grades', 'report_comments', 'exercise_responses', 'grades_history']) db.prepare(`DELETE FROM ${t} WHERE user_id=?`).run(u.id);
@@ -724,6 +725,7 @@ function createApp(opts = {}) {
     if (!teacher) {
       const r = labState(req.user.id).get(l.id); if (r) { v.done = true; v.score = r.score; v.answered = JSON.parse(r.answers); }
       const due = labDue(req.user.id, l.id); v.due_at = due; v.closed = !!(due && Date.parse(due) < Date.now()); v.report = labReport(req.user.id, l.id);
+      if (v.report) { const cid = classOf(req.user.id); v.report.grade = labGrade(req.user.id, l.id, cid ? labAssign(cid, l.id) : null); }
     }
     res.json(v);
   });
@@ -1025,6 +1027,125 @@ function createApp(opts = {}) {
     if (!r.changes) return res.status(404).json({ error: 'Aucune note à retirer.' });
     report.recordHistory(db, Number(req.params.studentId));
     res.json({ ok: true });
+  });
+
+  /* ───── Rendus à corriger ─────
+     Une seule boîte de réception pour l'enseignant : comptes rendus PDF des TP et devoirs rendus (fichier ou texte)
+     de ses classes, avec l'identité complète de l'élève, le jour et l'heure exacts du dépôt et l'écart à la date limite.
+     Clé d'un rendu : « lab:<id du TP>:<id élève> » ou « hw:<id du devoir>:<id élève> ». */
+  const staffClassIds = req => db.prepare(`SELECT c.id FROM classes c WHERE c.school_id=? AND (?='admin' OR ${TEACHES('c')})`).all(req.user.school_id, req.user.role, req.user.id).map(c => c.id);
+  const words = s => classOrder.plain(s).replace(/[^a-z0-9]+/g, ' ').split(' ').filter(w => w.length >= 3);
+  // Le nom du fichier désigne-t-il un autre élève de la classe ? (ex. « TP-nmap-Kone-Paul.pdf » déposé par Awa Traoré)
+  function nameClash(fileName, own, mates) {
+    const fw = new Set(words(String(fileName).replace(/\.[a-z0-9]+$/i, ''))); if (!fw.size) return null;
+    const ownW = words(own); if (ownW.some(w => fw.has(w))) return null;
+    const other = mates.find(m => { const mw = words(m.name); return mw.length && mw.filter(w => fw.has(w)).length >= Math.min(2, mw.length); });
+    return other ? other.name : null;
+  }
+  const labAssign = (cid, labId) => db.prepare("SELECT * FROM assignments WHERE class_id=? AND kind='lab' AND ref=? ORDER BY due_at DESC LIMIT 1").get(cid, labId) || null;
+  function labGrade(uid, labId, a) {
+    if (a) return report.assignmentGrade(db, a, uid);
+    const g = db.prepare('SELECT score,max_score,feedback,graded_at FROM lab_report_grades WHERE user_id=? AND lab_id=?').get(uid, labId);
+    return g ? { score: g.score, max_score: g.max_score, on20: Math.round(200 * g.score / g.max_score) / 10, feedback: g.feedback || '', graded_at: g.graded_at } : null;
+  }
+  function renduItems(req, only) {
+    const cls = staffClassIds(req); if (!cls.length) return [];
+    const ph = cls.map(() => '?').join(','), out = [];
+    const mates = new Map(); const matesOf = cid => { if (!mates.has(cid)) mates.set(cid, db.prepare("SELECT id,name FROM users WHERE class_id=? AND role='student'").all(cid)); return mates.get(cid); };
+    const base = (r, type, key) => {
+      const late = r.due_at ? Date.parse(r.submitted_at) - Date.parse(r.due_at) : null;
+      return { key, type, student: { id: r.uid, name: r.uname, login: r.login }, class: { id: r.cid, name: r.cname }, submitted_at: r.submitted_at, due_at: r.due_at || null,
+        late_ms: late != null && late > 0 ? late : 0, file: r.fname ? { name: r.fname, size: r.fsize, fingerprint: (r.sha || '').slice(0, 12), pdf: /\.pdf$/i.test(r.fname) } : null,
+        clash: r.fname ? nameClash(r.fname, r.uname, matesOf(r.cid).filter(m => m.id !== r.uid)) : null };
+    };
+    if (!only || only.type === 'lab') {
+      const rows = db.prepare(`SELECT r.lab_id, r.submitted_at, u.id uid, u.name uname, u.email login, c.id cid, c.name cname, f.name fname, f.size fsize, f.sha256 sha
+        FROM lab_reports r JOIN users u ON u.id=r.user_id JOIN classes c ON c.id=u.class_id JOIN files f ON f.id=r.file_id
+        WHERE u.school_id=? AND u.class_id IN (${ph})${only ? ' AND r.lab_id=? AND r.user_id=?' : ''}`).all(req.user.school_id, ...cls, ...(only ? [only.ref, only.uid] : []));
+      for (const r of rows) {
+        const l = labs.byId.get(r.lab_id); if (!l) continue;
+        const a = labAssign(r.cid, r.lab_id); r.due_at = a ? a.due_at : null;
+        const st = db.prepare('SELECT score,total,submitted_at FROM lab_state WHERE user_id=? AND lab_id=?').get(r.uid, r.lab_id);
+        out.push({ ...base(r, 'lab', `lab:${r.lab_id}:${r.uid}`), title: l.title, tool: l.tool, niveau: l.niveau || 1, assignment_id: a ? a.id : null, max_score: a ? (a.max_score || 20) : 20,
+          in_report: !!a, auto: st ? { score: st.score, total: st.total, submitted_at: st.submitted_at } : null, grade: labGrade(r.uid, r.lab_id, a) });
+      }
+    }
+    if (!only || only.type === 'hw') {
+      const rows = db.prepare(`SELECT a.id aid, a.title, a.kind, a.due_at, a.max_score, s.submitted_at, s.text, u.id uid, u.name uname, u.email login, c.id cid, c.name cname, f.name fname, f.size fsize, f.sha256 sha
+        FROM submissions s JOIN assignments a ON a.id=s.assignment_id JOIN users u ON u.id=s.user_id JOIN classes c ON c.id=a.class_id LEFT JOIN files f ON f.id=s.file_id
+        WHERE a.school_id=? AND a.class_id IN (${ph}) AND a.kind IN ('text','file')${only ? ' AND a.id=? AND s.user_id=?' : ''}`).all(req.user.school_id, ...cls, ...(only ? [Number(only.ref), only.uid] : []));
+      for (const r of rows) {
+        const a = { id: r.aid, max_score: r.max_score };
+        out.push({ ...base(r, 'hw', `hw:${r.aid}:${r.uid}`), title: r.title, kind: r.kind, assignment_id: r.aid, max_score: r.max_score || 20, in_report: true,
+          text: r.text || '', grade: report.assignmentGrade(db, a, r.uid) });
+      }
+    }
+    return out.sort((x, y) => y.submitted_at.localeCompare(x.submitted_at));
+  }
+  const parseKey = k => { const m = /^(lab|hw):([^:]{1,80}):(\d+)$/.exec(String(k || '')); return m ? { type: m[1], ref: m[2], uid: Number(m[3]) } : null; };
+  const oneRendu = (req, res) => {
+    const k = parseKey(req.query.key ?? req.body?.key); const it = k && renduItems(req, k)[0];
+    if (!it) { res.status(404).json({ error: 'Rendu introuvable ou hors de vos classes.' }); return null; }
+    return { k, it };
+  };
+  app.get('/api/rendus', auth(['admin', 'teacher']), gate, (req, res) => {
+    const items = renduItems(req);
+    res.json({ items, classes: db.prepare(`SELECT id,name FROM classes WHERE id IN (${staffClassIds(req).join(',') || 0})`).all().sort((a, b) => classOrder.compare(a.name, b.name)) });
+  });
+  // Détails lus dans le fichier : auteur déclaré dans le PDF, nombre de pages, empreinte complète.
+  app.get('/api/rendus/info', auth(['admin', 'teacher']), gate, (req, res) => {
+    const r = oneRendu(req, res); if (!r) return;
+    const f = renduFileRow(r.k); if (!f) return res.status(404).json({ error: 'Fichier introuvable.' });
+    let author = null, pages = null;
+    try {
+      const buf = fs.readFileSync(path.join(uploadDir, f.storage)), txt = buf.toString('latin1');
+      author = pdfAuthor(txt);
+      const p = txt.match(/\/Type\s*\/Page(?!s)/g); pages = p ? p.length : null;
+    } catch {}
+    res.json({ sha256: f.sha256, author, pages });
+  });
+  // Champ /Author du PDF : chaîne littérale (échappements et octal) ou hexadécimale, en PDFDocEncoding ou UTF-16.
+  function pdfAuthor(txt) {
+    let raw = null, m = /\/Author\s*\(((?:\\[\s\S]|[^\\)])*)\)/.exec(txt);
+    if (m) raw = m[1].replace(/\\([0-7]{1,3}|[\s\S])/g, (_, e) => /^[0-7]/.test(e) ? String.fromCharCode(parseInt(e, 8)) : ({ n: '\n', r: '', t: ' ', b: '', f: '' }[e] ?? e));
+    else if ((m = /\/Author\s*<([0-9a-fA-F\s]*)>/.exec(txt))) raw = Buffer.from(m[1].replace(/\s+/g, ''), 'hex').toString('latin1');
+    if (!raw) return null;
+    if (raw.startsWith('\xfe\xff')) { const b = Buffer.from(raw.slice(2), 'latin1'); raw = Buffer.from(b.subarray(0, b.length & ~1)).swap16().toString('utf16le'); }
+    return raw.replace(/[\x00-\x1f]/g, '').trim().slice(0, 120) || null;
+  }
+  const renduFileRow = k => k.type === 'lab'
+    ? db.prepare('SELECT f.* FROM lab_reports r JOIN files f ON f.id=r.file_id WHERE r.user_id=? AND r.lab_id=?').get(k.uid, k.ref)
+    : db.prepare('SELECT f.* FROM submissions s JOIN files f ON f.id=s.file_id WHERE s.assignment_id=? AND s.user_id=?').get(Number(k.ref), k.uid);
+  app.get('/api/rendus/file', auth(['admin', 'teacher']), gate, (req, res) => {
+    const r = oneRendu(req, res); if (!r) return;
+    const f = renduFileRow(r.k); if (!f) return res.status(404).json({ error: 'Aucun fichier pour ce rendu.' });
+    const abs = path.resolve(uploadDir, f.storage);
+    if (!abs.startsWith(path.resolve(uploadDir) + path.sep) || !fs.existsSync(abs)) return res.status(404).json({ error: 'Fichier introuvable.' });
+    const isPdf = /\.pdf$/i.test(f.name);
+    res.set({ 'Content-Disposition': `${isPdf && req.query.inline ? 'inline' : 'attachment'}; filename="${f.name.replace(/[^\x20-\x7e]/g, '_').replace(/"/g, '')}"; filename*=UTF-8''${encodeURIComponent(f.name)}`,
+      'Content-Type': isPdf ? 'application/pdf' : 'application/octet-stream', 'Cache-Control': 'private, max-age=60', 'X-Content-Type-Options': 'nosniff' });
+    fs.createReadStream(abs).pipe(res);
+  });
+  // Noter un rendu. TP donné en devoir ou devoir : la note va au devoir (et donc au bulletin) ; TP libre : note propre au compte rendu.
+  app.post('/api/rendus/grade', auth(['admin', 'teacher']), gate, (req, res) => {
+    const r = oneRendu(req, res); if (!r) return;
+    const { it, k } = r, max = it.max_score, raw = req.body?.score, score = Number(String(raw ?? '').replace(',', '.'));
+    if (raw === '' || raw == null || isNaN(score) || score < 0 || score > max) return res.status(400).json({ error: `Note entre 0 et ${max}.` });
+    const fb = text(req.body?.feedback, 4000) || null, now = new Date().toISOString(), sc = Math.round(score * 100) / 100;
+    if (it.assignment_id) db.prepare(`INSERT INTO assignment_grades (assignment_id,user_id,score,feedback,grader_id,graded_at) VALUES (?,?,?,?,?,?)
+      ON CONFLICT(assignment_id,user_id) DO UPDATE SET score=excluded.score, feedback=excluded.feedback, grader_id=excluded.grader_id, graded_at=excluded.graded_at`).run(it.assignment_id, k.uid, sc, fb, req.user.id, now);
+    else db.prepare(`INSERT INTO lab_report_grades (user_id,lab_id,score,max_score,feedback,grader_id,graded_at) VALUES (?,?,?,?,?,?,?)
+      ON CONFLICT(user_id,lab_id) DO UPDATE SET score=excluded.score, max_score=excluded.max_score, feedback=excluded.feedback, grader_id=excluded.grader_id, graded_at=excluded.graded_at`).run(k.uid, k.ref, sc, max, fb, req.user.id, now);
+    report.recordHistory(db, k.uid);
+    res.json({ ok: true, item: renduItems(req, k)[0] });
+  });
+  app.delete('/api/rendus/grade', auth(['admin', 'teacher']), gate, (req, res) => {
+    const r = oneRendu(req, res); if (!r) return;
+    const { it, k } = r;
+    if (it.assignment_id) db.prepare('DELETE FROM assignment_grades WHERE assignment_id=? AND user_id=?').run(it.assignment_id, k.uid);
+    else db.prepare('DELETE FROM lab_report_grades WHERE user_id=? AND lab_id=?').run(k.uid, k.ref);
+    report.recordHistory(db, k.uid);
+    res.json({ ok: true, item: renduItems(req, k)[0] });
   });
 
   /* ───── Bulletins : appréciations par période ───── */

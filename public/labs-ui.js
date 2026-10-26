@@ -101,7 +101,8 @@
     if (l.report) {
       box.innerHTML = `${head}<div class="tp-cr ok"><span class="tp-cr-k">${icon('check', 15)} Compte rendu déposé · ${fmtWhen(l.report.submitted_at)}</span>
         <a class="rendu-file" href="/api/labs/${l.id}/report/${me.id}" download>${icon('file-text', 16)} <b>${esc(l.report.name)}</b> <small>${fmtSize(l.report.size)}</small></a>
-        <p class="note">${icon('lock', 13)} Une seule tentative : ton compte rendu est définitif. Ton enseignant peut le télécharger.</p></div>`;
+        ${l.report.grade ? `<div class="tp-cr-grade"><span>Note de ton enseignant</span><b>${String(l.report.grade.score).replace('.', ',')}<small> / ${l.report.grade.max_score}</small></b>${l.report.grade.feedback ? `<p>${esc(l.report.grade.feedback)}</p>` : ''}</div>`
+          : `<p class="note">${icon('lock', 13)} Une seule tentative : ton compte rendu est définitif. Il est arrivé chez ton enseignant, qui le corrigera.</p>`}</div>`;
       return;
     }
     if (l.closed) { box.innerHTML = `${head}<div class="tp-cr over">${icon('lock', 15)} <b>Date limite dépassée.</b> Tu ne peux plus déposer de compte rendu pour ce TP.</div>`; return; }

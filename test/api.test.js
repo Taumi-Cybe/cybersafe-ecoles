@@ -1399,3 +1399,55 @@ test('connexion : un établissement derrière une seule IP n\'est pas bloqué pa
     assert.equal((await ctx.client().post('/api/login', { email: 'nat1', password: eleves[1].password })).status, 429);
   } finally { ctx.close(); }
 });
+
+test('rendus à corriger : boîte de l\'enseignant, identité, heure, retard, notation, nom de fichier suspect', async () => {
+  const ctx = boot();
+  const PDF = Buffer.from('%PDF-1.4\n1 0 obj << /Type /Page >> endobj 2 0 obj << /Type /Page >> endobj 3 0 obj << /Type /Pages >> endobj\n4 0 obj << /Author (Awa Traore) >> endobj\n');
+  try {
+    const { admin, schoolId } = await school(ctx, 'rd', 'superieur');
+    ctx.db.prepare("UPDATE schools SET status='active', plan='ecole', period_end=? WHERE id=?").run(new Date(Date.now() + 1e10).toISOString(), schoolId);
+    const teacher = (await admin.post('/api/users', { role: 'teacher', name: 'Prof', email: 'prof-rd' })).data;
+    const other = (await admin.post('/api/users', { role: 'teacher', name: 'Autre', email: 'autre-rd' })).data;
+    const cls = (await admin.post('/api/classes', { name: 'Informatique Licence 1', teacher_id: teacher.id })).data;
+    const cls2 = (await admin.post('/api/classes', { name: 'Réseaux Master 1', teacher_id: other.id })).data;
+    const awa = (await admin.post('/api/users', { role: 'student', name: 'TRAORÉ Awa', email: 'awa-rd', class_id: cls.id })).data;
+    const paul = (await admin.post('/api/users', { role: 'student', name: 'KONÉ Paul', email: 'paul-rd', class_id: cls.id })).data;
+    const zoe = (await admin.post('/api/users', { role: 'student', name: 'Zoé', email: 'zoe-rd', class_id: cls2.id })).data;
+    const login = async (email, password) => { const c = ctx.client(); await c.post('/api/login', { email, password }); return c; };
+    const [sa, sp, sz, tc, oc] = await Promise.all([login('awa-rd', awa.password), login('paul-rd', paul.password), login('zoe-rd', zoe.password), login('prof-rd', teacher.password), login('autre-rd', other.password)]);
+    const H = n => ({ 'Content-Type': 'application/pdf', 'x-file-name': encodeURIComponent(n) });
+    // Devoir avec date limite passée de peu : on simule un rendu en retard en reculant la date après coup
+    const hw = (await tc.post('/api/assignments', { class_id: cls.id, kind: 'file', title: 'Rapport pare-feu', due_at: new Date(Date.now() + 864e5).toISOString(), max_score: 10 })).data;
+    const f = (await sp.postRaw(`/api/assignments/${hw.id}/upload`, PDF, H('rapport.pdf'))).data;
+    await sp.post(`/api/assignments/${hw.id}/submit`, { file_id: f.file_id });
+    ctx.db.prepare('UPDATE assignments SET due_at=? WHERE id=?').run(new Date(Date.now() - 3600e3).toISOString(), hw.id);
+    // Comptes rendus de TP (TP libre) ; Paul nomme son fichier avec le nom d'Awa
+    assert.equal((await sa.postRaw('/api/labs/tp-s-nmap/report', PDF, H('TP nmap Traore Awa.pdf'))).status, 200);
+    assert.equal((await sp.postRaw('/api/labs/tp-s-dig/report', PDF, H('cr-dig-traore-awa.pdf'))).status, 200);
+    assert.equal((await sz.postRaw('/api/labs/tp-s-nmap/report', PDF, H('zoe.pdf'))).status, 200);
+
+    const box = (await tc.get('/api/rendus')).data;
+    assert.equal(box.items.length, 3, 'uniquement les rendus de ses classes'); assert.deepEqual(box.classes.map(c => c.name), ['Informatique Licence 1']);
+    const it = k => box.items.find(x => x.key === k);
+    const a1 = it(`lab:tp-s-nmap:${awa.id}`), p1 = it(`lab:tp-s-dig:${paul.id}`), h1 = it(`hw:${hw.id}:${paul.id}`);
+    assert.equal(a1.student.name, 'TRAORÉ Awa'); assert.equal(a1.student.login, 'awa-rd'); assert.equal(a1.class.name, 'Informatique Licence 1');
+    assert.ok(Date.parse(a1.submitted_at) > Date.now() - 60e3); assert.equal(a1.file.fingerprint.length, 12); assert.equal(a1.clash, null);
+    assert.equal(p1.clash, 'TRAORÉ Awa', 'fichier au nom d\'un autre élève signalé');
+    assert.ok(h1.late_ms > 3500e3 && h1.late_ms < 3700e3, 'retard calculé'); assert.equal(h1.max_score, 10);
+    assert.equal((await oc.get('/api/rendus')).data.items.length, 1);
+    // aperçu du PDF et informations lues dans le fichier
+    const file = await tc.getRaw('/api/rendus/file?inline=1&key=' + encodeURIComponent(a1.key)); assert.equal(file.status, 200); assert.equal(file.body.subarray(0, 4).toString(), '%PDF');
+    assert.equal((await oc.getRaw('/api/rendus/file?key=' + encodeURIComponent(a1.key))).status, 404, 'pas l\'enseignant d\'une autre classe');
+    const info = (await tc.get('/api/rendus/info?key=' + encodeURIComponent(a1.key))).data; assert.equal(info.author, 'Awa Traore'); assert.equal(info.pages, 2);
+    // notation
+    assert.equal((await tc.post('/api/rendus/grade', { key: a1.key, score: 25 })).status, 400);
+    const g = (await tc.post('/api/rendus/grade', { key: a1.key, score: '15,5', feedback: 'Captures claires.' })).data;
+    assert.equal(g.item.grade.score, 15.5);
+    const seen = (await sa.get('/api/labs/tp-s-nmap')).data.report.grade; assert.equal(seen.score, 15.5); assert.equal(seen.feedback, 'Captures claires.');
+    assert.equal((await tc.post('/api/rendus/grade', { key: h1.key, score: 8 })).data.item.grade.on20, 16);
+    assert.equal((await sp.get(`/api/assignments/${hw.id}`)).data.grade.score, 8, 'la note du devoir est celle du bulletin');
+    assert.equal((await tc.del('/api/rendus/grade?key=' + encodeURIComponent(a1.key))).status, 200);
+    assert.equal((await sa.get('/api/labs/tp-s-nmap')).data.report.grade, null);
+    assert.equal((await tc.post('/api/rendus/grade', { key: `lab:tp-s-nmap:${zoe.id}`, score: 10 })).status, 404);
+  } finally { ctx.close(); }
+});
