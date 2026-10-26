@@ -1,0 +1,9 @@
+Une photo publiee par un compte. Les images contiennent souvent des metadonnees (EXIF) :
+appareil, date, parfois position GPS, et des champs texte.
+
+Inspecte-la :
+  exiftool photo-sortie.jpg
+ou, sans rien installer, un visualiseur de metadonnees EXIF en ligne.
+
+Le drapeau est dans un des champs texte.
+Lecon : verifie ce que tes photos revelent avant de les publier.

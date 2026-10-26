@@ -1,7 +1,7 @@
 // Cours universitaires, deuxième série (suite) : outils et méthodes du métier. Ajoutés EN FIN de parcours supérieur.
 module.exports = [
 /* ═════════════════════════ GIT ET DEVOPS ═════════════════════════ */
-{ level: 'superieur', category: 'Méthodes et outils', duration: 70, icon: '🔀', title: 'Git, DevOps et intégration continue',
+{ level: 'superieur', category: 'DevOps', duration: 70, icon: '🔀', title: 'Git, DevOps et intégration continue',
   summary: 'Versionner avec Git, collaborer par branches et revues, automatiser tests et déploiements, sécuriser la chaîne.',
   intro: "Aucun projet informatique sérieux ne se conçoit sans gestion de versions ni automatisation. Git garde l'historique de chaque modification et permet de travailler à plusieurs ; l'approche DevOps automatise le chemin qui mène du code à la production. Ce cours présente les commandes et les pratiques essentielles, ainsi que la sécurité de cette chaîne, devenue une cible à part entière.",
   objectives: ["Utiliser **Git** au quotidien : commits, branches, fusion, dépôt distant", "Collaborer par **demandes de fusion** et revues de code", "Décrire une chaîne d'**intégration et de déploiement continus**", "Protéger les **secrets** et la **chaîne d'approvisionnement** logicielle"],
@@ -56,7 +56,7 @@ module.exports = [
   ] },
 
 /* ═════════════════════════ IA ET DONNÉES ═════════════════════════ */
-{ level: 'superieur', category: 'Données', duration: 75, icon: '🧠', title: 'Intelligence artificielle et science des données',
+{ level: 'superieur', category: 'Intelligence artificielle', duration: 75, icon: '🧠', title: 'Intelligence artificielle et science des données',
   summary: 'Données, apprentissage automatique, évaluation, IA générative, biais, sécurité et cadre européen (AI Act).',
   intro: "L'intelligence artificielle est passée en quelques années des laboratoires au quotidien : assistants conversationnels, détection de fraude, aide au diagnostic, filtrage des courriels indésirables. Ce cours explique ce qu'est réellement un modèle d'apprentissage, comment on le construit et on l'évalue, quelles sont ses limites, et comment l'utiliser de façon responsable et conforme au cadre européen.",
   objectives: ["Décrire les étapes d'un projet de **données** et d'**apprentissage automatique**", "Distinguer apprentissage **supervisé**, **non supervisé** et IA **générative**", "**Évaluer** un modèle avec des métriques adaptées", "Identifier les **biais**, les risques de sécurité et les obligations du **règlement européen sur l'IA**"],

@@ -81,7 +81,8 @@
     const meta = MODULES[level] || [], order = meta.map(x => x[0]);
     const names = [...by.keys()].sort((a, b) => (order.indexOf(a) + 1 || 99) - (order.indexOf(b) + 1 || 99));
     return names.map((name, i) => {
-      const courses = by.get(name), info = meta.find(x => x[0] === name) || [name, 'graduation-cap', '', 'm' + (i % 5 + 1)];
+      const th = window.MODMAP.themesOf(level, name), ti = c => { const k = th.indexOf(window.MODMAP.themeOf(level, c.category)); return k < 0 ? 99 : k; };
+      const courses = by.get(name).map((c, k) => [c, k]).sort((a, b) => ti(a[0]) - ti(b[0]) || a[1] - b[1]).map(x => x[0]), info = meta.find(x => x[0] === name) || [name, 'graduation-cap', '', 'm' + (i % 5 + 1)];
       return { name, icon: info[1], desc: info[2], hue: info[3] || 'm' + (i % 5 + 1), courses, num: String(i + 1).padStart(2, '0'), done: courses.filter(c => c.progress).length, minutes: courses.reduce((s, c) => s + (c.duration || 0), 0) };
     });
   }
@@ -127,7 +128,9 @@
         ${next ? `<button class="mh-go" data-id="${next.id}">${M.done ? 'Continuer' : 'Commencer'} : ${esc(next.title)} ${icon('arrow-right', 18, 2)}</button>` : `<span class="mh-done">${icon('check', 16, 2.4)} Module terminé</span>`}</div>
         <div class="mh-ring">${ring(M.done, M.courses.length, 132, 'big')}<span><b>${pct}%</b><small>${M.done} / ${M.courses.length} terminés</small></span></div></section>
       <ol class="mpath">${M.courses.map((c, i) => { const n = noteOf(c), isNext = c === next;
-        return `<li class="${c.progress ? 'done' : ''} ${isNext ? 'next' : ''}"><button data-id="${c.id}">
+        const th = window.MODMAP.themeOf(c.level, c.category), prev = i ? window.MODMAP.themeOf(c.level, M.courses[i - 1].category) : null;
+        const head = th !== prev ? `<li class="mtheme"><span>${esc(th)}</span><small>${M.courses.filter(x => window.MODMAP.themeOf(x.level, x.category) === th).length} cours</small></li>` : '';
+        return `${head}<li class="${c.progress ? 'done' : ''} ${isNext ? 'next' : ''}"><button data-id="${c.id}">
           <span class="mp-n">${c.progress ? icon('check', 18, 2.6) : i + 1}</span>
           <span class="mp-b"><b>${esc(c.title)}</b><small>${esc(c.summary)}</small></span>
           <span class="mp-m"><span>${icon('clock', 14, 2)} ${fmtDur(c.duration)}</span>${c.progress ? `<span class="stars">${U().starsHTML(U().stars(c.progress.score, c.progress.total), 15)}</span><b>${fmtNote(n)} / 20</b>` : `<span class="mp-go">${isNext ? 'Commencer' : 'Ouvrir'} ${icon('arrow-right', 15, 2)}</span>`}</span>

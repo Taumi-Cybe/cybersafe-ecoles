@@ -24,10 +24,10 @@ test('niveaux : aucun cours partagé entre lycée et supérieur', () => {
   assert.ok(content.every(m => ['lycee', 'superieur'].includes(m.level)));
 });
 
-test('10 cours au lycée, 22 au supérieur', () => {
+test('12 cours au lycée, 29 au supérieur', () => {
   const n = l => content.filter(m => m.level === l).length;
-  assert.equal(n('lycee'), 10);
-  assert.equal(n('superieur'), 22);
+  assert.equal(n('lycee'), 12);
+  assert.equal(n('superieur'), 29);
 });
 
 test('la page d\'accueil affiche la liste de cours à jour (node scripts/gen-sample.js)', () => {
@@ -73,6 +73,15 @@ test('regroupement de cours : progrès, devoirs, PDF et visibilité passent au c
   assert.equal(db.prepare('SELECT COUNT(*) n FROM course_files WHERE module_id=?').get(m).n, 1);
   assert.equal(db.prepare('SELECT COUNT(*) n FROM questions WHERE module_id=?').get(m).n, merged.questions.length);
   assert.equal(syncContent(db, content), false, 'rien à refaire au démarrage suivant');
+});
+
+test('trois grands modules : chaque cours est rangé dans Cybersécurité, IA & Data ou Développement', () => {
+  const mm = require('../public/modmap.js');
+  for (const m of content) {
+    const g = mm.groupOf(m.level, m.category);
+    assert.ok(['Cybersécurité', 'IA & Data', 'Développement'].includes(g), `${m.title} : catégorie « ${m.category} » hors des 3 modules`);
+    assert.ok(mm.themesOf(m.level, g).includes(mm.themeOf(m.level, m.category)), m.title + ' : thème inconnu');
+  }
 });
 
 test('supérieur : au moins 15 pages de cours par module', () => {

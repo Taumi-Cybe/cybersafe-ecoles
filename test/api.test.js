@@ -443,7 +443,7 @@ test('défis CTF : niveau, indices, drapeau, points, rang, jamais de solution en
     const mk = async n => { const u = (await admin.post('/api/users', { role: 'student', name: n, email: n.toLowerCase(), class_id: cls.id })).data; const c = ctx.client(); await c.post('/api/login', { email: n.toLowerCase(), password: u.password }); return c; };
     const a = await mk('Alice'), b = await mk('Bruno');
     const list = (await a.get('/api/ctf')).data;
-    assert.equal(list.level, 'lycee'); assert.equal(list.challenges.length, 8); assert.ok(list.challenges.every(c => c.level === 'lycee'));
+    assert.equal(list.level, 'lycee'); assert.equal(list.challenges.length, 9); assert.ok(list.challenges.every(c => c.level === 'lycee'));
     const raw = JSON.stringify(list); assert.ok(!raw.includes('veni_vidi') && !raw.includes('check'), 'aucun drapeau dans la réponse');
     assert.equal((await a.post('/api/ctf/s-hash/flag', { flag: 'CS{soleil2024}' })).status, 404, 'défi d\'un autre niveau');
     assert.deepEqual((await a.post('/api/ctf/l-cesar/flag', { flag: 'CS{mauvais}' })).data, { correct: false });
@@ -455,11 +455,11 @@ test('défis CTF : niveau, indices, drapeau, points, rang, jamais de solution en
     assert.equal((await b.get('/api/ctf')).data.rank, 2);
     assert.equal((await a.get('/api/dashboard')).status, 403);
     const dash = (await admin.get('/api/dashboard')).data[0].students.find(x => x.name === 'Alice'); assert.equal(dash.ctf, 90);
-    const preview = (await admin.get('/api/ctf?level=superieur')).data; assert.equal(preview.level, 'lycee', 'le personnel ne voit que le parcours de son établissement'); assert.equal(preview.challenges.length, 8);
+    const preview = (await admin.get('/api/ctf?level=superieur')).data; assert.equal(preview.level, 'lycee', 'le personnel ne voit que le parcours de son établissement'); assert.equal(preview.challenges.length, 9);
     assert.equal((await admin.post('/api/ctf/l-cesar/flag', { flag: 'x' })).status, 403, 'seuls les élèves soumettent');
     for (let i = 0; i < 30; i++) await b.post('/api/ctf/l-logs/flag', { flag: 'x' + i });
     assert.equal((await b.post('/api/ctf/l-logs/flag', { flag: 'y' })).status, 429, 'limitation des tentatives');
-    const all = require('../ctf').CHALLENGES; assert.equal(all.filter(c => c.level === 'superieur').length, 9);
+    const all = require('../ctf').CHALLENGES; assert.equal(all.filter(c => c.level === 'superieur').length, 12);
   } finally { ctx.close(); }
 });
 
@@ -1481,12 +1481,12 @@ test('carnet de notes : saisie manuelle, modification, bulletin par module', asy
     assert.equal(g.averages.homework, 18); assert.equal(g.averages.labs, 14);
     assert.equal(g.labs.list[0].by, 'enseignant');
     // bulletin par module : 5 modules au lieu de 22 cours ; un cours fait donne la note de son module
-    assert.equal(g.modules.length, 5); assert.equal(g.modules.reduce((a, m) => a + m.total, 0), g.courses.length);
+    assert.deepEqual(g.modules.map(m => m.name), ['Cybersécurité', 'IA & Data', 'Développement']); assert.equal(g.modules.reduce((a, m) => a + m.total, 0), g.courses.length);
     const mod = ctx.db.prepare("SELECT id FROM modules WHERE level='superieur' AND category='Cryptographie' LIMIT 1").get().id;
     const qs = (await sa.get('/api/modules/' + mod)).data.questions;
     await sa.post(`/api/modules/${mod}/submit`, { answers: {} });
     g = (await sa.get('/api/reports/me')).data;
-    const sec = g.modules.find(m => m.name === 'Sécurité'); assert.equal(sec.done, 1); assert.equal(g.averages.courses, sec.note);
+    const sec = g.modules.find(m => m.name === 'Cybersécurité'); assert.equal(sec.done, 1); assert.equal(g.averages.courses, sec.note);
     // effacer une note
     await tc.post('/api/gradebook/grade', { class_id: cls.id, eval: 'lab:tp-s-nmap', student_id: awa.id, score: '' });
     assert.equal((await sa.get('/api/reports/me')).data.averages.labs, null);
