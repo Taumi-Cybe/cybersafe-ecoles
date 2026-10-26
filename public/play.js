@@ -262,7 +262,7 @@
   }
 
   /* ═════════ Mini-CTF ═════════ */
-  const CAT_ICON = { Crypto: 'key-round', Encodage: 'layers', Web: 'globe', OSINT: 'search', Phishing: 'fishing-hook', Logs: 'scroll-text' };
+  const CAT_ICON = { Crypto: 'key-round', Cryptographie: 'key-round', Encodage: 'layers', Web: 'globe', OSINT: 'search', Phishing: 'fishing-hook', Logs: 'scroll-text', 'Métadonnées': 'camera', 'Réseau': 'globe', Forensique: 'search' };
   function ctfHeader(d) {
     return `<div class="ctf-head"><div><span class="kicker">Mini-CTF · ${U().LVN[d.level] || ''}</span><h2>Capture the Flag</h2>
       <p class="mute">Trouve le drapeau caché dans chaque énigme. Format : <code>CS{...}</code>. Tout est fictif et se résout dans ton navigateur, avec la boîte à outils.</p></div>
@@ -275,6 +275,24 @@
         <span class="ctf-cat">${icon(CAT_ICON[c.category] || 'flag', 15, 2)} ${esc(c.category)}</span><h3>${esc(c.title)}</h3>
         <span class="ctf-pts">${c.solved ? `${icon('check', 15, 2.4)} ${c.earned} pts` : `${c.worth} pts`}</span></button>`).join('')}</div>`;
     el.querySelectorAll('.ctf-card').forEach(b => b.onclick = () => ctfDetail(el, d.challenges.find(c => c.id === b.dataset.id)));
+    el.insertAdjacentHTML('beforeend', platformsPanel(d.level));
+  }
+  // Plateformes de CTF gratuites, pour continuer à s'entraîner en dehors de la plateforme.
+  const PLATFORMS = [
+    { n: 'Hackropole', u: 'https://hackropole.fr', d: 'Les épreuves passées du France Cybersecurity Challenge (ANSSI), gratuites, corrigées, en français. Idéal après ces défis.', fr: true, lv: 'both' },
+    { n: 'Root-Me', u: 'https://www.root-me.org', d: 'Des centaines de challenges classés par domaine et par difficulté. La référence francophone pour progresser pas à pas.', fr: true, lv: 'both' },
+    { n: 'picoCTF', u: 'https://picoctf.org', d: 'Plateforme d\'entraînement pensée pour débuter (Carnegie Mellon). Parcours guidés, en anglais.', fr: false, lv: 'both' },
+    { n: 'TryHackMe', u: 'https://tryhackme.com', d: 'Des parcours guidés avec machines virtuelles dans le navigateur. Niveau débutant à confirmé (offre gratuite).', fr: false, lv: 'superieur' },
+    { n: 'OverTheWire', u: 'https://overthewire.org/wargames/', d: 'Les « wargames » Bandit : apprendre la ligne de commande Linux et la sécurité, niveau par niveau, par SSH.', fr: false, lv: 'superieur' },
+    { n: 'CryptoHack', u: 'https://cryptohack.org', d: 'Pour aller plus loin en cryptographie, de façon ludique et progressive.', fr: false, lv: 'superieur' }
+  ];
+  function platformsPanel(level) {
+    const list = PLATFORMS.filter(p => p.lv === 'both' || p.lv === level);
+    return `<section class="ctf-plat"><div class="ctf-plat-h"><span class="c-ic">${icon('external-link', 22, 1.8)}</span>
+        <div><h3>Aller plus loin : des CTF gratuits en ligne</h3><p class="mute">Quand tu as fini ces défis, continue sur ces plateformes réputées et gratuites. Entraîne-toi toujours sur des cibles prévues pour ça — jamais sur un site ou un système sans autorisation.</p></div></div>
+      <div class="ctf-plat-grid">${list.map(p => `<a class="ctf-plat-card" href="${p.u}" target="_blank" rel="noopener noreferrer">
+        <span class="cpl-top"><b>${esc(p.n)}</b>${p.fr ? '<span class="cpl-fr">FR</span>' : ''}${icon('external-link', 14, 2)}</span>
+        <small>${esc(p.d)}</small></a>`).join('')}</div></section>`;
   }
   function dataView(c) {
     const pre = `<div class="ctf-data"><div class="ctf-data-h"><span>${c.kind === 'logs' ? 'Journal' : c.kind === 'code' ? 'Code' : c.kind === 'profile' ? 'Profil public' : 'Données'}</span><button class="mini-btn" id="cp">${icon('layers', 14)} Copier</button></div><pre id="raw">${esc(c.data)}</pre></div>`;
@@ -282,6 +300,8 @@
       <div class="fp-body"><h4>Espace membres</h4><input disabled placeholder="Identifiant"><input disabled placeholder="Mot de passe"><button disabled>Se connecter</button></div></div>
       <button class="btn sm secondary" id="src">${icon('scroll-text', 15)} Afficher le code source</button><div id="srcbox" hidden>${pre}</div>`;
     if (c.kind === 'profile') return `<div class="profile-card"><div class="pc-av">CM</div><div>${esc(c.data).replace(/\n/g, '<br>')}</div></div>`;
+    if (c.kind === 'file') return `<div class="ctf-files"><p class="mute">${esc(c.data)}</p>${(c.files || []).map(f =>
+      `<a class="ctf-file" href="${esc(f.src)}" download><span class="cf-ic">${icon('download', 18, 2)}</span><span><b>${esc(f.name)}</b>${f.desc ? `<small>${esc(f.desc)}</small>` : ''}</span></a>`).join('')}</div>`;
     return pre;
   }
   function ctfDetail(el, c) {

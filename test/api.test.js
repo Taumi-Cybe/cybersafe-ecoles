@@ -443,7 +443,7 @@ test('défis CTF : niveau, indices, drapeau, points, rang, jamais de solution en
     const mk = async n => { const u = (await admin.post('/api/users', { role: 'student', name: n, email: n.toLowerCase(), class_id: cls.id })).data; const c = ctx.client(); await c.post('/api/login', { email: n.toLowerCase(), password: u.password }); return c; };
     const a = await mk('Alice'), b = await mk('Bruno');
     const list = (await a.get('/api/ctf')).data;
-    assert.equal(list.level, 'lycee'); assert.equal(list.challenges.length, 8); assert.ok(list.challenges.every(c => c.level === 'lycee'));
+    assert.equal(list.level, 'lycee'); assert.equal(list.challenges.length, 9); assert.ok(list.challenges.every(c => c.level === 'lycee'));
     const raw = JSON.stringify(list); assert.ok(!raw.includes('veni_vidi') && !raw.includes('check'), 'aucun drapeau dans la réponse');
     assert.equal((await a.post('/api/ctf/s-hash/flag', { flag: 'CS{soleil2024}' })).status, 404, 'défi d\'un autre niveau');
     assert.deepEqual((await a.post('/api/ctf/l-cesar/flag', { flag: 'CS{mauvais}' })).data, { correct: false });
@@ -455,11 +455,11 @@ test('défis CTF : niveau, indices, drapeau, points, rang, jamais de solution en
     assert.equal((await b.get('/api/ctf')).data.rank, 2);
     assert.equal((await a.get('/api/dashboard')).status, 403);
     const dash = (await admin.get('/api/dashboard')).data[0].students.find(x => x.name === 'Alice'); assert.equal(dash.ctf, 90);
-    const preview = (await admin.get('/api/ctf?level=superieur')).data; assert.equal(preview.level, 'lycee', 'le personnel ne voit que le parcours de son établissement'); assert.equal(preview.challenges.length, 8);
+    const preview = (await admin.get('/api/ctf?level=superieur')).data; assert.equal(preview.level, 'lycee', 'le personnel ne voit que le parcours de son établissement'); assert.equal(preview.challenges.length, 9);
     assert.equal((await admin.post('/api/ctf/l-cesar/flag', { flag: 'x' })).status, 403, 'seuls les élèves soumettent');
     for (let i = 0; i < 30; i++) await b.post('/api/ctf/l-logs/flag', { flag: 'x' + i });
     assert.equal((await b.post('/api/ctf/l-logs/flag', { flag: 'y' })).status, 429, 'limitation des tentatives');
-    const all = require('../ctf').CHALLENGES; assert.equal(all.filter(c => c.level === 'superieur').length, 9);
+    const all = require('../ctf').CHALLENGES; assert.equal(all.filter(c => c.level === 'superieur').length, 12);
   } finally { ctx.close(); }
 });
 

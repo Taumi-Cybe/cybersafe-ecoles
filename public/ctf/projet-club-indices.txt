@@ -1,0 +1,8 @@
+Le code du site du club, avec son historique Git (.git).
+
+Decompresse l'archive, puis dans le dossier :
+  git log --oneline        (voir les commits)
+  git log -p config.js     (voir toutes les versions du fichier)
+
+Une cle d'API a ete ecrite en dur puis « retiree ». Elle reste dans l'historique : c'est le drapeau.
+Lecon : retirer un secret dans un nouveau commit ne l'efface pas. Il faut le revoquer et nettoyer l'historique.

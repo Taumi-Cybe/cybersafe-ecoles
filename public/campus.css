@@ -655,3 +655,21 @@ tr.ans td{padding-top:0}.answer{background:var(--bg);border-radius:8px;padding:1
 .mpath li.mtheme{display:flex;align-items:baseline;gap:10px;margin:22px 0 8px 60px;font-weight:600;font-size:1.02rem;color:var(--mc-ink,var(--ink))}
 .mpath li.mtheme:first-child{margin-top:0}.mpath li.mtheme small{font-weight:400;color:var(--mute);font-size:.8rem}
 @media (max-width:720px){.mpath li.mtheme{margin-left:54px}}
+
+/* CTF : fichiers à télécharger */
+.ctf-files{display:grid;gap:10px;margin:4px 0 8px}
+.ctf-file{display:flex;align-items:center;gap:12px;padding:12px 14px;border:1px solid var(--night-line);border-radius:12px;background:#111111;color:#f0f0f0;text-decoration:none;transition:border-color .15s,background .15s}
+.ctf-file:hover{border-color:var(--night-accent);background:#161616}
+.ctf-file .cf-ic{flex:none;display:grid;place-items:center;width:38px;height:38px;border-radius:10px;background:#1d1d1d;color:#fff}
+.ctf-file b{display:block;font-size:.95rem;color:#fff}.ctf-file small{display:block;color:#ababab;font-size:.82rem}
+/* CTF : plateformes gratuites */
+.ctf-plat{margin-top:28px;padding:22px 24px;border-radius:var(--radius);background:#0c0c0c;border:1px solid var(--night-line);color:#f0f0f0}
+.ctf-plat-h{display:flex;gap:14px;align-items:flex-start;margin-bottom:16px}
+.ctf-plat-h .c-ic{flex:none;display:grid;place-items:center;width:46px;height:46px;border-radius:12px;background:#1d1d1d;color:#fff}
+.ctf-plat-h h3{margin:0 0 4px;font-size:1.15rem;color:#fff}.ctf-plat-h .mute{color:#ababab;max-width:70ch;font-size:.9rem}
+.ctf-plat-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px}
+.ctf-plat-card{display:grid;gap:6px;padding:14px 16px;border-radius:12px;background:#141414;border:1px solid var(--night-line);color:#f0f0f0;text-decoration:none;transition:transform .15s,border-color .15s}
+.ctf-plat-card:hover{transform:translateY(-2px);border-color:var(--night-accent)}
+.cpl-top{display:flex;align-items:center;gap:8px;font-size:1rem}.cpl-top b{font-weight:600}.cpl-top .ic{margin-left:auto;color:#ababab}
+.cpl-fr{font:600 .66rem var(--font);letter-spacing:.03em;padding:1px 7px;border-radius:99px;background:#1d3a8a;color:#dbe4ff}
+.ctf-plat-card small{color:#ababab;font-size:.82rem;line-height:1.45}

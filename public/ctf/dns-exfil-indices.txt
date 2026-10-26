@@ -1,0 +1,8 @@
+Capture d'un poste suspect (trafic DNS).
+
+Ouvre-la dans Wireshark. Filtre d'affichage : dns
+Observe les noms demandes. Un domaine revient avec des sous-domaines qui changent a chaque requete :
+  <blocs>.collecte.example
+
+Remets les blocs dans l'ordre (champ Transaction ID croissant), colle-les bout a bout,
+puis decode l'ensemble en hexadecimal (outil CyberChef : From Hex). Le drapeau est dans la phrase obtenue.

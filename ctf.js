@@ -10,6 +10,8 @@ const hex = s => Buffer.from(s, 'utf8').toString('hex');
 const caesar = (s, k) => s.replace(/[a-z]/g, c => String.fromCharCode((c.charCodeAt(0) - 97 + k + 26) % 26 + 97))
   .replace(/[A-Z]/g, c => String.fromCharCode((c.charCodeAt(0) - 65 + k + 26) % 26 + 65));
 const sha256 = s => crypto.createHash('sha256').update(s).digest('hex');
+// XOR avec clé répétée, sortie en hexadécimal (pour le défi XOR).
+const xorHex = (text, key) => Buffer.from(text, 'utf8').map((b, i) => b ^ key.charCodeAt(i % key.length)).reduce((a, b) => a + b.toString(16).padStart(2, '0'), '');
 
 // « CS{abc} », « cs{ABC} » ou « abc » sont acceptés.
 const inner = s => String(s ?? '').trim().toLowerCase().replace(/^cs\{(.*)\}$/s, '$1').trim();
@@ -85,6 +87,13 @@ const CHALLENGES = [
     hints: ['Le nom affiché peut être écrit librement : regarde plutôt le « Return-Path ».', 'Le domaine réel est après le @ : notif-scolaire-xz.ru'],
     check: flag('notif-scolaire-xz.ru'),
     lesson: 'Le nom affiché d\'un expéditeur se falsifie facilement. Le Return-Path et les contrôles SPF/DKIM révèlent le véritable envoyeur : ici, un domaine étranger sans rapport.' },
+  { id: 'l-exif', level: 'lycee', category: 'Métadonnées', points: 100, title: 'Ce que révèle une photo',
+    description: 'Une photo a été publiée en ligne. Les images contiennent souvent des **métadonnées** (EXIF) cachées : appareil, date, parfois position, et des champs texte. **Télécharge l\'image** et inspecte ses métadonnées pour trouver le drapeau. C\'est un vrai réflexe d\'enquête (et de prudence avant de publier).',
+    kind: 'file', data: 'Télécharge la photo, puis ouvre ses métadonnées EXIF (voir l\'indice pour les outils).',
+    files: [{ name: 'photo-sortie.jpg', src: '/ctf/photo-sortie.jpg', desc: 'La photo à inspecter' }, { name: 'photo-sortie-indices.txt', src: '/ctf/photo-sortie-indices.txt', desc: 'Aide : quels outils utiliser' }],
+    hints: ['Sur ordinateur : la commande `exiftool photo-sortie.jpg`. Sans rien installer : un « visualiseur EXIF en ligne » (cherche « exif viewer »).', 'Le drapeau est écrit dans le champ texte « ImageDescription » (ou « Description »).'],
+    check: flag('exif_raconte_tout'),
+    lesson: 'Les métadonnées EXIF peuvent révéler où et quand une photo a été prise. Avant de publier, pense à les vérifier et, au besoin, à les effacer.' },
 
   /* ───────── SUPÉRIEUR ───────── */
   { id: 's-rot', level: 'superieur', category: 'Crypto', points: 75, title: 'César, clé inconnue',
@@ -141,13 +150,35 @@ const CHALLENGES = [
     kind: 'logs', data: (() => { const ref = sha256('login-page-v2'); const alt = sha256('login-page-v2-modifie'); return `Référence (fichier sain) : index.php = ${sha256('index-v2')}\n\nEmpreintes actuelles :\n  style.css   = ${sha256('style-v2')}\n  index.php   = ${alt}\n  logo.svg    = ${sha256('logo-v2')}\n\n(Référence de index.php rappelée ci-dessus)\nindex.php (référence) = ${ref}`; })(),
     hints: ['Compare, pour chaque fichier, son empreinte actuelle à sa référence.', 'Seul index.php est fourni avec sa référence : son empreinte actuelle diffère-t-elle ?'],
     check: input => /^index\.php$/i.test(inner(input)) || /^cs\{index\.php\}$/i.test(String(input).trim().toLowerCase()),
-    lesson: 'Une empreinte change entièrement dès qu\'un octet change : comparer les empreintes détecte toute altération. C\'est le principe des contrôles d\'intégrité (et des signatures de mises à jour).' }
+    lesson: 'Une empreinte change entièrement dès qu\'un octet change : comparer les empreintes détecte toute altération. C\'est le principe des contrôles d\'intégrité (et des signatures de mises à jour).' },
+
+  /* ───── CTF avancés : vrais fichiers, vrais outils (Wireshark, Git, CyberChef) ───── */
+  { id: 's-xor', level: 'superieur', category: 'Crypto', points: 150, title: 'XOR à clé répétée',
+    description: 'Un message a été « chiffré » par **XOR avec une clé courte répétée**, puis donné en hexadécimal. Le XOR seul, avec une clé réutilisée, ne protège rien : on le casse par **attaque à texte clair connu** (on sait que le message contient `CS{`) ou par force brute de la clé. Retrouve le drapeau.',
+    kind: 'text', data: xorHex('Note interne. XOR a clef repetee : aucune securite. CS{xor_clef_courte_cassee}', 'lycee'),
+    hints: ['Dans CyberChef : opération « XOR Brute Force » (longueur de clé 1 à 6), ou « XOR » avec une clé devinée.', 'Le message est en français et contient « CS{ » : le repère pour reconnaître le bon résultat. La clé fait 5 lettres.'],
+    check: flag('xor_clef_courte_cassee'),
+    lesson: 'Le XOR à clé répétée (chiffre de Vigenère binaire) se casse dès qu\'on connaît un bout du texte clair ou que la clé est courte. Le chiffrement sérieux (AES) utilise des clés longues et un mode qui ne réutilise jamais le même flux.' },
+  { id: 's-pcap-dns', level: 'superieur', category: 'Réseau', points: 150, title: 'Le poste qui parle au DNS',
+    description: 'Un poste est suspecté d\'**exfiltrer des données par le DNS**. **Télécharge la capture** et ouvre-la dans **Wireshark**. Un domaine revient avec des sous-domaines qui changent à chaque requête : ils transportent les données. Reconstitue-les pour trouver le drapeau. (Technique réelle, reproduite ici de façon inoffensive.)',
+    kind: 'file', data: 'Capture réseau à analyser dans Wireshark (filtre : dns).',
+    files: [{ name: 'dns-exfil.pcap', src: '/ctf/dns-exfil.pcap', desc: 'La capture réseau (ouvrir dans Wireshark)' }, { name: 'dns-exfil-indices.txt', src: '/ctf/dns-exfil-indices.txt', desc: 'Méthode pas à pas' }],
+    hints: ['Dans Wireshark, filtre d\'affichage : `dns`. Repère le domaine `*.collecte.example` et lis les sous-domaines (les blocs) dans l\'ordre du champ « Transaction ID ».', 'Colle les blocs bout à bout : c\'est de l\'hexadécimal. Décode-le (CyberChef : « From Hex »). Le drapeau est dans la phrase.'],
+    check: flag('dns_exfiltration_reperee'),
+    lesson: 'L\'exfiltration par DNS cache des données dans les noms demandés. On la détecte par le volume et l\'irrégularité des requêtes, et on s\'en protège en filtrant et journalisant les résolutions DNS.' },
+  { id: 's-git', level: 'superieur', category: 'Forensique', points: 150, title: 'Le secret oublié dans Git',
+    description: 'Voici le code d\'un petit site, **avec son historique Git**. Une clé d\'API avait été écrite en dur, puis « retirée » dans un commit suivant — mais elle reste dans l\'historique. **Télécharge l\'archive**, décompresse-la et fouille l\'historique pour retrouver la clé (c\'est le drapeau).',
+    kind: 'file', data: 'Dépôt Git à analyser : décompresse, puis `git log -p config.js`.',
+    files: [{ name: 'projet-club.zip', src: '/ctf/projet-club.zip', desc: 'Le dépôt Git (contient le dossier .git)' }, { name: 'projet-club-indices.txt', src: '/ctf/projet-club-indices.txt', desc: 'Les commandes à utiliser' }],
+    hints: ['Décompresse, va dans le dossier, puis : `git log --oneline` et `git log -p config.js` pour voir toutes les versions du fichier.', 'La clé a la forme CS{...} ; elle apparaît dans un ancien commit de config.js, en rouge (ligne retirée).'],
+    check: flag('secret_dans_lhistoire_git'),
+    lesson: 'Retirer un secret dans un nouveau commit ne l\'efface pas : il reste dans l\'historique, clonable par tous. Il faut le révoquer immédiatement, puis nettoyer l\'historique (git filter-repo, BFG).' }
 ];
 
 const byId = new Map(CHALLENGES.map(c => [c.id, c]));
 const HINT_COST = 0.2;   // chaque indice retire 20 % des points (minimum 40 %)
 const worth = (c, hints) => Math.max(Math.round(c.points * 0.4), Math.round(c.points * (1 - HINT_COST * hints)));
 // Vue publique : jamais de drapeau ni de fonction de vérification.
-const publicView = c => ({ id: c.id, level: c.level, category: c.category, points: c.points, title: c.title, description: c.description, kind: c.kind, data: c.data, hints_total: c.hints.length });
+const publicView = c => ({ id: c.id, level: c.level, category: c.category, points: c.points, title: c.title, description: c.description, kind: c.kind, data: c.data, files: c.files || null, hints_total: c.hints.length });
 
 module.exports = { CHALLENGES, byId, worth, publicView, inner };
