@@ -323,3 +323,18 @@ a.btn{text-decoration:none}
 .rd-score span{font:600 1.1rem var(--font);color:var(--mute)}
 .rd-act{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 @media (max-width:900px){.rd-split{grid-template-columns:1fr;grid-template-rows:60vh auto;overflow:auto}.rd-side{border-left:0;border-top:1px solid var(--line);overflow:visible}}
+/* Sélecteur à deux vues (Rendus reçus / Carnet de notes) */
+.seg{display:inline-flex;gap:4px;padding:4px;border-radius:14px;background:var(--surface);border:1px solid var(--line);align-self:flex-start}
+.seg button{display:inline-flex;align-items:center;gap:7px;padding:9px 16px;border:0;border-radius:10px;background:none;font:500 .92rem var(--font);color:var(--mute);cursor:pointer}
+.seg button[aria-selected="true"]{background:var(--ink);color:#fff}
+.seg button:not([aria-selected="true"]):hover{color:var(--ink);background:var(--bg)}
+/* Carnet de notes */
+.gb-head h2{font-size:1.4rem}.gb-head p{margin-top:4px;max-width:70ch}
+.gb-pick{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:14px}
+@media (max-width:640px){.gb-pick{grid-template-columns:1fr}}
+.gb-tbl td{vertical-align:middle}
+.gb-tbl .gb-note{width:76px;height:40px;text-align:center;font:600 1.05rem var(--font);border:1px solid var(--line-strong);border-radius:10px;padding:0}
+.gb-tbl .gb-note.bad{border-color:var(--bad);background:var(--bad-soft)}
+.gb-tbl .gb-fb{width:100%;min-width:180px;height:40px;border:1px solid var(--line);border-radius:10px;padding:0 10px;font:inherit;font-size:.9rem}
+.gb-sub{font-size:.85rem}
+.gb-st{white-space:nowrap;font-size:.82rem;min-width:100px}.gb-ok{color:var(--ok);display:inline-flex;align-items:center;gap:4px}.gb-err{color:var(--bad)}

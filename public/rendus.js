@@ -19,10 +19,17 @@
 
   let state = { type: 'all', st: 'todo', cls: '', q: '' }, data = null;
 
+  // Deux vues : les rendus reçus (à corriger) et le carnet de notes (saisie manuelle pour toute la classe).
+  let mode = 'inbox';
   async function pane(el) {
-    el.innerHTML = '<div class="loading"></div>';
+    el.innerHTML = `<div class="seg" role="tablist" aria-label="Rendus et notes">
+        <button role="tab" data-m="inbox" aria-selected="${mode === 'inbox'}">${icon('inbox', 16, 2)} Rendus reçus</button>
+        <button role="tab" data-m="book" aria-selected="${mode === 'book'}">${icon('pen-line', 16, 2)} Carnet de notes</button></div><div id="rdsub" class="stack"></div>`;
+    el.querySelectorAll('[data-m]').forEach(b => b.onclick = () => { mode = b.dataset.m; pane(el); });
+    const sub = el.querySelector('#rdsub'); sub.innerHTML = '<div class="loading"></div>';
+    if (mode === 'book') return Gradebook.pane(sub);
     data = await api('/api/rendus');
-    draw(el);
+    draw(sub);
   }
 
   function filtered() {
@@ -98,7 +105,7 @@
             <form class="rd-grade-f" id="rdg"><h3>Correction</h3>
               <div class="rd-score"><label for="rds">Note</label><input id="rds" name="score" inputmode="decimal" required value="${it.grade ? fmtNote(it.grade.score) : ''}" autocomplete="off"><span>/ ${fmtNote(it.max_score)}</span></div>
               <div class="field"><label for="rdf">Commentaire pour ${esc(it.student.name)}</label><textarea id="rdf" name="feedback" rows="4" maxlength="4000">${esc(it.grade ? it.grade.feedback : '')}</textarea></div>
-              <p class="note">${it.in_report ? 'La note compte dans le bulletin.' : 'TP libre : la note et le commentaire sont visibles par l\'élève, mais ne comptent pas dans le bulletin. Donnez le TP en devoir pour qu\'il compte.'}</p>
+              <p class="note">La note et le commentaire sont visibles par l'élève et la note compte dans son bulletin. Vous pourrez la modifier ici ou dans le carnet de notes.</p>
               <div class="err" id="rderr" role="alert"></div>
               <div class="rd-act"><button class="btn" name="go" value="next">${idx < list.length - 1 ? 'Enregistrer et suivant' : 'Enregistrer'}</button>${idx < list.length - 1 ? '<button class="btn secondary" name="go" value="stay">Enregistrer</button>' : ''}
                 ${it.grade ? '<button type="button" class="btn ghost sm" id="rdun">Retirer la note</button>' : ''}</div>

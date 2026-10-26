@@ -2,7 +2,8 @@
 (function () {
   const U = () => Student.ui;
   const $ = s => app.querySelector(s), $$ = s => [...app.querySelectorAll(s)];
-  const TABS = [['home', 'Accueil', 'house'], ['courses', 'Cours', 'graduation-cap'], ['homework', 'Devoirs', 'clock'], ['grades', 'Bulletin', 'chart-column'], ['play', 'Défis', 'flag'], ['labs', 'TP', 'flask-conical'], ['docs', 'Documentation', 'scroll-text']];
+  // Espace élève volontairement court : apprendre (Cours, TP), rendre (Devoirs), suivre ses notes (Bulletin), s'entraîner (Défis).
+  const TABS = [['home', 'Accueil', 'house'], ['courses', 'Cours', 'graduation-cap'], ['labs', 'TP', 'flask-conical'], ['homework', 'Devoirs', 'clock'], ['grades', 'Bulletin', 'chart-column'], ['play', 'Défis', 'flag']];
   const DAY = 864e5;
   const fmtNote = n => n == null ? '–' : String(n).replace('.', ',');
   const fullDate = d => new Date(d).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
@@ -32,7 +33,7 @@
   }
   async function show() {
     const pane = $('#cpane'); pane.innerHTML = '<div class="loading" aria-busy="true"></div>';
-    try { await ({ home: homePane, courses: coursesPane, homework: homeworkPane, grades: gradesPane, play: playPane, labs: p => Labs.studentPane(p), docs: docsPane })[tab](pane); }
+    try { await ({ home: homePane, courses: coursesPane, homework: homeworkPane, grades: gradesPane, play: playPane, labs: p => Labs.studentPane(p) })[tab](pane); }
     catch (x) { if (!x.handled) pane.innerHTML = `<div class="empty">${esc(x.message)}</div>`; }
   }
 
@@ -61,24 +62,8 @@
 
   /* ── Cours ── */
   // Les cours sont rangés dans quelques « grands modules » (dossiers), pour ne pas avoir une longue liste en vrac.
-  const GROUPS = {
-    lycee: { 'Réseaux': 'Culture numérique', 'Web': 'Culture numérique', 'Données': 'Culture numérique', 'Réseaux sociaux': 'Culture numérique', 'Localisation': 'Culture numérique', 'Photo numérique': 'Culture numérique', 'Objets connectés': 'Culture numérique', 'Programmation': 'Programmation', 'Sensibilisation': 'Cybersécurité au quotidien' },
-    superieur: { 'Réseaux': 'Réseaux et systèmes', 'Infrastructure': 'Réseaux et systèmes', 'Systèmes': 'Réseaux et systèmes', 'Cloud': 'Réseaux et systèmes', 'Programmation': 'Développement et données', 'Données': 'Développement et données', 'Développement web': 'Développement et données', 'Cryptographie': 'Sécurité', 'Sécurité web': 'Sécurité', 'Opérations': 'Sécurité', 'Gouvernance': 'Gouvernance et méthodes', 'Méthodes et outils': 'Gouvernance et méthodes', 'Sensibilisation': 'Cybersécurité et hygiène' }
-  };
-  const groupOf = (level, cat) => (GROUPS[level] || {})[cat] || cat;
-  // Présentation des modules : ordre du parcours, icône et description courte.
-  const MODULES = {
-    lycee: [
-      ['Culture numérique', 'globe', 'Internet, le Web, les données, les réseaux sociaux, la photo et les objets connectés : comprendre le numérique de tous les jours.', 'm1'],
-      ['Cybersécurité au quotidien', 'shield-check', 'Protéger ses comptes, ses appareils et sa vie privée : les bons réflexes en ligne.', 'm3'],
-      ['Programmation', 'code', 'Des langages aux premiers programmes en Python, pas à pas.', 'm4']],
-    superieur: [
-      ['Réseaux et systèmes', 'network', 'Modèles en couches, TCP/IP, Linux, Windows Server et cloud : les fondations de toute infrastructure.', 'm1'],
-      ['Sécurité', 'lock', 'Cryptographie, sécurité des applications web, détection et réponse aux incidents.', 'm2'],
-      ['Cybersécurité et hygiène', 'shield-check', 'Mots de passe, phishing, ingénierie sociale, vie privée : les réflexes d\'un professionnel.', 'm3'],
-      ['Développement et données', 'code', 'Python, bases de données et SQL, développement web, intelligence artificielle.', 'm4'],
-      ['Gouvernance et méthodes', 'graduation-cap', 'Gouvernance, risques et conformité, DevOps, gestion de projet et de services.', 'm5']]
-  };
+  // Modules (regroupement des cours) : définis une seule fois dans modmap.js, partagé avec le serveur (bulletin par module).
+  const { GROUPS, MODULES } = window.MODMAP, groupOf = window.MODMAP.groupOf;
   // Chaque module a sa couleur (jetons --m1 … --m5 de app.css) : on la retrouve sur sa tuile, sa page et ses cours.
   const hueStyle = h => h ? `--mc:var(--${h});--mc-ink:var(--${h}-ink);--mc-soft:var(--${h}-soft)` : '';
   const hueOf = (level, cat) => ((MODULES[level] || []).find(x => x[0] === groupOf(level, cat)) || [])[3] || 'm1';
@@ -236,25 +221,28 @@
   }
   async function gradesPane(pane) {
     const g = await api('/api/reports/me');
-    const row = (t, cat, res, n, cls = '') => `<tr class="${cls}"><td>${esc(t)}</td><td class="mute">${esc(cat)}</td><td>${res}</td><td class="num"><b>${fmtNote(n)}</b></td></tr>`;
     const withC = g.comments.map(c => c.period);
+    const pill = n => `<b class="gnote ${n == null ? '' : n >= 14 ? 'hi' : n >= 10 ? 'mid' : 'lo'}">${fmtNote(n)}</b>`;
+    const modRow = m => `<details class="gmod" style="${hueStyle(m.hue)}"><summary><span class="gm-dot"></span><span class="gm-t"><b>${esc(m.name)}</b><small>${m.done} / ${m.total} cours faits</small></span>
+        <span class="gm-bar"><i style="width:${100 * m.done / Math.max(1, m.total)}%"></i></span>${pill(m.note)}</summary>
+      <ul class="gm-list">${m.courses.map(c => `<li><span>${esc(c.title)}</span><span class="mute">${c.total ? `${c.score} / ${c.total}` : 'Non fait'}</span><b>${fmtNote(c.note)}</b></li>`).join('')}</ul></details>`;
+    const line = (t, sub, n, extra = '') => `<div class="gline"><span class="gm-t"><b>${t}</b><small>${sub}</small></span>${extra}${pill(n)}</div>`;
     pane.innerHTML = `<div class="toolbar"><h2>Mon bulletin</h2><div class="pdf-pick">
         ${withC.length > 1 ? `<label class="sr-only" for="per">Période du bulletin</label><select id="per" class="mini-sel">${withC.map(p => `<option ${p === g.appreciation_period ? 'selected' : ''}>${esc(p)}</option>`).join('')}</select>` : ''}
         <a class="btn sm" href="/api/report/me.pdf" download id="pdf">${icon('download', 16, 2)} Télécharger (PDF)</a></div></div>
-      <div class="avg-row"><div class="avg"><span>Cours</span><b>${fmtNote(g.averages.courses)}</b></div><div class="avg"><span>Devoirs</span><b>${fmtNote(g.averages.homework)}</b></div>
-        <div class="avg"><span>Quiz final</span><b>${fmtNote(g.averages.exam)}</b></div><div class="avg"><span>Défis CTF</span><b>${fmtNote(g.averages.ctf)}</b></div>
-        ${g.labs && g.labs.count ? `<div class="avg"><span>Travaux pratiques</span><b>${fmtNote(g.averages.labs)}</b></div>` : ''}
-        <div class="avg main"><span>Moyenne générale</span><b>${fmtNote(g.averages.general)}${g.averages.general == null ? '' : '<small> / 20</small>'}</b></div></div>
-      <section class="card"><h2>${icon('trending-up', 20, 2)} Mon évolution</h2>${evolutionSVG(g.history)}</section>
+      <section class="gsum"><div class="gsum-main"><span>Moyenne générale</span><b>${fmtNote(g.averages.general)}${g.averages.general == null ? '' : '<small> / 20</small>'}</b></div>
+        <div class="gsum-parts">${[['Cours', g.averages.courses], ['TP', g.averages.labs], ['Devoirs', g.averages.homework], ['Quiz final', g.averages.exam], ['Défis', g.averages.ctf]].map(([k, v]) => `<span><small>${k}</small>${fmtNote(v)}</span>`).join('')}</div></section>
+      <section class="card"><h2>Cours par module</h2><p class="mute">La note d'un module est la moyenne de ses cours faits. Touche un module pour voir le détail.</p>
+        <div class="gmods">${(g.modules || []).map(modRow).join('')}</div></section>
+      <section class="card"><h2>Évaluations</h2><div class="gmods">
+        ${line('Travaux pratiques', g.labs.done ? `${g.labs.done} TP noté${g.labs.done > 1 ? 's' : ''}` : 'Aucun TP noté', g.averages.labs)}
+        ${g.labs.list && g.labs.list.length ? `<ul class="gm-list flat">${g.labs.list.map(l => `<li><span>${esc(l.title)}${l.feedback ? `<small class="mute"> · ${esc(l.feedback)}</small>` : ''}</span><span class="mute">${l.by === 'enseignant' ? 'note de l\'enseignant' : 'questions auto.'}</span><b>${fmtNote(l.note)}</b></li>`).join('')}</ul>` : ''}
+        ${line('Devoirs', g.homework.length ? `${g.homework.length} devoir${g.homework.length > 1 ? 's' : ''} noté${g.homework.length > 1 ? 's' : ''}` : 'Aucun devoir noté', g.averages.homework)}
+        ${g.homework.length ? `<ul class="gm-list flat">${g.homework.map(h => `<li><span>${esc(h.title)}${h.feedback ? `<small class="mute"> · ${esc(h.feedback)}</small>` : ''}</span><span class="mute">${fmtNote(h.score)} / ${fmtNote(h.max_score)}</span><b>${fmtNote(h.on20)}</b></li>`).join('')}</ul>` : ''}
+        ${line('Quiz final', g.exam ? `${g.exam.best} / ${g.exam.total}` : 'Pas encore passé', g.averages.exam)}
+        ${line('Défis CTF', `${g.ctf.points} / ${g.ctf.max} points`, g.averages.ctf)}</div></section>
       <section class="card"><h2>Appréciations</h2>${g.comments.length ? `<div class="appr-list">${g.comments.map(c => `<div class="appr"><span class="kicker">${esc(c.period)}</span><p>${esc(c.text)}</p></div>`).join('')}</div>` : '<p class="mute">Aucune appréciation pour le moment.</p>'}</section>
-      ${g.homework.length ? `<section class="card"><h2>Devoirs notés</h2><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Devoir</th><th>Note</th><th>Commentaire</th><th class="num">Sur 20</th></tr></thead><tbody>
-        ${g.homework.map(h => `<tr><td>${esc(h.title)}</td><td>${fmtNote(h.score)} / ${fmtNote(h.max_score)}</td><td class="mute">${esc(h.feedback || '–')}</td><td class="num"><b>${fmtNote(h.on20)}</b></td></tr>`).join('')}</tbody></table></div></section>` : ''}
-      <section class="card"><h2>Cours et évaluations</h2><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Cours</th><th>Domaine</th><th>Résultat</th><th class="num">Note / 20</th></tr></thead><tbody>
-        ${g.courses.map(c => row(c.title, c.category, c.total ? `${c.score} / ${c.total}` : '<span class="mute">Non fait</span>', c.note)).join('')}
-        ${row('Quiz final du niveau', 'Évaluation', g.exam ? `${g.exam.best} / ${g.exam.total}` : '<span class="mute">Non passé</span>', g.averages.exam, 'strong')}
-        ${row('Défis CTF', 'Pratique', `${g.ctf.points} / ${g.ctf.max} pts`, g.averages.ctf, 'strong')}
-        ${g.labs && g.labs.count ? row('Travaux pratiques', 'Pratique', `${g.labs.done} / ${g.labs.count} TP`, g.averages.labs, 'strong') : ''}</tbody></table></div>
-        <p class="note">Devoirs rendus : ${g.assignments.done} / ${g.assignments.total}${g.assignments.late ? ` (dont ${g.assignments.late} en retard)` : ''}. Moyenne générale = moyenne des cours, des devoirs notés, du quiz final, des défis CTF et des travaux pratiques disponibles.</p></section>`;
+      <section class="card"><h2>${icon('trending-up', 20, 2)} Mon évolution</h2>${evolutionSVG(g.history)}</section>`;
     const per = $('#per'), pdf = $('#pdf');
     const sync = () => { if (per) pdf.href = '/api/report/me.pdf?period=' + encodeURIComponent(per.value); };
     if (per) { per.onchange = sync; sync(); }
@@ -274,40 +262,6 @@
     const z = $('#ctfzone'); if (!z) return;
     for (let i = 0; i < 40 && !z.querySelector(`[data-id="${id}"]`); i++) await new Promise(r => setTimeout(r, 50));
     z.querySelector(`[data-id="${id}"]`)?.click();
-  }
-
-  /* ── Documentation ── */
-  const GLOSSARY = [
-    ['2FA / MFA', 'Authentification à plusieurs facteurs : mot de passe + code, application ou clé physique.'], ['Adresse IP', 'Numéro qui identifie un appareil sur un réseau (IPv4 : 4 nombres, IPv6 : 128 bits).'],
-    ['AES', 'Algorithme de chiffrement symétrique de référence.'], ['ANSSI', 'Agence nationale de la sécurité des systèmes d\'information.'],
-    ['Base64', 'Encodage qui transforme des octets en texte. Ce n\'est pas un chiffrement.'], ['Botnet', 'Réseau de machines infectées pilotées à distance par un attaquant.'],
-    ['Certificat', 'Document signé qui relie une clé publique à un nom de domaine ou une personne.'], ['Chiffrement', 'Transformation qui rend des données illisibles sans la clé.'],
-    ['CNIL', 'Autorité française de protection des données personnelles.'], ['Cookie', 'Petit fichier déposé par un site dans le navigateur.'],
-    ['CTF', 'Capture The Flag : compétition où l\'on résout des énigmes de sécurité pour trouver des « drapeaux ».'], ['Deepfake', 'Image, vidéo ou voix truquée par intelligence artificielle.'],
-    ['DMZ', 'Zone réseau isolée qui accueille les services exposés à Internet.'], ['DNS', 'Système qui traduit les noms de domaine en adresses IP.'],
-    ['EDR', 'Logiciel qui surveille les postes et serveurs pour détecter et bloquer les attaques.'], ['Force brute', 'Attaque qui teste toutes les combinaisons possibles.'],
-    ['Hachage', 'Calcul d\'une empreinte de taille fixe, à sens unique (ex. SHA-256).'], ['HTTPS', 'HTTP protégé par TLS : la connexion est chiffrée.'],
-    ['IDOR', 'Faille de contrôle d\'accès : accéder à l\'objet d\'un autre en changeant un identifiant.'], ['Injection SQL', 'Faille où une saisie modifie une requête à la base de données.'],
-    ['Ingénierie sociale', 'Manipulation psychologique pour obtenir des informations ou des actions.'], ['Logs (journaux)', 'Traces des événements enregistrées par les systèmes.'],
-    ['Malware', 'Logiciel malveillant : virus, cheval de Troie, rançongiciel, logiciel espion…'], ['Métadonnées', 'Données qui décrivent d\'autres données (date, auteur, position GPS…).'],
-    ['Moindre privilège', 'Donner à chacun uniquement les droits nécessaires à sa tâche.'], ['OSINT', 'Renseignement à partir de sources ouvertes (publiques).'],
-    ['Pare-feu', 'Équipement ou logiciel qui filtre les flux réseau selon des règles.'], ['Passkey', 'Identifiant sans mot de passe, résistant au phishing, basé sur une paire de clés.'],
-    ['Phishing (hameçonnage)', 'Message frauduleux qui imite un service pour voler des informations.'], ['Rançongiciel', 'Malware qui chiffre les données et exige une rançon.'],
-    ['RGPD', 'Règlement européen sur la protection des données personnelles.'], ['Routeur', 'Équipement qui relie des réseaux et aiguille les paquets.'],
-    ['Sel (salt)', 'Valeur aléatoire ajoutée à un mot de passe avant hachage.'], ['SIEM', 'Outil qui centralise et corrèle les journaux de sécurité.'],
-    ['SSH', 'Protocole d\'administration à distance chiffré (port 22).'], ['TLS', 'Protocole qui chiffre et authentifie les connexions (HTTPS).'],
-    ['VPN', 'Tunnel chiffré au-dessus d\'un réseau non sûr.'], ['XSS', 'Injection de JavaScript dans une page vue par d\'autres utilisateurs.'], ['Zero Trust', 'Modèle où chaque accès est vérifié, même depuis le réseau interne.']
-  ];
-  async function docsPane(pane) {
-    const docs = await api('/api/docs');
-    pane.innerHTML = `<div class="toolbar"><h2>Documentation</h2><input type="search" id="dq" class="search" placeholder="Rechercher un terme ou une notion…" aria-label="Rechercher dans la documentation"></div>
-      <div class="docs"><section><h3 class="sec-t">Fiches mémo</h3><div id="fiches">${docs.map(d => `<details class="fiche" data-s="${esc((d.title + ' ' + d.category + ' ' + d.sections.join(' ') + ' ' + d.tips.join(' ')).toLowerCase())}">
-          <summary><span class="c-cat">${esc(d.category)}</span> ${esc(d.title)}</summary><div class="fiche-b"><p class="mute">${esc(d.summary)}</p>
-          <b>Au programme</b><ul>${d.sections.map(x => `<li>${esc(x)}</li>`).join('')}</ul>${d.tips.length ? `<b>À retenir</b><ul class="tips">${d.tips.map(t => `<li>${U().md(t).replace(/^<p>|<\/p>$/g, '')}</li>`).join('')}</ul>` : ''}
-          <button class="mini-btn" data-open="${d.id}">Ouvrir le cours ${icon('arrow-right', 14, 2)}</button></div></details>`).join('')}</div></section>
-        <section><h3 class="sec-t">Glossaire</h3><dl class="glossary" id="glo">${GLOSSARY.map(([t, d]) => `<div data-s="${esc((t + ' ' + d).toLowerCase())}"><dt>${esc(t)}</dt><dd>${esc(d)}</dd></div>`).join('')}</dl></section></div>`;
-    $('#dq').oninput = e => { const v = e.target.value.trim().toLowerCase(); $$('[data-s]').forEach(x => { x.hidden = !!v && !x.dataset.s.includes(v); if (v && !x.hidden && x.tagName === 'DETAILS') x.open = true; }); };
-    $$('[data-open]').forEach(b => b.onclick = () => Student.lesson(+b.dataset.open));
   }
 
   window.Campus = { home };
