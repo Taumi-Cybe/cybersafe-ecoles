@@ -1495,3 +1495,47 @@ test('carnet de notes : saisie manuelle, modification, bulletin par module', asy
     void qs;
   } finally { ctx.close(); }
 });
+
+test('filières : chaque niveau (BTS, Licence…) a son propre catalogue de cours', async () => {
+  const prog = require('../programmes');
+  const ctx = boot();
+  try {
+    const { admin } = await school(ctx, 'fil', 'superieur');
+    // Filière devinée du nom de la classe
+    const bts = (await admin.post('/api/classes', { name: 'BTS SIO 2' })).data;
+    assert.equal(bts.programme, 'bts', 'filière devinée « BTS » du nom');
+    const lic = (await admin.post('/api/classes', { name: 'Licence 3 Informatique' })).data;
+    assert.equal(lic.programme, 'licence');
+    // /api/classes renvoie la filière
+    const cls = (await admin.get('/api/classes')).data;
+    assert.equal(cls.find(c => c.id === bts.id).programme, 'bts');
+    const mk = async (email, cid) => { const u = (await admin.post('/api/users', { role: 'student', name: email, email, class_id: cid })).data; const c = ctx.client(); await c.post('/api/login', { email, password: u.password }); return c; };
+    const sBts = await mk('etu-bts', bts.id), sLic = await mk('etu-lic', lic.id);
+    const titles = async c => (await c.get('/api/modules')).data.map(m => m.title);
+    const tBts = await titles(sBts), tLic = await titles(sLic);
+    // Chaque filière voit son nombre de cours (distinct)
+    assert.equal(tBts.length, prog.CATALOG.bts.length);
+    assert.equal(tLic.length, prog.CATALOG.licence.length);
+    assert.notEqual(tBts.length, tLic.length);
+    // Cours spécifiques : présents dans une filière, absents de l'autre
+    assert.ok(tBts.includes('Support et services aux utilisateurs (ITIL, GLPI)'));
+    assert.ok(!tLic.includes('Support et services aux utilisateurs (ITIL, GLPI)'));
+    assert.ok(tLic.includes('Algorithmique et structures de données'));
+    assert.ok(!tBts.includes('Algorithmique et structures de données'));
+    // Socle commun présent dans les deux
+    assert.ok(tBts.includes('Réseaux 1 : modèles en couches, adressage IPv4 et routage'));
+    assert.ok(tLic.includes('Réseaux 1 : modèles en couches, adressage IPv4 et routage'));
+    // Le bulletin compte les cours de la filière, pas tout le supérieur
+    const g = (await sBts.get('/api/reports/me')).data;
+    assert.equal(g.progress.total, prog.CATALOG.bts.length);
+    // Changer la filière d'une classe
+    assert.equal((await admin.patch('/api/classes/' + bts.id, { programme: 'master' })).data.programme, 'master');
+    assert.equal((await titles(sBts)).length, prog.CATALOG.master.length);
+    // Sans filière → catalogue complet
+    const libre = (await admin.post('/api/classes', { name: 'Groupe projet', programme: '' })).data;
+    const sLibre = await mk('etu-libre', libre.id);
+    assert.equal((await titles(sLibre)).length, require('../content').filter(m => m.level === 'superieur').length);
+    // Filière inconnue refusée
+    assert.equal((await admin.post('/api/classes', { name: 'X', programme: 'doctorat' })).status, 400);
+  } finally { ctx.close(); }
+});

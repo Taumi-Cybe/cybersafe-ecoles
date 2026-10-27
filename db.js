@@ -136,7 +136,7 @@ const MIGRATIONS = [
   ['schools', 'period_end', 'TEXT'], ['schools', 'cancel_at_period_end', 'INTEGER NOT NULL DEFAULT 0'],
   ['schools', 'stripe_customer_id', 'TEXT'], ['schools', 'stripe_subscription_id', 'TEXT'], ['schools', 'billing_event_at', 'INTEGER'],
   ['schools', 'created_at', 'TEXT'], ['modules', 'category', "TEXT NOT NULL DEFAULT 'Sensibilisation'"], ['modules', 'duration', 'INTEGER NOT NULL DEFAULT 15'],
-  ['schools', 'type', "TEXT NOT NULL DEFAULT 'lycee'"], ['modules', 'school_id', 'INTEGER'], ['modules', 'author_id', 'INTEGER'], ['modules', 'published', 'INTEGER NOT NULL DEFAULT 1'], ['modules', 'updated_at', 'TEXT'], ['schools', 'director_name', 'TEXT'], ['schools', 'director_title', 'TEXT'], ['schools', 'signature', 'TEXT'], ['schools', 'city', 'TEXT'], ['schools', 'school_year', 'TEXT'], ['orders', 'service_code', 'TEXT'],
+  ['schools', 'type', "TEXT NOT NULL DEFAULT 'lycee'"], ['modules', 'school_id', 'INTEGER'], ['modules', 'author_id', 'INTEGER'], ['modules', 'published', 'INTEGER NOT NULL DEFAULT 1'], ['modules', 'updated_at', 'TEXT'], ['schools', 'director_name', 'TEXT'], ['schools', 'director_title', 'TEXT'], ['schools', 'signature', 'TEXT'], ['schools', 'city', 'TEXT'], ['schools', 'school_year', 'TEXT'], ['orders', 'service_code', 'TEXT'], ['classes', 'programme', 'TEXT'], ['modules', 'programmes', 'TEXT'],
   ['schools', 'trial_limit', 'INTEGER'], ['schools', 'owner_note', 'TEXT'], ['schools', 'deleted_at', 'TEXT'], ['schools', 'purge_warned_for', 'TEXT'],
   ['users', 'must_change_password', 'INTEGER NOT NULL DEFAULT 0'], ['assignments', 'max_score', 'REAL NOT NULL DEFAULT 20'], ['schools', 'period_scheme', 'TEXT'],
   ['submissions', 'file_id', 'INTEGER'], ['submissions', 'text', "TEXT NOT NULL DEFAULT ''"], ['users', 'recovery_email', 'TEXT'],
@@ -183,7 +183,7 @@ function open(file) {
 // Synchronise les cours (content.js) avec la base SANS effacer les résultats des élèves :
 // un module est mis à jour en place (retrouvé par son titre). Ne fait rien si le contenu n'a pas changé.
 function syncContent(db, modules = require('./content')) {
-  const sig = crypto.createHash('sha1').update(JSON.stringify(modules)).digest('hex');
+  const sig = crypto.createHash('sha1').update(JSON.stringify(modules) + '|' + JSON.stringify(require('./programmes').CATALOG)).digest('hex');
   const cur = db.prepare("SELECT value FROM meta WHERE key='content_sig'").get();
   if (cur && cur.value === sig) return false;
   db.transaction(() => {
@@ -194,8 +194,10 @@ function syncContent(db, modules = require('./content')) {
     const byTitle = new Map(rows.map(r => [r.level + '\u0000' + r.title, r]));
     const named = new Set(modules.flatMap(m => [m.title, ...(m.formerly || [])].map(t => m.level + '\u0000' + t)));
     const claimed = new Set(), keep = new Set(), pos = {};
-    const upd = db.prepare('UPDATE modules SET title=?, summary=?, icon=?, content=?, category=?, duration=?, position=? WHERE id=?');
-    const ins = db.prepare('INSERT INTO modules (level,title,summary,icon,content,position,category,duration) VALUES (?,?,?,?,?,?,?,?)');
+    const progOf = require('./programmes').programmesOf;
+    const prog = m => m.level === 'superieur' ? (progOf(m.title).join(',') || null) : null;
+    const upd = db.prepare('UPDATE modules SET title=?, summary=?, icon=?, content=?, category=?, duration=?, position=?, programmes=? WHERE id=?');
+    const ins = db.prepare('INSERT INTO modules (level,title,summary,icon,content,position,category,duration,programmes) VALUES (?,?,?,?,?,?,?,?,?)');
     const delQ = db.prepare('DELETE FROM questions WHERE module_id=?');
     const insQ = db.prepare('INSERT INTO questions (module_id,text,options,answer,explanation) VALUES (?,?,?,?,?)');
     for (const m of modules) {
@@ -204,8 +206,8 @@ function syncContent(db, modules = require('./content')) {
       let target = found[0];
       if (!target) target = rows.find(r => r.level === m.level && r.position === pos[m.level] && !claimed.has(r.id) && !named.has(r.level + '\u0000' + r.title));
       let id;
-      if (target) { id = target.id; claimed.add(id); upd.run(m.title, m.summary, m.icon, JSON.stringify(m.steps), m.category || 'Sensibilisation', m.duration || 15, pos[m.level], id); delQ.run(id); }
-      else id = Number(ins.run(m.level, m.title, m.summary, m.icon, JSON.stringify(m.steps), pos[m.level], m.category || 'Sensibilisation', m.duration || 15).lastInsertRowid);
+      if (target) { id = target.id; claimed.add(id); upd.run(m.title, m.summary, m.icon, JSON.stringify(m.steps), m.category || 'Sensibilisation', m.duration || 15, pos[m.level], prog(m), id); delQ.run(id); }
+      else id = Number(ins.run(m.level, m.title, m.summary, m.icon, JSON.stringify(m.steps), pos[m.level], m.category || 'Sensibilisation', m.duration || 15, prog(m)).lastInsertRowid);
       keep.add(id);
       for (const old of found.slice(1)) { claimed.add(old.id); mergeModuleInto(db, old.id, id); }
       m.questions.forEach(x => insQ.run(id, x[0], JSON.stringify(x[1]), x[2], x[3]));

@@ -24,10 +24,10 @@ test('niveaux : aucun cours partagé entre lycée et supérieur', () => {
   assert.ok(content.every(m => ['lycee', 'superieur'].includes(m.level)));
 });
 
-test('12 cours au lycée, 29 au supérieur', () => {
+test('12 cours au lycée, 35 au supérieur', () => {
   const n = l => content.filter(m => m.level === l).length;
   assert.equal(n('lycee'), 12);
-  assert.equal(n('superieur'), 29);
+  assert.equal(n('superieur'), 35);
 });
 
 test('la page d\'accueil affiche la liste de cours à jour (node scripts/gen-sample.js)', () => {
