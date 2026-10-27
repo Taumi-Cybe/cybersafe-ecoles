@@ -44,13 +44,18 @@ function assignmentStatus(db, a, uid) {
 
 // Toutes les données du relevé d'un élève.
 function grades(db, uid) {
-  const u = db.prepare(`SELECT u.id,u.name,u.email,u.school_id,u.class_id,c.name class_name,c.level FROM users u LEFT JOIN classes c ON c.id=u.class_id WHERE u.id=? AND u.role='student'`).get(uid);
+  const u = db.prepare(`SELECT u.id,u.name,u.email,u.school_id,u.class_id,c.name class_name,c.level,c.programme,c.specialite FROM users u LEFT JOIN classes c ON c.id=u.class_id WHERE u.id=? AND u.role='student'`).get(uid);
   if (!u) return null;
   const school = db.prepare('SELECT name,city,director_name,director_title,signature,school_year FROM schools WHERE id=?').get(u.school_id);
   const hidden = hiddenFor(db, u.class_id);
-  const mods = u.level ? db.prepare(`SELECT m.id,m.title,m.category,p.score,p.total,p.updated_at FROM modules m LEFT JOIN progress p ON p.module_id=m.id AND p.user_id=?
+  // Filière (BTS, Licence…) ET spécialité (domaine : Cybersécurité, IA & Data, Développement) : l'élève ne voit que les cours correspondants.
+  const DOMAINS = { cyber: 'Cybersécurité', iadata: 'IA & Data', dev: 'Développement' };
+  const inProg = p => !u.programme || !p || p.split(',').includes(u.programme);
+  const inDomain = cat => !u.specialite || !DOMAINS[u.specialite] || modmap.groupOf(u.level, cat) === DOMAINS[u.specialite];
+  const mods = u.level ? db.prepare(`SELECT m.id,m.title,m.category,m.programmes,p.score,p.total,p.updated_at FROM modules m LEFT JOIN progress p ON p.module_id=m.id AND p.user_id=?
     WHERE m.level=? AND (m.school_id IS NULL OR (m.school_id=? AND m.published=1)) ORDER BY m.position`).all(uid, u.level, u.school_id)
-    .filter(m => !hidden.has(m.id) || m.total != null) : [];   // un cours masqué n'apparaît que s'il a déjà été fait
+    .filter(m => (inProg(m.programmes) && inDomain(m.category)) || m.total != null)
+    .filter(m => !hidden.has(m.id) || m.total != null) : [];   // un cours masqué (ou hors filière/domaine) n'apparaît que s'il a déjà été fait
   const exr = new Map(db.prepare('SELECT module_id, COUNT(*) n, SUM(correct=1) ok FROM exercise_responses WHERE user_id=? GROUP BY module_id').all(uid).map(r => [r.module_id, r]));
   const courses = mods.map(m => ({ id: m.id, title: m.title, category: m.category, score: m.score ?? null, total: m.total ?? null, note: m.total ? on20(m.score, m.total) : null,
     exercises: exr.get(m.id)?.n || 0 }));

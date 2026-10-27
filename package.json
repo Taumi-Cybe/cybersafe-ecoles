@@ -4,7 +4,7 @@
   "description": "Plateforme de sensibilisation à la cybersécurité pour les lycées et l'enseignement supérieur",
   "main": "server.js",
   "scripts": {
-    "assets": "node scripts/gen-figures.js && node scripts/gen-labs-data.js && node scripts/gen-ctf-data.js",
+    "assets": "node scripts/gen-figures.js && node scripts/gen-tool-figures.js && node scripts/gen-labs-data.js && node scripts/gen-ctf-data.js && node scripts/gen-labs-dev-ia.js && node scripts/gen-course-pdf.js",
     "charge": "node --disable-warning=ExperimentalWarning scripts/test-charge.js",
     "start": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env server.js",
     "dev": "node --watch --env-file-if-exists=.env server.js",
@@ -22,7 +22,8 @@
     "jsonwebtoken": "^9.0.3",
     "nodemailer": "^10.2.0",
     "pdfkit": "^0.17.2",
-    "stripe": "^23.0.0"
+    "stripe": "^23.0.0",
+    "svg-to-pdfkit": "^0.1.8"
   },
   "devDependencies": {
     "@fontsource/fredoka": "^5.3.0",

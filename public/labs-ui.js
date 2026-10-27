@@ -24,6 +24,9 @@
 
   /* ═══════════ Élève ═══════════ */
   let filt = 0;   // 0 = tous les niveaux
+  let modf = '';  // '' = tous les modules
+  const MG = l => (window.MODMAP ? window.MODMAP.groupOf(l.level, l.category) : 'Cybersécurité');
+  const MODS = ['Cybersécurité', 'IA & Data', 'Développement'];
   async function studentPane(pane) {
     const { labs } = await api('/api/labs');
     if (!labs || !labs.length) { pane.innerHTML = '<div class="empty">Aucun TP pour ton niveau pour le moment.</div>'; return; }
@@ -37,16 +40,20 @@
       </button>`;
     const draw = () => {
       const shown = levels.filter(n => !filt || n === filt);
-      pane.querySelector('#tpz').innerHTML = shown.map(n => { const list = labs.filter(l => (l.niveau || 1) === n), d = list.filter(l => l.done).length;
+      pane.querySelector('#tpz').innerHTML = shown.map(n => { const list = labs.filter(l => (l.niveau || 1) === n && (!modf || MG(l) === modf)), d = list.filter(l => l.done).length;
+        if (!list.length) return '';
         return `<section class="tp-sec" style="${hs(n)}"><header class="tp-sh"><span class="tp-sn">${n}</span><div><h3>Niveau ${n} · ${NIV[n][0]}</h3><p>${NIV[n][1]}</p></div><span class="tp-sc">${d} / ${list.length} faits</span></header>
           <div class="tp-grid">${list.map(card).join('')}</div></section>`; }).join('');
       pane.querySelectorAll('[data-tp]').forEach(b => b.onclick = () => openStudent(pane, b.dataset.tp));
       pane.querySelectorAll('[data-lvf]').forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.lvf === filt)));
     };
-    pane.innerHTML = `<p class="pane-intro">Des travaux pratiques sur de vrais outils (Wireshark, Nmap, Debian, Nginx, Docker…), rangés en trois niveaux. Tu télécharges les données, tu réalises le TP, puis tu réponds aux questions. <b>Le corrigé n'est visible que par tes enseignants.</b></p>
+    pane.innerHTML = `<p class="pane-intro">Des travaux pratiques sur de vrais outils (Wireshark, Nmap, Debian, Git, SQLite, Python, pandas, Docker…), sur les trois modules et rangés en trois niveaux. Tu télécharges les données, tu réalises le TP, puis tu réponds aux questions. <b>Le corrigé n'est visible que par tes enseignants.</b></p>
+      <div class="tp-filters" role="group" aria-label="Filtrer par module"><button class="chip-btn" data-mf="">Tous les modules <small>${labs.length}</small></button>${MODS.filter(m => labs.some(l => MG(l) === m)).map(m => `<button class="chip-btn" data-mf="${esc(m)}">${esc(m)} <small>${labs.filter(l => MG(l) === m).length}</small></button>`).join('')}</div>
       <div class="tp-filters" role="group" aria-label="Filtrer par niveau"><button class="chip-btn" data-lvf="0">Tous <small>${labs.length}</small></button>${levels.map(n => `<button class="chip-btn" data-lvf="${n}">Niveau ${n} · ${NIV[n][0]} <small>${labs.filter(l => (l.niveau || 1) === n).length}</small></button>`).join('')}<span class="tp-prog mute">${done} / ${labs.length} TP faits</span></div>
       <div id="tpz"></div>`;
     pane.querySelectorAll('[data-lvf]').forEach(b => b.onclick = () => { filt = +b.dataset.lvf; draw(); });
+    pane.querySelectorAll('[data-mf]').forEach(b => b.onclick = () => { modf = b.dataset.mf; pane.querySelectorAll('[data-mf]').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.mf === modf))); draw(); });
+    pane.querySelectorAll('[data-mf]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.mf === modf)));
     draw();
   }
   async function openStudent(pane, id) {

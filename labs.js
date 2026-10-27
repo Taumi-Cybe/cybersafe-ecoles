@@ -185,7 +185,7 @@ const LABS = [
 // Niveau de difficulté des TP d'origine (1 Découverte · 2 Intermédiaire · 3 Avancé), puis les TP ajoutés.
 const NIVEAU = { 'tp-l-motdepasse': 1, 'tp-l-metadonnees': 1, 'tp-s-cyberchef': 1, 'tp-s-wireshark': 2, 'tp-s-packettracer': 2, 'tp-s-vm-linux': 2 };
 LABS.forEach(l => { if (!l.niveau) l.niveau = NIVEAU[l.id] || 2; });
-LABS.push(...require('./labs-extra'));
+LABS.push(...require('./labs-extra'), ...require('./labs-dev-ia'));
 LABS.sort((x, y) => (x.level === y.level ? 0 : x.level === 'lycee' ? -1 : 1) || x.niveau - y.niveau);
 const NIVEAUX = { 1: 'Découverte', 2: 'Intermédiaire', 3: 'Avancé' };
 

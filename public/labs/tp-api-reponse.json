@@ -1,0 +1,24 @@
+{
+  "status": 200,
+  "route": "/api/classes/3/eleves",
+  "data": [
+    {
+      "id": 8,
+      "nom": "N'Guessan Koffi",
+      "note": 16
+    },
+    {
+      "id": 9,
+      "nom": "Kouamé Eric",
+      "note": 14
+    },
+    {
+      "id": 10,
+      "nom": "Sangaré Lina",
+      "note": 9
+    }
+  ],
+  "count": 3,
+  "page": 1,
+  "total_pages": 1
+}
