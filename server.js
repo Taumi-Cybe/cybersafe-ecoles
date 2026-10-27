@@ -13,6 +13,9 @@ const { createBilling } = require('./billing');
 const { hashPassword, verifyPassword, genPassword } = require('./auth');
 const classOrder = require('./classorder');
 const programmes = require('./programmes');
+const modmap = require('./public/modmap.js');
+// Spécialité (domaine) d'une classe : elle ne voit que les cours de ce grand module.
+const DOMAINS = { cyber: 'Cybersécurité', iadata: 'IA & Data', dev: 'Développement' };
 const ctf = require('./ctf');
 const labs = require('./labs');
 const report = require('./report');
@@ -345,7 +348,7 @@ function createApp(opts = {}) {
     db.prepare('UPDATE classes SET teacher_id=? WHERE id=?').run(ids[0] || null, cid);   // premier enseignant = référent (compatibilité)
   };
 
-  app.get('/api/programmes', auth(['admin', 'teacher']), gate, (req, res) => res.json({ programmes: programmes.PROGRAMMES }));
+  app.get('/api/programmes', auth(['admin', 'teacher']), gate, (req, res) => res.json({ programmes: programmes.PROGRAMMES, specialites: Object.entries(DOMAINS).map(([id, name]) => ({ id, name })) }));
   app.get('/api/classes', auth(['admin', 'teacher']), gate, (req, res) => {
     res.json(db.prepare(`SELECT c.*, (SELECT COUNT(*) FROM users WHERE class_id=c.id AND role='student') students FROM classes c
       WHERE c.school_id=? AND (?='admin' OR ${TEACHES('c')}) ORDER BY c.name`).all(req.user.school_id, req.user.role, req.user.id)
@@ -360,8 +363,10 @@ function createApp(opts = {}) {
     // Filière (BTS, Licence, BUT, Bachelor, Master) : seulement pour le supérieur. Devinée du nom si non fournie.
     let programme = type === 'superieur' ? (req.body?.programme ?? programmes.guessProgramme(name)) : null;
     if (programme && !programmes.IDS.includes(programme)) return res.status(400).json({ error: 'Filière inconnue.' });
-    const id = db.transaction(() => { const id = Number(db.prepare('INSERT INTO classes (school_id,name,level,programme) VALUES (?,?,?,?)').run(req.user.school_id, name, level, programme).lastInsertRowid); setTeachers(id, T.ids); return id; })();
-    res.json({ id, programme });
+    const specialite = req.body?.specialite || null;
+    if (specialite && !DOMAINS[specialite]) return res.status(400).json({ error: 'Spécialité inconnue.' });
+    const id = db.transaction(() => { const id = Number(db.prepare('INSERT INTO classes (school_id,name,level,programme,specialite) VALUES (?,?,?,?,?)').run(req.user.school_id, name, level, programme, specialite).lastInsertRowid); setTeachers(id, T.ids); return id; })();
+    res.json({ id, programme, specialite });
   });
   app.patch('/api/classes/:id', auth(['admin']), gate, (req, res) => {
     const c = ownClass(req, Number(req.params.id)); if (!c) return res.status(404).json({ error: 'Classe introuvable.' });
@@ -373,12 +378,18 @@ function createApp(opts = {}) {
       programme = req.body.programme || null;
       if (programme && (c.level !== 'superieur' || !programmes.IDS.includes(programme))) return res.status(400).json({ error: 'Filière inconnue.' });
     }
+    let specialite;
+    if (req.body?.specialite !== undefined) {
+      specialite = req.body.specialite || null;
+      if (specialite && !DOMAINS[specialite]) return res.status(400).json({ error: 'Spécialité inconnue.' });
+    }
     db.transaction(() => {
       if (name) db.prepare('UPDATE classes SET name=? WHERE id=?').run(name, c.id);
       if (programme !== undefined) db.prepare('UPDATE classes SET programme=? WHERE id=?').run(programme, c.id);
+      if (specialite !== undefined) db.prepare('UPDATE classes SET specialite=? WHERE id=?').run(specialite, c.id);
       if (req.body?.teacher_ids !== undefined || req.body?.teacher_id !== undefined) setTeachers(c.id, T.ids);
     })();
-    res.json({ ok: true, teachers: teachersOf(c.id), ...(programme !== undefined ? { programme } : {}) });
+    res.json({ ok: true, teachers: teachersOf(c.id), ...(programme !== undefined ? { programme } : {}), ...(specialite !== undefined ? { specialite } : {}) });
   });
   app.delete('/api/classes/:id', auth(['admin']), gate, (req, res) => {
     const c = ownClass(req, Number(req.params.id)); if (!c) return res.status(404).json({ error: 'Classe introuvable.' });
@@ -510,6 +521,8 @@ function createApp(opts = {}) {
   // Filière (programme) de la classe d'un élève ; null = pas de filière (catalogue complet).
   const programmeOf = uid => db.prepare('SELECT c.programme p FROM users u JOIN classes c ON c.id=u.class_id WHERE u.id=?').get(uid)?.p || null;
   const inProg = (programmes, programme) => !programme || !programmes || programmes.split(',').includes(programme);
+  const specialiteOf = uid => db.prepare('SELECT c.specialite s FROM users u JOIN classes c ON c.id=u.class_id WHERE u.id=?').get(uid)?.s || null;
+  const inDomain = (level, category, specialite) => !specialite || !DOMAINS[specialite] || modmap.groupOf(level, category) === DOMAINS[specialite];
   const classOf = uid => db.prepare('SELECT class_id FROM users WHERE id=?').get(uid)?.class_id || null;
   // Cours que l'établissement peut voir (communs + ses propres cours publiés) pour un niveau donné.
   const VISIBLE_SQL = '(m.school_id IS NULL OR (m.school_id=? AND m.published=1))';
@@ -532,9 +545,11 @@ function createApp(opts = {}) {
     if (!student && req.query.class_id && !cls) return res.status(404).json({ error: 'Classe introuvable.' });
     const hidden = report.hiddenFor(db, student ? classOf(req.user.id) : cls?.id);
     const programme = student ? programmeOf(req.user.id) : (cls ? cls.programme : null);
+    const specialite = student ? specialiteOf(req.user.id) : (cls ? cls.specialite : null);
+    const lvl = cls ? cls.level : level;
     const rows = db.prepare(`SELECT m.id,m.level,m.title,m.summary,m.icon,m.category,m.duration,m.school_id,m.programmes FROM modules m
-      WHERE m.level=? AND ${VISIBLE_SQL} ORDER BY m.position`).all(cls ? cls.level : level, req.user.school_id)
-      .filter(m => inProg(m.programmes, programme))
+      WHERE m.level=? AND ${VISIBLE_SQL} ORDER BY m.position`).all(lvl, req.user.school_id)
+      .filter(m => inProg(m.programmes, programme) && inDomain(lvl, m.category, specialite))
       .filter(m => !student || !hidden.has(m.id))
       .map(({ school_id, programmes, ...m }) => ({ ...m, custom: !!school_id, ...(cls ? { visible: !hidden.has(m.id) } : {}) }));
     const prog = new Map(db.prepare('SELECT module_id,score,total FROM progress WHERE user_id=?').all(req.user.id).map(p => [p.module_id, p]));
@@ -642,8 +657,8 @@ function createApp(opts = {}) {
   app.get('/api/exam', auth(['student']), gate, (req, res) => {
     const level = levelOf(req.user.id); if (!level) return res.status(400).json({ error: 'Ton compte n\'est rattaché à aucune classe.' });
     const hidden = report.hiddenFor(db, classOf(req.user.id));
-    const programme = programmeOf(req.user.id);
-    const all = db.prepare(`SELECT q.id,q.text,q.options,q.module_id,m.programmes FROM questions q JOIN modules m ON m.id=q.module_id WHERE m.level=? AND (m.school_id IS NULL OR (m.school_id=? AND m.published=1))`).all(level, req.user.school_id).filter(q => !hidden.has(q.module_id) && inProg(q.programmes, programme));
+    const programme = programmeOf(req.user.id), specialite = specialiteOf(req.user.id);
+    const all = db.prepare(`SELECT q.id,q.text,q.options,q.module_id,m.programmes,m.category FROM questions q JOIN modules m ON m.id=q.module_id WHERE m.level=? AND (m.school_id IS NULL OR (m.school_id=? AND m.published=1))`).all(level, req.user.school_id).filter(q => !hidden.has(q.module_id) && inProg(q.programmes, programme) && inDomain(level, q.category, specialite));
     for (let i = all.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [all[i], all[j]] = [all[j], all[i]]; }
     const pick = all.slice(0, EXAM_SIZE);
     const token = jwt.sign({ uid: req.user.id, ids: pick.map(q => q.id) }, secret, { expiresIn: '2h' });
@@ -1525,25 +1540,24 @@ function createApp(opts = {}) {
 
   /* ───── Tableau de bord ───── */
   app.get('/api/dashboard', auth(['admin', 'teacher']), gate, (req, res) => {
-    const perLevel = Object.fromEntries(db.prepare(`SELECT level, COUNT(*) n FROM modules m WHERE (m.school_id IS NULL OR (m.school_id=? AND m.published=1)) GROUP BY level`).all(req.user.school_id).map(r => [r.level, r.n]));
-    // Nombre de cours par filière du supérieur (pour un total correct des classes qui ont une filière).
-    const progCount = {}; for (const r of db.prepare(`SELECT programmes FROM modules m WHERE m.level='superieur' AND (m.school_id IS NULL OR (m.school_id=? AND m.published=1))`).all(req.user.school_id)) { for (const pr of (r.programmes ? r.programmes.split(',') : [])) progCount[pr] = (progCount[pr] || 0) + 1; }
-    const totalFor = (level, programme) => programme && progCount[programme] != null ? progCount[programme] : (perLevel[level] || 0);
-    const rows = db.prepare(`SELECT c.id cid, c.name cname, c.level, c.programme cprog, u.id uid, u.name uname, COUNT(p.id) done, COALESCE(SUM(p.score),0) sc, COALESCE(SUM(p.total),0) tot,
+    // Liste des cours de la plateforme : total exact par classe, selon sa filière (programme) ET sa spécialité (domaine).
+    const allMods = db.prepare(`SELECT level, category, programmes FROM modules m WHERE (m.school_id IS NULL OR (m.school_id=? AND m.published=1))`).all(req.user.school_id);
+    const totalFor = (level, programme, specialite) => allMods.filter(m => m.level === level && inProg(m.programmes, programme) && inDomain(level, m.category, specialite)).length;
+    const rows = db.prepare(`SELECT c.id cid, c.name cname, c.level, c.programme cprog, c.specialite cspec, u.id uid, u.name uname, COUNT(p.id) done, COALESCE(SUM(p.score),0) sc, COALESCE(SUM(p.total),0) tot,
       (SELECT ROUND(100.0*best/total) FROM exams WHERE user_id=u.id) exam, (SELECT COALESCE(SUM(points),0) FROM ctf_state WHERE user_id=u.id AND solved_at IS NOT NULL) ctf
       FROM classes c LEFT JOIN users u ON u.class_id=c.id AND u.role='student' LEFT JOIN progress p ON p.user_id=u.id
       WHERE c.school_id=? AND (?='admin' OR ${TEACHES('c')}) GROUP BY c.id, u.id ORDER BY c.name, u.name`).all(req.user.school_id, req.user.role, req.user.id);
     const out = new Map(), hiddenN = new Map();
     for (const r of rows) {
-      if (!out.has(r.cid)) { out.set(r.cid, { id: r.cid, name: r.cname, level: r.level, programme: r.cprog, students: [] }); hiddenN.set(r.cid, report.hiddenFor(db, r.cid).size); }
+      if (!out.has(r.cid)) { out.set(r.cid, { id: r.cid, name: r.cname, level: r.level, programme: r.cprog, specialite: r.cspec, students: [] }); hiddenN.set(r.cid, report.hiddenFor(db, r.cid).size); }
       if (r.uid) {
         const g = report.grades(db, r.uid);   // moyennes sur 20 (cours, devoirs, général)
-        out.get(r.cid).students.push({ id: r.uid, name: r.uname, modulesDone: r.done, modulesTotal: Math.max(0, totalFor(r.level, r.cprog) - hiddenN.get(r.cid)), avgScore: r.tot ? Math.round(100 * r.sc / r.tot) : null, exam: r.exam == null ? null : Number(r.exam), ctf: r.ctf || 0,
+        out.get(r.cid).students.push({ id: r.uid, name: r.uname, modulesDone: r.done, modulesTotal: Math.max(0, totalFor(r.level, r.cprog, r.cspec) - hiddenN.get(r.cid)), avgScore: r.tot ? Math.round(100 * r.sc / r.tot) : null, exam: r.exam == null ? null : Number(r.exam), ctf: r.ctf || 0,
           average: g?.averages.general ?? null, homework: g?.averages.homework ?? null });
       }
     }
     res.json([...out.values()].sort((a, b) => classOrder.compare(a.name, b.name)).map(c => {
-      const scored = c.students.filter(s => s.avgScore !== null), n = Math.max(0, totalFor(c.level, c.programme) - hiddenN.get(c.id));
+      const scored = c.students.filter(s => s.avgScore !== null), n = Math.max(0, totalFor(c.level, c.programme, c.specialite) - hiddenN.get(c.id));
       const avgs = c.students.map(s => s.average).filter(x => x != null);
       c.average = avgs.length ? Math.round(10 * avgs.reduce((a, b) => a + b, 0) / avgs.length) / 10 : null;
       return { ...c, avgScore: scored.length ? Math.round(scored.reduce((a, s) => a + s.avgScore, 0) / scored.length) : null,

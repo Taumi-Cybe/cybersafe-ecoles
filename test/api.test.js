@@ -1541,3 +1541,33 @@ test('filières : chaque niveau (BTS, Licence…) a son propre catalogue de cour
     assert.equal((await admin.post('/api/classes', { name: 'X', programme: 'doctorat' })).status, 400);
   } finally { ctx.close(); }
 });
+
+test('spécialité : une classe « IA & Data » ne voit que les cours de ce domaine', async () => {
+  const mm = require('../public/modmap.js');
+  const ctx = boot();
+  try {
+    const { admin } = await school(ctx, 'spe', 'superieur');
+    const cData = (await admin.post('/api/classes', { name: 'Parcours Data', specialite: 'iadata' })).data;
+    assert.equal(cData.specialite, 'iadata');
+    const cCyber = (await admin.post('/api/classes', { name: 'Parcours Cyber', specialite: 'cyber' })).data;
+    const mk = async (email, cid) => { const u = (await admin.post('/api/users', { role: 'student', name: email, email, class_id: cid })).data; const c = ctx.client(); await c.post('/api/login', { email, password: u.password }); return c; };
+    const sData = await mk('etu-data', cData.id), sCyber = await mk('etu-cyber', cCyber.id);
+    const titles = async c => (await c.get('/api/modules')).data;
+    const td = await titles(sData);
+    assert.ok(td.length > 0);
+    assert.ok(td.every(m => mm.groupOf('superieur', m.category) === 'IA & Data'), 'uniquement des cours IA & Data');
+    assert.ok(td.some(m => m.title.includes('Machine learning')));
+    assert.ok(!td.some(m => m.title.includes('Réseaux')), 'aucun cours réseau pour un parcours Data');
+    const tc = await titles(sCyber);
+    assert.ok(tc.every(m => mm.groupOf('superieur', m.category) === 'Cybersécurité'));
+    const g = (await sData.get('/api/reports/me')).data;
+    assert.equal(g.progress.total, td.length);
+    // filière + spécialité combinées : intersection
+    const cBtsData = (await admin.post('/api/classes', { name: 'BTS', programme: 'bts', specialite: 'iadata' })).data;
+    const sBd = await mk('etu-bd', cBtsData.id);
+    assert.ok((await titles(sBd)).every(m => mm.groupOf('superieur', m.category) === 'IA & Data'));
+    await admin.patch('/api/classes/' + cBtsData.id, { specialite: '' });
+    assert.ok((await titles(sBd)).some(m => mm.groupOf('superieur', m.category) !== 'IA & Data'));
+    assert.equal((await admin.post('/api/classes', { name: 'X', specialite: 'bio' })).status, 400);
+  } finally { ctx.close(); }
+});
