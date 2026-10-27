@@ -1522,9 +1522,11 @@ test('filières : chaque niveau (BTS, Licence…) a son propre catalogue de cour
     assert.ok(!tLic.includes('Support et services aux utilisateurs (ITIL, GLPI)'));
     assert.ok(tLic.includes('Algorithmique et structures de données'));
     assert.ok(!tBts.includes('Algorithmique et structures de données'));
-    // Socle commun présent dans les deux
-    assert.ok(tBts.includes('Réseaux 1 : modèles en couches, adressage IPv4 et routage'));
-    assert.ok(tLic.includes('Réseaux 1 : modèles en couches, adressage IPv4 et routage'));
+    // Catalogues DISJOINTS : aucun cours partagé entre deux filières
+    const inter = tBts.filter(t => tLic.includes(t));
+    assert.equal(inter.length, 0, 'aucun cours commun entre BTS et Licence : ' + inter.join(', '));
+    // vérifié globalement : chaque cours du supérieur n'est dans au plus une filière
+    const seen = {}; for (const id of prog.IDS) for (const t of prog.CATALOG[id]) { assert.ok(!seen[t], 'cours partagé : ' + t); seen[t] = id; }
     // Le bulletin compte les cours de la filière, pas tout le supérieur
     const g = (await sBts.get('/api/reports/me')).data;
     assert.equal(g.progress.total, prog.CATALOG.bts.length);

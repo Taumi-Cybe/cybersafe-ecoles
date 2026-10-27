@@ -134,7 +134,7 @@
           <span class="mp-n">${c.progress ? icon('check', 18, 2.6) : i + 1}</span>
           <span class="mp-b"><b>${esc(c.title)}</b><small>${esc(c.summary)}</small></span>
           <span class="mp-m"><span>${icon('clock', 14, 2)} ${fmtDur(c.duration)}</span>${c.progress ? `<span class="stars">${U().starsHTML(U().stars(c.progress.score, c.progress.total), 15)}</span><b>${fmtNote(n)} / 20</b>` : `<span class="mp-go">${isNext ? 'Commencer' : 'Ouvrir'} ${icon('arrow-right', 15, 2)}</span>`}</span>
-        </button></li>`; }).join('')}</ol>
+        </button>${c.fiche ? `<a class="mp-fiche" href="${esc(c.fiche)}" download>${icon('download', 13, 2)} Fiche PDF</a>` : ''}</li>`; }).join('')}</ol>
       ${after ? `<button class="mnext" data-mod="${esc(after.name)}" style="${hueStyle(after.hue)}"><span><small>Module suivant</small><b>${after.num} · ${esc(after.name)}</b></span>${icon('arrow-right', 20, 2)}</button>` : ''}</div>`;
     $('.mback').onclick = () => { openGroup = null; scrollTo(0, 0); coursesPane(pane); };
     $$('.mpath button, .mh-go').forEach(b => b.onclick = () => Student.lesson(+b.dataset.id));

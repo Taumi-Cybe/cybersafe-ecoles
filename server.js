@@ -538,7 +538,7 @@ function createApp(opts = {}) {
       .filter(m => !student || !hidden.has(m.id))
       .map(({ school_id, programmes, ...m }) => ({ ...m, custom: !!school_id, ...(cls ? { visible: !hidden.has(m.id) } : {}) }));
     const prog = new Map(db.prepare('SELECT module_id,score,total FROM progress WHERE user_id=?').all(req.user.id).map(p => [p.module_id, p]));
-    res.json(rows.map(m => ({ ...m, progress: prog.get(m.id) || null })));
+    res.json(rows.map(m => ({ ...m, fiche: FICHES[m.title] ? "/fiches/" + FICHES[m.title] : null, progress: prog.get(m.id) || null })));
   });
 
   // Masquer / afficher un cours pour une classe (ou, sans class_id, pour toutes les classes concernées de l'utilisateur).

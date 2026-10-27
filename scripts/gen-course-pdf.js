@@ -41,7 +41,10 @@ const TOOL = {
   'Conteneurs et déploiement : Docker, CI/CD et supervision': ['outil-docker', 'Docker : d\'une image en couches à un conteneur.'],
   'Bases de données relationnelles et SQL': ['outil-sql', 'Une console SQL : requête et résultat.'],
   'Analyse de données avec Python : pandas et visualisation': ['outil-pandas', 'Une table de données et un graphique.'],
-  'Machine learning en pratique : de la donnée au modèle': ['outil-pandas', 'Des données tabulaires, point de départ d\'un modèle.']
+  'Machine learning en pratique : de la donnée au modèle': ['outil-pandas', 'Des données tabulaires, point de départ d\'un modèle.'],
+  'Réseaux et services pour le BTS SIO': ['outil-packettracer', 'Une topologie réseau d\'établissement, segmentée.'],
+  'Programmation et développement d\'applications (BUT)': ['outil-editeur', 'Un éditeur de code : classes, fonctions et tests.'],
+  'Déploiement et cloud pour applications web (Bachelor)': ['outil-docker', 'Du code au conteneur déployé en ligne.']
 };
 
 function newDoc() {
