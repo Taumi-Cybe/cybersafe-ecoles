@@ -16,7 +16,7 @@
   // Catégorie d'un cours → [module, thème]. L'ordre des entrées donne l'ordre des thèmes dans le module.
   const PLACE = {
     lycee: {
-      'Réseaux': ['Cybersécurité', 'Internet et réseaux'], 'Sensibilisation': ['Cybersécurité', 'Se protéger en ligne'], 'Localisation': ['Cybersécurité', 'Vie privée'],
+      'Réseaux': ['Cybersécurité', 'Internet et réseaux'], 'Sensibilisation': ['Cybersécurité', 'Se protéger en ligne'], 'Localisation': ['Cybersécurité', 'Vie privée'], 'Systèmes': ['Cybersécurité', 'Systèmes'],
       'Données': ['IA & Data', 'Données'], 'Réseaux sociaux': ['IA & Data', 'Algorithmes'], 'Photo numérique': ['IA & Data', 'Images numériques'], 'Intelligence artificielle': ['IA & Data', 'Intelligence artificielle'],
       'Programmation': ['Développement', 'Programmer'], 'Web': ['Développement', 'Le Web'], 'Développement web': ['Développement', 'Le Web'], 'Objets connectés': ['Développement', 'Objets connectés']
     },

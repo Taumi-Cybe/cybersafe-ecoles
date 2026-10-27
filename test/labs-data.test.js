@@ -150,7 +150,7 @@ test('TP investigation : chronologie recalculée depuis les pièces', () => {
 });
 
 test('TP : trois niveaux, au moins 15 TP ajoutés, aucun fichier manquant', () => {
-  assert.ok(labs.LABS.length >= 21);
+  assert.ok(labs.LABS.length >= 30);
   for (const l of labs.LABS) {
     assert.ok([1, 2, 3].includes(l.niveau), l.id + ' : niveau invalide');
     for (const f of l.files || []) assert.ok(fs.existsSync(path.join(__dirname, '..', 'public', f.src)), l.id + ' : fichier manquant ' + f.src);
