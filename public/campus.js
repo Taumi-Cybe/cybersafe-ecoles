@@ -24,7 +24,7 @@
     mods = await api('/api/modules'); U().setMods(mods);
     U().setLevel(mods[0]?.level || 'lycee');
     const level = mods[0]?.level, first = (me.name || '').split(' ')[0];
-    app.innerHTML = `<div class="campus"><div class="container"><div class="cp-head"><div><span class="tag">${U().LVN[level] || 'Sans classe'}</span><h1>Bonjour ${esc(first)}</h1></div></div>
+    app.innerHTML = `<div class="campus"><div class="container"><div class="cp-head"><div><span class="tag">${U().LVN[level] || 'Sans classe'}</span>${me.parcours && me.parcours.label ? ` <span class="tag parcours-tag">${icon('compass', 13, 2)} Parcours ${esc(me.parcours.label)}</span>` : ''}<h1>Bonjour ${esc(first)}</h1></div></div>
       <nav class="ctabs" role="tablist" aria-label="Espace élève">${TABS.map(([k, v, ic]) => `<button role="tab" data-tab="${k}" aria-selected="${k === tab}">${icon(ic, 17, 2)}<span>${v}</span></button>`).join('')}</nav>
       <div id="cpane" class="cpane"></div></div></div>`;
     $$('.ctabs button').forEach(b => b.onclick = () => { tab = b.dataset.tab; if (tab === 'courses') openGroup = null; $$('.ctabs button').forEach(x => x.setAttribute('aria-selected', x === b)); show(); });
@@ -92,6 +92,8 @@
   // Onglet Cours : d'abord les modules, puis les cours du module choisi.
   async function coursesPane(pane) {
     const list = moduleList();
+    // Parcours d'une seule spécialité : un seul module, on l'ouvre directement (pas de grille à une tuile).
+    if (list.length === 1) return modulePage(pane, list[0], list, true);
     const M = openGroup && list.find(x => x.name === openGroup);
     if (M) return modulePage(pane, M, list);
     openGroup = null;
@@ -120,11 +122,12 @@
     };
   }
 
-  function modulePage(pane, M, list) {
+  function modulePage(pane, M, list, single) {
     const pct = Math.round(100 * M.done / M.courses.length), next = M.courses.find(c => !c.progress);
     const idx = list.indexOf(M), after = list[idx + 1];
-    pane.innerHTML = `<div class="mpage" style="${hueStyle(M.hue)}"><button class="btn secondary sm mback">${icon('arrow-left', 16, 2)} Tous les modules</button>
-      <section class="mhero"><div class="mh-txt"><span class="mh-k">Module ${M.num} · ${M.courses.length} cours · ${fmtDur(M.minutes)}</span><h2>${esc(M.name)}</h2><p>${esc(M.desc)}</p>
+    const P = me.parcours && me.parcours.label;
+    pane.innerHTML = `<div class="mpage" style="${hueStyle(M.hue)}">${single ? '' : `<button class="btn secondary sm mback">${icon('arrow-left', 16, 2)} Tous les modules</button>`}
+      <section class="mhero"><div class="mh-txt"><span class="mh-k">${single && P ? `Ton parcours · ${M.courses.length} cours · ${fmtDur(M.minutes)}` : `Module ${M.num} · ${M.courses.length} cours · ${fmtDur(M.minutes)}`}</span><h2>${single && P ? esc(P) : esc(M.name)}</h2><p>${single && P ? `Les ${M.courses.length} cours de ta formation, dans l'ordre conseillé. Chaque cours commence par sa fiche PDF et se termine par des exercices et un quiz.` : esc(M.desc)}</p>
         ${next ? `<button class="mh-go" data-id="${next.id}">${M.done ? 'Continuer' : 'Commencer'} : ${esc(next.title)} ${icon('arrow-right', 18, 2)}</button>` : `<span class="mh-done">${icon('check', 16, 2.4)} Module terminé</span>`}</div>
         <div class="mh-ring">${ring(M.done, M.courses.length, 132, 'big')}<span><b>${pct}%</b><small>${M.done} / ${M.courses.length} terminés</small></span></div></section>
       <ol class="mpath">${M.courses.map((c, i) => { const n = noteOf(c), isNext = c === next;
@@ -136,7 +139,7 @@
           <span class="mp-m"><span>${icon('clock', 14, 2)} ${fmtDur(c.duration)}</span>${c.progress ? `<span class="stars">${U().starsHTML(U().stars(c.progress.score, c.progress.total), 15)}</span><b>${fmtNote(n)} / 20</b>` : `<span class="mp-go">${isNext ? 'Commencer' : 'Ouvrir'} ${icon('arrow-right', 15, 2)}</span>`}</span>
         </button>${c.fiche ? `<a class="mp-fiche" href="${esc(c.fiche)}" download>${icon('download', 13, 2)} Fiche PDF</a>` : ''}</li>`; }).join('')}</ol>
       ${after ? `<button class="mnext" data-mod="${esc(after.name)}" style="${hueStyle(after.hue)}"><span><small>Module suivant</small><b>${after.num} · ${esc(after.name)}</b></span>${icon('arrow-right', 20, 2)}</button>` : ''}</div>`;
-    $('.mback').onclick = () => { openGroup = null; scrollTo(0, 0); coursesPane(pane); };
+    if ($('.mback')) $('.mback').onclick = () => { openGroup = null; scrollTo(0, 0); coursesPane(pane); };
     $$('.mpath button, .mh-go').forEach(b => b.onclick = () => Student.lesson(+b.dataset.id));
     const nx = $('.mnext'); if (nx) nx.onclick = () => { openGroup = nx.dataset.mod; scrollTo(0, 0); coursesPane(pane); };
   }

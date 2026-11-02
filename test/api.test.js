@@ -1516,7 +1516,6 @@ test('filières : chaque niveau (BTS, Licence…) a son propre catalogue de cour
     // Chaque filière voit son nombre de cours (distinct)
     assert.equal(tBts.length, prog.CATALOG.bts.length);
     assert.equal(tLic.length, prog.CATALOG.licence.length);
-    assert.notEqual(tBts.length, tLic.length);
     // Cours spécifiques : présents dans une filière, absents de l'autre
     assert.ok(tBts.includes('Support et services aux utilisateurs (ITIL, GLPI)'));
     assert.ok(!tLic.includes('Support et services aux utilisateurs (ITIL, GLPI)'));
@@ -1557,7 +1556,7 @@ test('spécialité : une classe « IA & Data » ne voit que les cours de ce doma
     assert.ok(td.length > 0);
     assert.ok(td.every(m => mm.groupOf('superieur', m.category) === 'IA & Data'), 'uniquement des cours IA & Data');
     assert.ok(td.some(m => m.title.includes('Machine learning')));
-    assert.ok(!td.some(m => m.title.includes('Réseaux')), 'aucun cours réseau pour un parcours Data');
+    assert.ok(!td.some(m => ['Réseaux', 'Infrastructure', 'Systèmes'].includes(m.category)), 'aucun cours réseau pour un parcours Data');
     const tc = await titles(sCyber);
     assert.ok(tc.every(m => mm.groupOf('superieur', m.category) === 'Cybersécurité'));
     const g = (await sData.get('/api/reports/me')).data;
@@ -1569,5 +1568,36 @@ test('spécialité : une classe « IA & Data » ne voit que les cours de ce doma
     await admin.patch('/api/classes/' + cBtsData.id, { specialite: '' });
     assert.ok((await titles(sBd)).some(m => mm.groupOf('superieur', m.category) !== 'IA & Data'));
     assert.equal((await admin.post('/api/classes', { name: 'X', specialite: 'bio' })).status, 400);
+  } finally { ctx.close(); }
+});
+
+test('parcours : filière × spécialité = 6 cours propres, aucun en commun entre parcours', async () => {
+  const P = require('../programmes');
+  const ctx = boot();
+  try {
+    const { admin } = await school(ctx, 'parc', 'superieur');
+    const mk = async (email, cid) => { const u = (await admin.post('/api/users', { role: 'student', name: email, email, class_id: cid })).data; const c = ctx.client(); await c.post('/api/login', { email, password: u.password }); return c; };
+    const titles = async c => (await c.get('/api/modules')).data.map(m => m.title);
+    // Spécialité devinée du nom : SISR → cyber, SLAM → dev
+    const sisr = (await admin.post('/api/classes', { name: 'BTS SIO 2 SISR' })).data;
+    assert.equal(sisr.programme, 'bts'); assert.equal(sisr.specialite, 'cyber');
+    const slam = (await admin.post('/api/classes', { name: 'BTS SIO 2 SLAM' })).data;
+    assert.equal(slam.specialite, 'dev');
+    const ldata = (await admin.post('/api/classes', { name: 'Licence 3', specialite: 'iadata' })).data;
+    const seen = {};
+    for (const [c, p, s] of [[sisr, 'bts', 'cyber'], [slam, 'bts', 'dev'], [ldata, 'licence', 'iadata']]) {
+      const st = await mk('etu-' + c.id, c.id), t = await titles(st);
+      assert.deepEqual([...t].sort(), [...P.TRACKS[p][s]].sort(), `${p}/${s} : exactement les 6 cours du parcours`);
+      for (const x of t) { assert.ok(!seen[x], 'cours commun entre parcours : ' + x); seen[x] = 1; }
+      // l'élève voit son parcours dans /api/me
+      const me = (await st.get('/api/me')).data;
+      assert.equal(me.parcours.label, P.trackLabel(p, s));
+      // le bulletin compte 6 cours
+      assert.equal((await st.get('/api/reports/me')).data.progress.total, 6);
+    }
+    // Changer la spécialité change les 6 cours
+    await admin.patch('/api/classes/' + sisr.id, { specialite: 'iadata' });
+    const s2 = await mk('etu-bis', sisr.id);
+    assert.deepEqual([...await titles(s2)].sort(), [...P.TRACKS.bts.iadata].sort());
   } finally { ctx.close(); }
 });
