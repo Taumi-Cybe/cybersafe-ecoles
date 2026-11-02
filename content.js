@@ -318,5 +318,7 @@ const sensib = module.exports.map(m => ({ ...m, category: 'Sensibilisation', dur
 module.exports = [
   ...lycee([...require('./courses-lycee'), ...sensib.filter(m => m.level === 'lycee')].map(build)),
   ...[...require('./courses-superieur'), ...sensib.filter(m => m.level === 'superieur'),
-    ...require('./courses-superieur-2'), ...require('./courses-superieur-3'), ...require('./courses-dev-ia'), ...require('./courses-filieres')].map(build)
+    ...require('./courses-superieur-2'), ...require('./courses-superieur-3'), ...require('./courses-dev-ia'), ...require('./courses-filieres'),
+    ...require('./courses-parcours-bts'), ...require('./courses-parcours-licence'), ...require('./courses-parcours-but'),
+    ...require('./courses-parcours-bachelor'), ...require('./courses-parcours-master')].map(build)
 ];

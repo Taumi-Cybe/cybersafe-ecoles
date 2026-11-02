@@ -210,7 +210,10 @@ function createApp(opts = {}) {
   app.get('/api/me', auth(), (req, res) => {
     const s = billing.getSchool(req.user.school_id);
     const row = db.prepare('SELECT must_change_password, recovery_email, email FROM users WHERE id=?').get(req.user.id) || {};
-    res.json({ ...req.user, school: s ? s.name : '', school_type: s ? s.type : null, must_change_password: !!row.must_change_password, login: row.email, recovery_email: row.recovery_email || '' });
+    // Parcours de l'élève (filière × spécialité de sa classe), affiché en tête de son espace.
+    const cl = req.user.role === 'student' ? db.prepare('SELECT c.programme, c.specialite FROM users u JOIN classes c ON c.id=u.class_id WHERE u.id=?').get(req.user.id) : null;
+    const parcours = cl && (cl.programme || cl.specialite) ? { programme: cl.programme || null, specialite: cl.specialite || null, label: programmes.trackLabel(cl.programme, cl.specialite) } : null;
+    res.json({ ...req.user, school: s ? s.name : '', school_type: s ? s.type : null, must_change_password: !!row.must_change_password, login: row.email, recovery_email: row.recovery_email || '', parcours });
   });
   // Adresse e-mail de récupération : l'élève (ou tout utilisateur) la renseigne lui-même pour pouvoir
   // réinitialiser son mot de passe en cas d'oubli, sans passer par la direction.
@@ -348,7 +351,7 @@ function createApp(opts = {}) {
     db.prepare('UPDATE classes SET teacher_id=? WHERE id=?').run(ids[0] || null, cid);   // premier enseignant = référent (compatibilité)
   };
 
-  app.get('/api/programmes', auth(['admin', 'teacher']), gate, (req, res) => res.json({ programmes: programmes.PROGRAMMES, specialites: Object.entries(DOMAINS).map(([id, name]) => ({ id, name })) }));
+  app.get('/api/programmes', auth(['admin', 'teacher']), gate, (req, res) => res.json({ programmes: programmes.PROGRAMMES, specialites: Object.entries(DOMAINS).map(([id, name]) => ({ id, name })), tracks: programmes.TRACKS }));
   app.get('/api/classes', auth(['admin', 'teacher']), gate, (req, res) => {
     res.json(db.prepare(`SELECT c.*, (SELECT COUNT(*) FROM users WHERE class_id=c.id AND role='student') students FROM classes c
       WHERE c.school_id=? AND (?='admin' OR ${TEACHES('c')}) ORDER BY c.name`).all(req.user.school_id, req.user.role, req.user.id)
@@ -363,7 +366,8 @@ function createApp(opts = {}) {
     // Filière (BTS, Licence, BUT, Bachelor, Master) : seulement pour le supérieur. Devinée du nom si non fournie.
     let programme = type === 'superieur' ? (req.body?.programme ?? programmes.guessProgramme(name)) : null;
     if (programme && !programmes.IDS.includes(programme)) return res.status(400).json({ error: 'Filière inconnue.' });
-    const specialite = req.body?.specialite || null;
+    // Spécialité (Cyber, IA & Data, Dev) : devinée du nom pour le supérieur si non fournie (« BTS SIO SISR » → cyber).
+    const specialite = (req.body?.specialite !== undefined ? req.body.specialite : (type === 'superieur' ? programmes.guessSpecialite(name) : null)) || null;
     if (specialite && !DOMAINS[specialite]) return res.status(400).json({ error: 'Spécialité inconnue.' });
     const id = db.transaction(() => { const id = Number(db.prepare('INSERT INTO classes (school_id,name,level,programme,specialite) VALUES (?,?,?,?,?)').run(req.user.school_id, name, level, programme, specialite).lastInsertRowid); setTeachers(id, T.ids); return id; })();
     res.json({ id, programme, specialite });
@@ -466,8 +470,9 @@ function createApp(opts = {}) {
     for (let i = 0; i < todo.length; i += 3) hashes.push(...await Promise.all(todo.slice(i, i + 3).map(t => hashPassword(t.password))));
     const level = req.school.type;
     db.transaction(() => {
-      const mk = db.prepare('INSERT INTO classes (school_id,name,level,programme) VALUES (?,?,?,?)');
-      for (const g of groups.values()) if (g.rows.length && !g.id) g.id = Number(mk.run(req.user.school_id, g.name, level, level === 'superieur' ? programmes.guessProgramme(g.name) : null).lastInsertRowid);
+      const mk = db.prepare('INSERT INTO classes (school_id,name,level,programme,specialite) VALUES (?,?,?,?,?)');
+      const sup = level === 'superieur';
+      for (const g of groups.values()) if (g.rows.length && !g.id) g.id = Number(mk.run(req.user.school_id, g.name, level, sup ? programmes.guessProgramme(g.name) : null, sup ? programmes.guessSpecialite(g.name) : null).lastInsertRowid);
       const ins = db.prepare("INSERT INTO users (school_id,role,name,email,password_hash,class_id,must_change_password) VALUES (?,'student',?,?,?,?,1)");
       todo.forEach((t, i) => ins.run(req.user.school_id, t.name, t.login, hashes[i], t.group.id));
     })();
