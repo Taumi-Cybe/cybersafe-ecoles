@@ -3,7 +3,8 @@
   const U = () => Student.ui;
   const $ = s => app.querySelector(s), $$ = s => [...app.querySelectorAll(s)];
   // Espace élève volontairement court : apprendre (Cours, TP), rendre (Devoirs), suivre ses notes (Bulletin), s'entraîner (Défis).
-  const TABS = [['home', 'Accueil', 'house'], ['courses', 'Cours', 'graduation-cap'], ['labs', 'TP', 'flask-conical'], ['homework', 'Devoirs', 'clock'], ['grades', 'Bulletin', 'chart-column'], ['play', 'Défis', 'flag']];
+  // Messages : fil de la classe et conversations privées (élève ↔ enseignants, direction ; entre étudiants dans le supérieur).
+  const TABS = [['home', 'Accueil', 'house'], ['courses', 'Cours', 'graduation-cap'], ['labs', 'TP', 'flask-conical'], ['homework', 'Devoirs', 'clock'], ['grades', 'Bulletin', 'chart-column'], ['play', 'Défis', 'flag'], ['messages', 'Messages', 'message-circle']];
   const DAY = 864e5;
   const fmtNote = n => n == null ? '–' : String(n).replace('.', ',');
   const fullDate = d => new Date(d).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
@@ -25,10 +26,11 @@
     U().setLevel(mods[0]?.level || 'lycee');
     const level = mods[0]?.level, first = (me.name || '').split(' ')[0];
     app.innerHTML = `<div class="campus"><div class="container"><div class="cp-head"><div><span class="tag">${U().LVN[level] || 'Sans classe'}</span>${me.parcours && me.parcours.label ? ` <span class="tag parcours-tag">${icon('compass', 13, 2)} Parcours ${esc(me.parcours.label)}</span>` : ''}<h1>Bonjour ${esc(first)}</h1></div></div>
-      <nav class="ctabs" role="tablist" aria-label="Espace élève">${TABS.map(([k, v, ic]) => `<button role="tab" data-tab="${k}" aria-selected="${k === tab}">${icon(ic, 17, 2)}<span>${v}</span></button>`).join('')}</nav>
+      <nav class="ctabs" role="tablist" aria-label="Espace élève">${TABS.map(([k, v, ic]) => `<button role="tab" data-tab="${k}" aria-selected="${k === tab}"${k === 'messages' ? ' data-chat-tab' : ''}>${icon(ic, 17, 2)}<span>${v}</span></button>`).join('')}</nav>
       <div id="cpane" class="cpane"></div></div></div>`;
     $$('.ctabs button').forEach(b => b.onclick = () => { tab = b.dataset.tab; if (tab === 'courses') openGroup = null; $$('.ctabs button').forEach(x => x.setAttribute('aria-selected', x === b)); show(); });
-    if (!mods.length) {
+    Chat.badge();
+    if (!mods.length && tab !== 'messages') {
       const noSpec = me.school_type === 'superieur' && me.class_id && !(me.parcours && me.parcours.specialite);
       $('#cpane').innerHTML = `<div class="empty">${noSpec ? 'Ta classe n\'a pas encore de formation (Cybersécurité, IA & Data ou Développement & vibe coding). Demande à ton établissement de la choisir : tes cours apparaîtront ici.' : 'Ton compte n\'est pas encore rattaché à une classe. Demande à ton établissement de t\'y ajouter.'}</div>`; return;
     }
@@ -36,7 +38,7 @@
   }
   async function show() {
     const pane = $('#cpane'); pane.innerHTML = '<div class="loading" aria-busy="true"></div>';
-    try { await ({ home: homePane, courses: coursesPane, homework: homeworkPane, grades: gradesPane, play: playPane, labs: p => Labs.studentPane(p) })[tab](pane); }
+    try { await ({ home: homePane, courses: coursesPane, homework: homeworkPane, grades: gradesPane, play: playPane, labs: p => Labs.studentPane(p), messages: p => Chat.pane(p) })[tab](pane); }
     catch (x) { if (!x.handled) pane.innerHTML = `<div class="empty">${esc(x.message)}</div>`; }
   }
 
