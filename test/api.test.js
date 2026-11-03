@@ -1587,3 +1587,79 @@ test('parcours : filière × formation = des cours propres, aucun en commun entr
     assert.deepEqual([...await titles(s2)].sort(), [...P.TRACKS.bts.iadata].sort());
   } finally { ctx.close(); }
 });
+
+test('messagerie : fil de classe, messages privés, pièces jointes et règles d\'accès', async () => {
+  const ctx = boot();
+  try {
+    const { admin } = await school(ctx, 'chat');
+    const teacher = (await admin.post('/api/users', { role: 'teacher', name: 'M. Koné', email: 'kone@test.fr', password: 'motdepasse1' })).data;
+    const cls = (await admin.post('/api/classes', { name: '1re A', level: 'lycee', teacher_id: teacher.id })).data;
+    const cls2 = (await admin.post('/api/classes', { name: '1re B', level: 'lycee' })).data;
+    const mk = async (login, cid) => { const u = (await admin.post('/api/users', { role: 'student', name: 'Élève ' + login, email: login, class_id: cid })).data; const c = ctx.client(); assert.equal((await c.post('/api/login', { email: login, password: u.password })).status, 200); return { ...u, c }; };
+    const a = await mk('awa', cls.id), b = await mk('yao', cls.id), z = await mk('zoe', cls2.id);
+    const t = ctx.client(); await t.post('/api/login', { email: 'kone@test.fr', password: 'motdepasse1' });
+
+    // Fil de classe : l'élève voit le fil de sa classe uniquement.
+    const la = (await a.c.get('/api/chat')).data;
+    assert.equal(la.conversations.length, 1); assert.equal(la.conversations[0].kind, 'class'); assert.equal(la.dm_students, false, 'lycée : pas de privé entre élèves');
+    const conv = la.conversations[0].id;
+    assert.equal((await a.c.post(`/api/chat/${conv}/messages`, { body: 'Bonjour la classe' })).status, 200);
+    assert.equal((await z.c.get(`/api/chat/${conv}/messages`)).status, 404, 'élève d\'une autre classe');
+    assert.equal((await z.c.post(`/api/chat/${conv}/messages`, { body: 'intrus' })).status, 404);
+    assert.equal((await b.c.get('/api/chat/unread')).data.unread, 1);
+    const tm = (await t.get(`/api/chat/${conv}/messages`)).data; assert.equal(tm.messages[0].body, 'Bonjour la classe');
+    assert.equal((await t.get('/api/chat/unread')).data.unread, 0, 'lu après ouverture');
+    assert.equal((await a.c.post(`/api/chat/${conv}/messages`, { body: '   ' })).status, 400);
+
+    // Contacts : au lycée, l'élève écrit à ses enseignants et à la direction, pas aux autres élèves.
+    const ca = (await a.c.get('/api/chat/contacts')).data.map(x => x.id);
+    assert.ok(ca.includes(teacher.id)); assert.ok(!ca.includes(b.id), 'pas de camarade en privé au lycée');
+    assert.equal((await a.c.post('/api/chat/direct', { user_id: b.id })).status, 403);
+    const dm = (await a.c.post('/api/chat/direct', { user_id: teacher.id })).data;
+    assert.equal((await a.c.post(`/api/chat/${dm.id}/messages`, { body: 'Question sur le devoir' })).status, 200);
+    assert.equal((await a.c.post('/api/chat/direct', { user_id: teacher.id })).data.id, dm.id, 'une seule conversation par paire');
+    assert.equal((await b.c.get(`/api/chat/${dm.id}/messages`)).status, 404, 'conversation privée inaccessible aux autres');
+    assert.ok((await t.get('/api/chat')).data.conversations.some(c => c.id === dm.id && c.unread === 1));
+
+    // Pièce jointe : format vérifié, accès réservé aux participants.
+    const pdf = Buffer.from('%PDF-1.4\n%test\n');
+    assert.equal((await a.c.postRaw(`/api/chat/${dm.id}/upload`, Buffer.from('MZ....'), { 'X-File-Name': 'virus.exe' })).status, 415);
+    assert.equal((await a.c.postRaw(`/api/chat/${dm.id}/upload`, Buffer.from('pas un pdf'), { 'X-File-Name': 'faux.pdf' })).status, 400);
+    const up = (await a.c.postRaw(`/api/chat/${dm.id}/upload`, pdf, { 'X-File-Name': encodeURIComponent('Compte rendu.pdf') })).data;
+    assert.equal(up.name, 'Compte rendu.pdf');
+    assert.equal((await b.c.post(`/api/chat/${conv}/messages`, { file_id: up.file_id })).status, 400, 'fichier d\'un autre auteur');
+    const fm = (await a.c.post(`/api/chat/${dm.id}/messages`, { file_id: up.file_id })).data; assert.equal(fm.file.name, 'Compte rendu.pdf');
+    const dl = await t.getRaw(`/api/chat/files/${up.file_id}`); assert.equal(dl.status, 200); assert.equal(dl.length, pdf.length);
+    assert.equal((await b.c.getRaw(`/api/chat/files/${up.file_id}`)).status, 403);
+    assert.equal((await admin.get(`/api/files/${up.file_id}`)).status, 404, 'pas exposé comme fichier de cours');
+
+    // Suppression : l'auteur, ou l'enseignant dans le fil de classe ; pas un autre élève.
+    const msg = (await b.c.post(`/api/chat/${conv}/messages`, { body: 'hors sujet' })).data;
+    assert.equal((await a.c.del(`/api/chat/messages/${msg.id}`)).status, 403);
+    assert.equal((await t.del(`/api/chat/messages/${msg.id}`)).status, 200);
+    const after = (await a.c.get(`/api/chat/${conv}/messages`)).data.messages.find(m => m.id === msg.id);
+    assert.equal(after.deleted, true); assert.equal(after.body, null);
+
+    // Effacement d'un élève : ses conversations privées et ses fichiers disparaissent.
+    assert.equal((await admin.del('/api/users/' + a.id)).status, 200);
+    assert.equal(ctx.db.prepare('SELECT COUNT(*) n FROM chat_conversations WHERE id=?').get(dm.id).n, 0);
+    assert.equal(ctx.db.prepare("SELECT COUNT(*) n FROM files WHERE kind='chat'").get().n, 0);
+    assert.equal(ctx.db.prepare('SELECT COUNT(*) n FROM chat_messages WHERE user_id=?').get(a.id).n, 0);
+  } finally { ctx.close(); }
+});
+
+test('messagerie : dans le supérieur, les étudiants d\'une même classe s\'écrivent en privé', async () => {
+  const ctx = boot();
+  try {
+    const { admin } = await school(ctx, 'chat-sup', 'superieur');
+    const cls = (await admin.post('/api/classes', { name: 'Licence 2 Cyber', level: 'superieur' })).data;
+    const cls2 = (await admin.post('/api/classes', { name: 'Master 1 Data', level: 'superieur', specialite: 'iadata' })).data;
+    const mk = async (login, cid) => { const u = (await admin.post('/api/users', { role: 'student', name: 'Étudiant ' + login, email: login, class_id: cid })).data; const c = ctx.client(); await c.post('/api/login', { email: login, password: u.password }); return { ...u, c }; };
+    const a = await mk('ama', cls.id), b = await mk('ben', cls.id), z = await mk('zed', cls2.id);
+    assert.equal((await a.c.get('/api/chat')).data.dm_students, true);
+    const dm = await a.c.post('/api/chat/direct', { user_id: b.id }); assert.equal(dm.status, 200);
+    assert.equal((await a.c.post(`/api/chat/${dm.data.id}/messages`, { body: 'On révise ensemble ?' })).status, 200);
+    assert.equal((await b.c.get('/api/chat/unread')).data.unread, 1);
+    assert.equal((await a.c.post('/api/chat/direct', { user_id: z.id })).status, 403, 'pas d\'étudiant d\'une autre classe');
+  } finally { ctx.close(); }
+});

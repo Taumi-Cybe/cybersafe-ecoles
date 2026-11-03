@@ -406,6 +406,7 @@ function createApp(opts = {}) {
       db.prepare('DELETE FROM assignment_grades WHERE assignment_id IN (SELECT id FROM assignments WHERE class_id=?)').run(c.id);
       db.prepare('DELETE FROM class_modules WHERE class_id=?').run(c.id);
       db.prepare('DELETE FROM class_teachers WHERE class_id=?').run(c.id);
+      require('./chat').purgeClass(db, uploadDir, c.id);
       db.prepare('DELETE FROM assignments WHERE class_id=?').run(c.id);
       db.prepare('UPDATE users SET class_id=NULL WHERE class_id=?').run(c.id); db.prepare('DELETE FROM classes WHERE id=?').run(c.id);
     })();
@@ -519,6 +520,7 @@ function createApp(opts = {}) {
       for (const t of ['assignment_grades', 'report_comments', 'exercise_responses', 'grades_history']) db.prepare(`DELETE FROM ${t} WHERE user_id=?`).run(u.id);
       db.prepare('UPDATE classes SET teacher_id=NULL WHERE teacher_id=?').run(u.id);
       db.prepare('DELETE FROM class_teachers WHERE user_id=?').run(u.id);
+      require('./chat').purgeUser(db, uploadDir, u.id);
       db.prepare('DELETE FROM users WHERE id=?').run(u.id);
     })();
     res.json({ ok: true });
@@ -1573,6 +1575,9 @@ function createApp(opts = {}) {
         completion: c.students.length && n ? Math.round(100 * c.students.reduce((a, s) => a + s.modulesDone, 0) / (c.students.length * n)) : 0 };
     }));
   });
+
+  /* ───── Messagerie ───── */
+  require('./chat').mount({ app, db, auth, gate, text, uploadDir, quotaOf, UPLOAD_MAX, express, rate });
 
   /* ───── Site ───── */
   app.use('/api', (req, res) => res.status(404).json({ error: 'Introuvable.' }));

@@ -104,18 +104,19 @@
 
   /* ── Espace établissement ── */
   let tab = 'follow';
-  const TABS = [['follow', 'Suivi'], ['classes', 'Classes'], ['accounts', 'Comptes'], ['courses', 'Cours'], ['homework', 'Devoirs'], ['labs', 'TP'], ['rendus', 'Rendus et notes'], ['reports', 'Bulletins'], ['billing', 'Facturation']];
+  const TABS = [['follow', 'Suivi'], ['classes', 'Classes'], ['accounts', 'Comptes'], ['courses', 'Cours'], ['homework', 'Devoirs'], ['labs', 'TP'], ['rendus', 'Rendus et notes'], ['messages', 'Messages'], ['reports', 'Bulletins'], ['billing', 'Facturation']];
 
   async function adminView(want, notice) {
     if (want) tab = want;
     const bill = await api('/api/billing');
     if (!bill.allowed && tab !== 'billing') tab = 'billing';
     app.innerHTML = `<div class="container stack"><div class="page-title"><h1>Espace établissement</h1><p class="mute">${esc(me.school || '')}</p></div>
-      <div class="atabs" role="tablist" aria-label="Sections">${TABS.map(([k, v]) => `<button role="tab" data-tab="${k}" aria-selected="${k === tab}" ${!bill.allowed && k !== 'billing' ? 'disabled' : ''}>${v}</button>`).join('')}</div>
+      <div class="atabs" role="tablist" aria-label="Sections">${TABS.map(([k, v]) => `<button role="tab" data-tab="${k}" aria-selected="${k === tab}" ${!bill.allowed && k !== 'billing' ? 'disabled' : ''}${k === 'messages' ? ' data-chat-tab' : ''}>${v}</button>`).join('')}</div>
       ${banner(bill)}${notice ? `<div class="notice warn" role="alert">${esc(notice)}</div>` : ''}<div id="pane" class="stack"></div></div>`;
     app.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => adminView(b.dataset.tab));
+    if (bill.allowed) Chat.badge();
     const pane = $('#pane');
-    ({ follow: followPane, classes: classesPane, accounts: accountsPane, courses: p => Staff.coursesPane(p), homework: p => Staff.homeworkPane(p), labs: p => Labs.teacherPane(p, () => api('/api/classes')), rendus: p => Rendus.pane(p), reports: p => Staff.reportsPane(p, true), billing: billingPane })[tab](pane, bill);
+    ({ follow: followPane, classes: classesPane, accounts: accountsPane, courses: p => Staff.coursesPane(p), homework: p => Staff.homeworkPane(p), labs: p => Labs.teacherPane(p, () => api('/api/classes')), rendus: p => Rendus.pane(p), messages: p => Chat.pane(p), reports: p => Staff.reportsPane(p, true), billing: billingPane })[tab](pane, bill);
   }
 
   function banner(b) {
@@ -431,16 +432,18 @@
   let ttab = 'follow';
   async function teacherView(want) {
     if (want) ttab = want;
-    const T = [['follow', 'Suivi'], ['rendus', 'Rendus et notes'], ['courses', 'Mes cours'], ['homework', 'Devoirs'], ['labs', 'TP'], ['reports', 'Bulletins']];
+    const T = [['follow', 'Suivi'], ['rendus', 'Rendus et notes'], ['courses', 'Mes cours'], ['homework', 'Devoirs'], ['labs', 'TP'], ['messages', 'Messages'], ['reports', 'Bulletins']];
     app.innerHTML = `<div class="container stack"><div class="page-title"><h1>Espace enseignant</h1><p class="mute">Suivez vos classes, donnez des devoirs, rédigez les appréciations.</p></div>
-      <div class="atabs" role="tablist">${T.map(([k, v]) => `<button role="tab" data-tt="${k}" aria-selected="${k === ttab}">${v}</button>`).join('')}</div><div id="pane" class="stack"></div></div>`;
+      <div class="atabs" role="tablist">${T.map(([k, v]) => `<button role="tab" data-tt="${k}" aria-selected="${k === ttab}"${k === 'messages' ? ' data-chat-tab' : ''}>${v}</button>`).join('')}</div><div id="pane" class="stack"></div></div>`;
     app.querySelectorAll('[data-tt]').forEach(b => b.onclick = () => teacherView(b.dataset.tt));
     Rendus.count().then(n => { const b = app.querySelector('[data-tt="rendus"]'); if (b && n) b.insertAdjacentHTML('beforeend', ` <span class="tab-n">${n}</span>`); }).catch(() => {});
     const pane = $('#pane');
     if (ttab === 'homework') return Staff.homeworkPane(pane);
     if (ttab === 'courses') return Staff.coursesPane(pane);
     if (ttab === 'labs') return Labs.teacherPane(pane, () => api('/api/classes'));
+    Chat.badge();
     if (ttab === 'rendus') return Rendus.pane(pane);
+    if (ttab === 'messages') return Chat.pane(pane);
     if (ttab === 'reports') return Staff.reportsPane(pane, false);
     const d = await api('/api/dashboard');
     if (!d.length) { pane.innerHTML = Staff.NO_CLASS(); return; }
