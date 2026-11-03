@@ -51,7 +51,9 @@ function grades(db, uid) {
   // Filière (BTS, Licence…) ET spécialité (domaine : Cybersécurité, IA & Data, Développement) : l'élève ne voit que les cours correspondants.
   const DOMAINS = { cyber: 'Cybersécurité', iadata: 'IA & Data', dev: 'Développement' };
   const inProg = p => !u.programme || !p || p.split(',').includes(u.programme);
-  const inDomain = cat => !u.specialite || !DOMAINS[u.specialite] || modmap.groupOf(u.level, cat) === DOMAINS[u.specialite];
+  // Supérieur : uniquement la formation (spécialité) de la classe ; sans spécialité, aucun cours attendu.
+  const inDomain = cat => u.level === 'superieur' ? !!DOMAINS[u.specialite] && modmap.groupOf(u.level, cat) === DOMAINS[u.specialite]
+    : (!u.specialite || !DOMAINS[u.specialite] || modmap.groupOf(u.level, cat) === DOMAINS[u.specialite]);
   const mods = u.level ? db.prepare(`SELECT m.id,m.title,m.category,m.programmes,p.score,p.total,p.updated_at FROM modules m LEFT JOIN progress p ON p.module_id=m.id AND p.user_id=?
     WHERE m.level=? AND (m.school_id IS NULL OR (m.school_id=? AND m.published=1)) ORDER BY m.position`).all(uid, u.level, u.school_id)
     .filter(m => (inProg(m.programmes) && inDomain(m.category)) || m.total != null)

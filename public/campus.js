@@ -28,7 +28,10 @@
       <nav class="ctabs" role="tablist" aria-label="Espace élève">${TABS.map(([k, v, ic]) => `<button role="tab" data-tab="${k}" aria-selected="${k === tab}">${icon(ic, 17, 2)}<span>${v}</span></button>`).join('')}</nav>
       <div id="cpane" class="cpane"></div></div></div>`;
     $$('.ctabs button').forEach(b => b.onclick = () => { tab = b.dataset.tab; if (tab === 'courses') openGroup = null; $$('.ctabs button').forEach(x => x.setAttribute('aria-selected', x === b)); show(); });
-    if (!mods.length) { $('#cpane').innerHTML = '<div class="empty">Ton compte n\'est pas encore rattaché à une classe. Demande à ton établissement de t\'y ajouter.</div>'; return; }
+    if (!mods.length) {
+      const noSpec = me.school_type === 'superieur' && me.class_id && !(me.parcours && me.parcours.specialite);
+      $('#cpane').innerHTML = `<div class="empty">${noSpec ? 'Ta classe n\'a pas encore de formation (Cybersécurité, IA & Data ou Développement & vibe coding). Demande à ton établissement de la choisir : tes cours apparaîtront ici.' : 'Ton compte n\'est pas encore rattaché à une classe. Demande à ton établissement de t\'y ajouter.'}</div>`; return;
+    }
     show();
   }
   async function show() {

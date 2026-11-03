@@ -4,8 +4,8 @@
   const reduce = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
   const E = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-  const PROGS = [['bts', 'BTS'], ['licence', 'Licence'], ['but', 'BUT'], ['bachelor', 'Bachelor'], ['master', 'Master']];
-  const SPECS = [['cyber', 'Cybersécurité', 'Cyber'], ['iadata', 'IA & Data', 'Data'], ['dev', 'Développement', 'Dev']];
+  const PROGS = [['bts', 'BTS', 'Bac+2'], ['licence', 'Licence', 'Bac+3'], ['but', 'BUT', 'Bac+3'], ['bachelor', 'Bachelor', 'Bac+3'], ['master', 'Master', 'Bac+5']];
+  const SPECS = [['cyber', 'Cybersécurité', 'Cyber'], ['iadata', 'IA & Data', 'Data'], ['dev', 'Développement & vibe coding', 'Dev']];
   const LEVELS = [{ key: 'lycee', name: 'Lycée' }, { key: 'superieur', name: 'Supérieur' }];
 
   const field = (id, label, attrs = '') => `<div class="field"><label for="${id}">${label}</label><input id="${id}" ${attrs}></div>`;
@@ -59,9 +59,10 @@
 
     <section class="sec mist" id="parcours">
       <h2 class="big rv">Une formation.<br><span class="soft">Ses propres cours.</span></h2>
+      <p class="sub rv">Cyber, IA & Data ou Dev : chacun ne voit que sa formation.</p>
       <div class="matrix rv" role="grid" aria-label="Parcours du supérieur">
         <div class="mx-row mx-head" role="row"><span></span>${SPECS.map(([, n, s]) => `<span role="columnheader"><span class="l">${n}</span><span class="s">${s}</span></span>`).join('')}</div>
-        ${PROGS.map(([p, pn]) => `<div class="mx-row" role="row"><span class="mx-p" role="rowheader">${pn}</span>${SPECS.map(([s, sn]) => `<button role="gridcell" class="mx-c" data-p="${p}" data-s="${s}" aria-label="${pn} ${sn}">${((T[p] || {})[s] || []).length || 6} cours</button>`).join('')}</div>`).join('')}
+        ${PROGS.map(([p, pn, lv]) => `<div class="mx-row" role="row"><span class="mx-p" role="rowheader">${pn}<small>${lv}</small></span>${SPECS.map(([s, sn]) => `<button role="gridcell" class="mx-c" data-p="${p}" data-s="${s}" aria-label="${pn} ${sn}">${((T[p] || {})[s] || []).length || 6} cours</button>`).join('')}</div>`).join('')}
       </div>
       <div class="mx-detail" id="mxd" aria-live="polite"></div>
     </section>

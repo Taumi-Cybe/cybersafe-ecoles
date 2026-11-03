@@ -24,10 +24,10 @@ test('niveaux : aucun cours partagé entre lycée et supérieur', () => {
   assert.ok(content.every(m => ['lycee', 'superieur'].includes(m.level)));
 });
 
-test('12 cours au lycée, 90 au supérieur (15 parcours × 6 cours)', () => {
+test('12 cours au lycée, 118 au supérieur', () => {
   const n = l => content.filter(m => m.level === l).length;
   assert.equal(n('lycee'), 12);
-  assert.equal(n('superieur'), 90);
+  assert.equal(n('superieur'), 118);
 });
 
 test('la page d\'accueil affiche la liste de cours à jour (node scripts/gen-sample.js)', () => {
@@ -84,13 +84,13 @@ test('trois grands modules : chaque cours est rangé dans Cybersécurité, IA & 
   }
 });
 
-test('parcours : 15 parcours (filière × spécialité) de 6 cours, disjoints, dans le bon domaine', () => {
+test('parcours : 15 parcours (filière × formation), disjoints, dans le bon domaine, plus de cours en Master qu\'en BTS', () => {
   const P = require('../programmes'), mm = require('../public/modmap.js');
   const sup = new Map(content.filter(m => m.level === 'superieur').map(m => [m.title, m]));
   const D = { cyber: 'Cybersécurité', iadata: 'IA & Data', dev: 'Développement' }, seen = new Set();
   for (const p of P.IDS) for (const s of Object.keys(D)) {
     const t = P.TRACKS[p][s];
-    assert.equal(t.length, 6, `${p}/${s} : 6 cours attendus`);
+    assert.ok(t.length >= 5 && t.length <= 10, `${p}/${s} : entre 5 et 10 cours`);
     for (const x of t) {
       assert.ok(sup.has(x), 'cours introuvable : ' + x);
       assert.equal(mm.groupOf('superieur', sup.get(x).category), D[s], `${x} : pas dans le domaine ${D[s]}`);
@@ -98,6 +98,8 @@ test('parcours : 15 parcours (filière × spécialité) de 6 cours, disjoints, d
     }
   }
   assert.equal(seen.size, sup.size, 'chaque cours du supérieur appartient à un parcours');
+  const tot = p => Object.values(P.TRACKS[p]).reduce((n, l) => n + l.length, 0);
+  assert.ok(tot('master') > tot('bts'), 'plus de cours en Master (Bac+5) qu\'en BTS (Bac+2)');
 });
 
 test('supérieur : au moins 15 pages de cours par module', () => {
