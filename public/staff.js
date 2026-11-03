@@ -21,8 +21,8 @@
     const due = new Date(Date.now() + 7 * DAY); due.setHours(18, 0, 0, 0);
     pane.innerHTML = `<form class="card" id="hf"><h2>Nouveau devoir</h2><div class="grid2 tight">
         ${UI().sel('hc', 'class_id', classes.map(c => `<option value="${c.id}" data-level="${c.level}">${esc(c.name)} (${LV[c.level] || ''})</option>`).join(''), 'Classe')}
-        ${UI().sel('hk', 'kind', Object.entries(KIND).map(([k, v]) => `<option value="${k}">${v}</option>`).join(''), 'Type de devoir')}</div>
-        <div class="field" id="hrefw"><label for="hr">Activité</label><select id="hr" name="ref"></select></div>
+        ${UI().sel('hk', 'kind', `<option value="mission">Mission professionnelle (cas réel, fichier à rendre)</option>` + Object.entries(KIND).map(([k, v]) => `<option value="${k}">${v}</option>`).join(''), 'Type de devoir')}</div>
+        <div class="field" id="hrefw"><label for="hr" id="hrl">Activité</label><select id="hr" name="ref"></select></div><div id="hmis" class="mis-card" hidden></div>
         ${UI().field('ht', 'Titre', 'name="title" required maxlength="120"')}
         <div class="field"><label for="hi">Consignes <span class="mute">(facultatif)</span></label><textarea id="hi" name="instructions" rows="3" maxlength="4000" placeholder="Ex : Terminez le cours et notez deux réflexes à adopter."></textarea></div>
         <div class="grid2 tight"><div class="field"><label for="hd">Date limite</label><input id="hd" name="due_at" type="datetime-local" required value="${localInput(due)}"></div>
@@ -40,17 +40,35 @@
     let autoTitle = true; ht.oninput = () => { autoTitle = !ht.value; };
     const refresh = async () => {
       const level = hc.selectedOptions[0].dataset.level, k = hk.value, cid = hc.value;
-      pane.querySelector('#hrefw').hidden = !(k === 'module' || k === 'ctf' || k === 'lab');
+      pane.querySelector('#hrefw').hidden = !(k === 'module' || k === 'ctf' || k === 'lab' || k === 'mission');
+      pane.querySelector('#hrl').textContent = k === 'mission' ? 'Mission' : 'Activité';
+      const mis = pane.querySelector('#hmis'), hi = f.querySelector('#hi'); mis.hidden = k !== 'mission';
+      if (k === 'mission') {
+        cache.p = cache.p || {}; cache.p[cid] = cache.p[cid] || await api('/api/missions?class_id=' + cid);
+        const list = cache.p[cid], prev = hr.value;
+        hr.innerHTML = list.length ? list.map(m => `<option value="${m.id}">${esc(m.title)} · ${esc(m.duration)}</option>`).join('') : '<option value="">Aucune mission pour cette classe (formation à choisir ?)</option>';
+        if (list.some(m => m.id === prev)) hr.value = prev;
+        const m = list.find(x => x.id === hr.value);
+        if (m) {
+          mis.innerHTML = `<p class="mis-client">${esc(m.client)}</p><div class="mis-cols"><div><b>Livrables</b><ul>${m.deliverables.map(d => `<li>${esc(d)}</li>`).join('')}</ul></div>
+            <div><b>Grille sur 20</b><ul>${m.rubric.map(r => `<li>${esc(r[0])} <span>${r[1]} pts</span></li>`).join('')}</ul></div></div><p class="mute sm">Outils : ${esc(m.tools.join(', '))}. Les consignes complètes sont copiées ci-dessous : vous pouvez les adapter.</p>`;
+          ht.value = m.title; autoTitle = true; hi.value = m.instructions; hi.rows = 12; f.querySelector('#hm').value = 20;
+          const due2 = new Date(Date.now() + (parseInt(m.duration) || 2) * 7 * DAY); due2.setHours(18, 0, 0, 0); f.querySelector('#hd').value = localInput(due2);
+        } else mis.innerHTML = '';
+        return;
+      }
+      if (hi.rows > 3 && cache.p && Object.values(cache.p).flat().some(m => m.instructions === hi.value)) { hi.value = ''; hi.rows = 3; }
       if (k === 'module') { cache.m = cache.m || {}; cache.m[cid] = cache.m[cid] || (await api('/api/modules?class_id=' + cid)).filter(m => m.visible !== false); hr.innerHTML = cache.m[cid].map(m => `<option value="${m.id}">${esc(m.category)} · ${esc(m.title)}</option>`).join(''); }
       if (k === 'ctf') { cache.c = cache.c || {}; cache.c[level] = cache.c[level] || (await api('/api/ctf?level=' + level)).challenges; hr.innerHTML = cache.c[level].map(c => `<option value="${c.id}">${esc(c.category)} · ${esc(c.title)} (${c.points} pts)</option>`).join(''); }
       if (k === 'lab') { cache.l = cache.l || {}; cache.l[level] = cache.l[level] || (await api('/api/labs?level=' + level)).labs; hr.innerHTML = cache.l[level].map(l => `<option value="${l.id}">${esc(l.category)} · ${esc(l.title)}</option>`).join(''); }
       if (autoTitle) ht.value = k === 'module' || k === 'ctf' || k === 'lab' ? (hr.selectedOptions[0]?.textContent.split(' · ').slice(1).join(' · ').replace(/ \(\d+ pts\)$/, '') || '') : k === 'exam' ? 'Quiz final du niveau' : '';
     };
-    hc.onchange = refresh; hk.onchange = refresh; hr.onchange = () => { if (autoTitle || !ht.value) { autoTitle = true; refresh(); } };
+    hc.onchange = refresh; hk.onchange = refresh; hr.onchange = () => { if (hk.value === 'mission' || autoTitle || !ht.value) { autoTitle = true; refresh(); } };
     await refresh();
     f.onsubmit = async e => {
       e.preventDefault(); pane.querySelector('#herr').textContent = '';
       const d = Object.fromEntries(new FormData(f)); d.due_at = new Date(d.due_at).toISOString();
+      if (hk.value === 'mission') { if (!hr.value) { pane.querySelector('#herr').textContent = 'Aucune mission disponible pour cette classe.'; return; } d.kind = 'file'; }
       if (!(hk.value === 'module' || hk.value === 'ctf' || hk.value === 'lab')) delete d.ref;
       try { await api('/api/assignments', 'POST', d); UI().toast('Devoir donné à la classe.'); homeworkPane(pane); }
       catch (x) { if (!x.handled) pane.querySelector('#herr').textContent = x.message; }

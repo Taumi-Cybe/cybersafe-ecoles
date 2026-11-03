@@ -1663,3 +1663,27 @@ test('messagerie : dans le supérieur, les étudiants d\'une même classe s\'éc
     assert.equal((await a.c.post('/api/chat/direct', { user_id: z.id })).status, 403, 'pas d\'étudiant d\'une autre classe');
   } finally { ctx.close(); }
 });
+
+test('missions professionnelles : adaptées à la formation et données en devoir', async () => {
+  const ctx = boot();
+  try {
+    const { admin } = await school(ctx, 'mis', 'superieur');
+    const cyber = (await admin.post('/api/classes', { name: 'BTS SIO 2', level: 'superieur', programme: 'bts', specialite: 'cyber' })).data;
+    const data = (await admin.post('/api/classes', { name: 'Master 2 Data', level: 'superieur', programme: 'master', specialite: 'iadata' })).data;
+    const M = require('../missions');
+    const mc = (await admin.get('/api/missions?class_id=' + cyber.id)).data, md = (await admin.get('/api/missions?class_id=' + data.id)).data;
+    assert.ok(mc.length >= 2 && mc.every(m => m.specialite === 'cyber' && m.programme === 'bts'));
+    assert.ok(md.length >= 2 && md.every(m => m.specialite === 'iadata' && m.programme === 'master'));
+    assert.ok(!mc.some(m => md.some(x => x.id === m.id)), 'pas de mission commune entre formations');
+    assert.equal((await admin.get('/api/missions')).status, 400);
+    const m = mc[0];
+    assert.ok(m.instructions.length < 4000 && m.instructions.includes('Grille de notation'));
+    const r = await admin.post('/api/assignments', { class_id: cyber.id, kind: 'file', title: m.title, instructions: m.instructions, due_at: new Date(Date.now() + 864e5 * 14).toISOString(), max_score: 20 });
+    assert.equal(r.status, 200);
+    // Toutes les grilles font 20 points, chaque formation a au moins deux missions, le lycée aussi.
+    for (const x of M.MISSIONS) assert.equal(x.rubric.reduce((a, b) => a + b[1], 0), 20, x.id);
+    const P = require('../programmes');
+    for (const p of Object.keys(P.TRACKS)) for (const s of Object.keys(P.TRACKS[p])) assert.ok(M.forClass({ level: 'superieur', programme: p, specialite: s }).length >= 2, `${p} × ${s}`);
+    assert.ok(M.forClass({ level: 'lycee' }).length >= 3);
+  } finally { ctx.close(); }
+});
