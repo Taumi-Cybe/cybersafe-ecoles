@@ -162,6 +162,12 @@ function markdown(doc, src) {
     if (ph) { codeBlock(doc, blocks[+ph[1]]); continue; }
     const isList = lines.every(l => /^\s*(-|\d+\.)\s/.test(l));
     if (isList) {
+      // Liste courte : gardée sur une seule page (pas de dernière ligne orpheline en haut de la page suivante).
+      if (lines.length <= 8) {
+        doc.font('R').fontSize(10.5);
+        const tot = lines.reduce((a, l) => a + doc.heightOfString(l.replace(/^\s*(-|\d+\.)\s+/, '').replace(/\*\*|`/g, ''), { width: CW - 22, lineGap: 3 }) + 3, 0);
+        if (tot < 420) need(doc, tot + 8);
+      }
       lines.forEach((l, i) => {
         const mUl = l.match(/^\s*-\s+(.*)/), mOl = l.match(/^\s*(\d+)\.\s+(.*)/);
         const bullet = mUl ? '•' : (mOl[1] + '.'), txt = mUl ? mUl[1] : mOl[2];
@@ -217,6 +223,104 @@ function footer(doc, course, color) {
     doc.text(`${i + 1} / ${range.count}`, M + CW / 2, y + 7, { width: CW / 2, align: 'right', lineBreak: false });
     doc.restore(); doc.page.margins.bottom = bottom;
   }
+}
+
+
+// ── Compléments de fiche : synthèse, TP guidé, mise en situation, révision, ressources ──
+const LABS = require('../labs').LABS, MISSIONS = require('../missions'), PROG = require('../programmes');
+const words = t => new Set(String(t).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').split(/[^a-z0-9]+/).filter(w => w.length > 3));
+// TP le plus proche du cours : même niveau, même catégorie (sinon même domaine), titres les plus proches.
+function labFor(course) {
+  const g = modmap.groupOf(course.level, course.category), W0 = words(course.title + ' ' + course.summary);
+  const pool = LABS.filter(l => l.level === course.level && l.category === course.category);
+  const cand = pool.length ? pool : LABS.filter(l => l.level === course.level && modmap.groupOf(l.level, l.category) === g);
+  let best = null, sc = -1;
+  for (const l of cand) { const n = [...words(l.title + ' ' + l.summary)].filter(w => W0.has(w)).length; if (n > sc) { sc = n; best = l; } }
+  return best;
+}
+// Mission professionnelle de la formation du cours (tournante pour varier d'un cours à l'autre).
+function missionFor(course) {
+  if (course.level === 'lycee') { const L = MISSIONS.forClass({ level: 'lycee' }); return L[Math.abs(hash(course.title)) % L.length]; }
+  for (const p of PROG.IDS) for (const sp of Object.keys(PROG.TRACKS[p])) {
+    const i = PROG.TRACKS[p][sp].indexOf(course.title);
+    if (i >= 0) { const L = MISSIONS.forClass({ level: 'superieur', programme: p, specialite: sp }); return L.length ? L[i % L.length] : null; }
+  }
+  return null;
+}
+const hash = s => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) | 0, 0);
+const RESSOURCES = {
+  'Cybersécurité': ['ANSSI (cyber.gouv.fr) : guides d\'hygiène, de configuration et méthode EBIOS RM', 'ARTCI (artci.ci) : protection des données et régulation en Côte d\'Ivoire', 'Cybermalveillance.gouv.fr : fiches pratiques et conduite à tenir face aux incidents', 'OWASP (owasp.org) : Top 10, ASVS, cheat sheets de développement sécurisé', 'MITRE ATT&CK (attack.mitre.org) : techniques des attaquants et détections', 'CIS Benchmarks et CIS Controls : durcissement mesurable'],
+  'Développement': ['MDN Web Docs (developer.mozilla.org) : la référence HTML, CSS, JavaScript et API web', 'Documentation officielle du langage ou du framework utilisé (Node.js, PHP, Java, React…)', 'OWASP Cheat Sheet Series : sécurité de chaque fonctionnalité', 'web.dev : performance et Core Web Vitals', 'Référentiel RGAA / WCAG : accessibilité numérique', 'Git (git-scm.com/book) : le livre Pro Git, gratuit'],
+  'IA & Data': ['Documentation pandas et scikit-learn : guides utilisateur et exemples', 'Kaggle (kaggle.com) : jeux de données et carnets d\'entraînement', 'Données ouvertes de Côte d\'Ivoire et de l\'Union africaine, INS (ins.ci)', 'Cours en ligne « Elements of AI » (gratuit, en français)', 'ARTCI et CNIL : protection des données dans les projets d\'IA', 'Papers with Code : état de l\'art et code des modèles']
+};
+function extras(doc, course, color) {
+  const intro = course.steps.find(s => s.kind === 'intro') || {};
+  const pages = course.steps.filter(s => !s.kind);
+  // Fiche de synthèse : ce qu'il faut savoir faire, et l'essentiel de chaque page.
+  doc.addPage();
+  doc.font('B').fontSize(16).fillColor(INK).text('Fiche de synthèse', M, doc.y); doc.y += 2;
+  doc.font('R').fontSize(10).fillColor(MUTE).text('À relire avant le quiz et les évaluations. Cochez ce que vous savez faire sans le cours.', M, doc.y, { width: CW }); doc.y += 8;
+  (intro.objectives || []).forEach(o => {
+    doc.font('R').fontSize(10.5); const hh = doc.heightOfString(o.replace(/\*\*|`/g, ''), { width: CW - 24, lineGap: 3 }); need(doc, hh + 6);
+    const y = doc.y; doc.save().roundedRect(M, y + 1, 11, 11, 2).lineWidth(1.2).strokeColor(color).stroke().restore();
+    doc.x = M + 22; doc.y = y; inlineRuns(doc, 'Je sais ' + o.charAt(0).toLowerCase() + o.slice(1), { size: 10.5 }); doc.y += 5; doc.x = M;
+  });
+  doc.y += 6;
+  const recap = pages.filter(p => /^(À retenir|Synthèse|En résumé)/i.test(p.title)).map(p => p.text).join('\n\n');
+  const lines = pages.filter(p => !/^(À retenir|Synthèse|En résumé)/i.test(p.title)).map(p => {
+    const first = String(p.text || '').split(/\n{2,}/)[0].replace(/\n/g, ' ');
+    const sent = (first.match(/^.{20,}?[.!?](\s|$)/) || [first])[0].trim();
+    return `- **${p.title}** : ${sent.length > 260 ? sent.slice(0, 257) + '…' : sent}`;
+  });
+  section(doc, 'L\'essentiel, page par page', color); markdown(doc, lines.join('\n'));
+  if (recap) { section(doc, 'À retenir', color); markdown(doc, recap); }
+
+  // TP guidé lié au cours.
+  const lab = labFor(course);
+  if (lab) {
+    doc.addPage();
+    doc.font('B').fontSize(10).fillColor(color).text('TRAVAUX PRATIQUES GUIDÉS', M, doc.y); doc.y += 2;
+    doc.font('B').fontSize(16).fillColor(INK).text(lab.title, M, doc.y, { width: CW }); doc.y += 2;
+    doc.font('R').fontSize(10).fillColor(MUTE).text(`Outil : ${lab.tool}  ·  durée : ${lab.duration} min`, M, doc.y, { width: CW }); doc.y += 6;
+    markdown(doc, lab.intro);
+    if (lab.material && lab.material.length) { section(doc, 'Matériel', color); bullets(doc, lab.material, color); }
+    if (lab.figures && lab.figures[0]) { doc.y += 4; drawSchema(doc, { type: 'img', src: lab.figures[0].src }); if (lab.figures[0].caption) { doc.font('R').fontSize(9).fillColor(MUTE).text(lab.figures[0].caption, M, doc.y - 8, { width: CW, align: 'center' }); doc.y += 6; } }
+    section(doc, 'Étapes', color); markdown(doc, lab.steps.map(x => /^\d+\./.test(x) ? x : '- ' + x).join('\n'));
+    if (lab.deliverable) { doc.y += 4; tipBox(doc, 'À rendre', String(lab.deliverable).replace(/\*\*|`/g, ''), color); }
+    if (lab.questions && lab.questions.length) { section(doc, 'Questions du compte rendu', color); markdown(doc, lab.questions.map((q, i) => `${i + 1}. ${typeof q === 'string' ? q : q.q || q[0]}`).join('\n')); }
+  }
+
+  // Mise en situation professionnelle.
+  const ms = missionFor(course);
+  if (ms) {
+    doc.addPage();
+    doc.font('B').fontSize(10).fillColor(color).text('MISE EN SITUATION PROFESSIONNELLE', M, doc.y); doc.y += 2;
+    doc.font('B').fontSize(16).fillColor(INK).text(ms.title, M, doc.y, { width: CW }); doc.y += 2;
+    doc.font('R').fontSize(10).fillColor(MUTE).text(`Durée conseillée : ${ms.duration}`, M, doc.y); doc.y += 6;
+    tipBox(doc, 'Le client', ms.client, color);
+    section(doc, 'Votre travail', color); markdown(doc, ms.tasks.map((t, i) => `${i + 1}. ${t}`).join('\n'));
+    section(doc, 'À rendre', color); bullets(doc, ms.deliverables, color);
+    section(doc, 'Outils du métier', color); bullets(doc, ms.tools, color);
+    section(doc, 'Grille d\'évaluation (sur 20)', color); bullets(doc, ms.rubric.map(r => `${r[0]} : **${r[1]} pts**`), color);
+  }
+
+  // Questions de révision (sans les réponses : le quiz en ligne les corrige).
+  if (course.questions && course.questions.length) {
+    doc.addPage();
+    doc.font('B').fontSize(16).fillColor(INK).text('Questions de révision', M, doc.y); doc.y += 2;
+    doc.font('R').fontSize(10).fillColor(MUTE).text('Répondez par écrit, puis vérifiez avec le quiz du cours dans votre espace : il corrige et explique chaque réponse.', M, doc.y, { width: CW }); doc.y += 8;
+    course.questions.forEach((q, i) => {
+      doc.font('R').fontSize(10.5); need(doc, 24 + q[1].length * 16);
+      doc.font('B').fontSize(10.5).fillColor(INK).text(`${i + 1}. ${lx(q[0])}`, M, doc.y, { width: CW, lineGap: 2 }); doc.y += 2;
+      q[1].forEach((o, k) => { doc.font('R').fontSize(10.2).fillColor(INK).text(`${String.fromCharCode(97 + k)})  ${lx(o)}`, M + 16, doc.y, { width: CW - 16, lineGap: 2 }); });
+      doc.y += 6;
+    });
+  }
+
+  // Pour aller plus loin.
+  const g = modmap.groupOf(course.level, course.category);
+  const res = RESSOURCES[g] || RESSOURCES['Cybersécurité'];
+  section(doc, 'Pour aller plus loin', color); bullets(doc, res, color);
 }
 
 function buildCourse(course) {
@@ -283,6 +387,8 @@ function buildCourse(course) {
     if (st.tip) tipBox(doc, 'À retenir', String(st.tip).replace(/\*\*|`/g, ''), color);
   }
 
+  extras(doc, course, color);
+
   // ── Exercices, puis corrigés sur une page à part (pour s'entraîner avant de regarder les réponses) ──
   const ex = (course.steps.find(s => s.kind === 'exercises') || {}).items || [];
   if (ex.length) {
@@ -332,6 +438,9 @@ function buildCourse(course) {
 // ── Génération de tous les cours ──
 // ── Cahiers des charges des projets de soutenance (public/projets/<id>.pdf) ──
 function bullets(doc, list, color) {
+  doc.font('R').fontSize(10.5);
+  const tot = list.reduce((a, t) => a + doc.heightOfString(String(t).replace(/\*\*|`/g, ''), { width: CW - 16, lineGap: 3 }) + 3, 0);
+  if (list.length <= 8 && tot < 420) need(doc, tot + 6);
   for (const t of list) {
     doc.font('R').fontSize(10.5);
     const h = doc.heightOfString(t, { width: CW - 16, lineGap: 3 }); need(doc, h + 4);
@@ -339,7 +448,7 @@ function bullets(doc, list, color) {
     doc.x = M + 14; doc.y = y; inlineRuns(doc, t, { size: 10.5 }); doc.y += 3; doc.x = M;
   }
 }
-function section(doc, title, color) { need(doc, 70); doc.y += 10; doc.font('B').fontSize(14).fillColor(color).text(title, M, doc.y, { width: CW }); doc.y += 5; }
+function section(doc, title, color) { need(doc, 110); doc.y += 10; doc.font('B').fontSize(14).fillColor(color).text(title, M, doc.y, { width: CW }); doc.y += 5; }
 function buildProject(p) {
   const color = { cyber: MC.m5, iadata: MC.m1, dev: MC.m3 }[p.specialite] || MC.m2;
   const LVL = { bts: 'BTS (Bac+2)', licence: 'Licence (Bac+3)', but: 'BUT (Bac+3)', bachelor: 'Bachelor (Bac+3)', master: 'Master (Bac+5)' }[p.programme];
