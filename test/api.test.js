@@ -60,6 +60,8 @@ function boot(extra = {}) {
 
 async function school(ctx, tag = 'a', type = 'lycee') {
   const admin = ctx.client();
+  // Supérieur : la formation est obligatoire ; par défaut, les classes créées par les tests sont en Cybersécurité.
+  if (type === 'superieur') { const post = admin.post; admin.post = (u, b = {}) => post(u, u === '/api/classes' && !('specialite' in b) ? { ...b, specialite: 'cyber' } : b); }
   const r = await admin.post('/api/register-school', { school: `Établissement ${tag}`, type, name: 'Direction', email: `dir-${tag}@test.fr`, password: 'motdepasse1' });
   assert.equal(r.status, 200);
   return { admin, schoolId: r.data.school_id };
@@ -1481,7 +1483,7 @@ test('carnet de notes : saisie manuelle, modification, bulletin par module', asy
     assert.equal(g.averages.homework, 18); assert.equal(g.averages.labs, 14);
     assert.equal(g.labs.list[0].by, 'enseignant');
     // bulletin par module : 5 modules au lieu de 22 cours ; un cours fait donne la note de son module
-    assert.deepEqual(g.modules.map(m => m.name), ['Cybersécurité', 'IA & Data', 'Développement']); assert.equal(g.modules.reduce((a, m) => a + m.total, 0), g.courses.length);
+    assert.deepEqual(g.modules.map(m => m.name), ['Cybersécurité'], 'formation Cyber : un seul module au bulletin'); assert.equal(g.modules.reduce((a, m) => a + m.total, 0), g.courses.length);
     const mod = ctx.db.prepare("SELECT id FROM modules WHERE level='superieur' AND category='Cryptographie' LIMIT 1").get().id;
     const qs = (await sa.get('/api/modules/' + mod)).data.questions;
     await sa.post(`/api/modules/${mod}/submit`, { answers: {} });
@@ -1501,43 +1503,31 @@ test('filières : chaque niveau (BTS, Licence…) a son propre catalogue de cour
   const ctx = boot();
   try {
     const { admin } = await school(ctx, 'fil', 'superieur');
-    // Filière devinée du nom de la classe
-    const bts = (await admin.post('/api/classes', { name: 'BTS SIO 2' })).data;
+    // Filière devinée du nom de la classe ; la formation (spécialité) est obligatoire au supérieur
+    assert.equal((await admin.post('/api/classes', { name: 'BTS SIO 2', specialite: '' })).status, 400, 'formation obligatoire');
+    const bts = (await admin.post('/api/classes', { name: 'BTS SIO 2', specialite: 'cyber' })).data;
     assert.equal(bts.programme, 'bts', 'filière devinée « BTS » du nom');
-    const lic = (await admin.post('/api/classes', { name: 'Licence 3 Informatique' })).data;
+    const lic = (await admin.post('/api/classes', { name: 'Licence 3 Informatique', specialite: 'cyber' })).data;
     assert.equal(lic.programme, 'licence');
-    // /api/classes renvoie la filière
     const cls = (await admin.get('/api/classes')).data;
     assert.equal(cls.find(c => c.id === bts.id).programme, 'bts');
     const mk = async (email, cid) => { const u = (await admin.post('/api/users', { role: 'student', name: email, email, class_id: cid })).data; const c = ctx.client(); await c.post('/api/login', { email, password: u.password }); return c; };
     const sBts = await mk('etu-bts', bts.id), sLic = await mk('etu-lic', lic.id);
     const titles = async c => (await c.get('/api/modules')).data.map(m => m.title);
     const tBts = await titles(sBts), tLic = await titles(sLic);
-    // Chaque filière voit son nombre de cours (distinct)
-    assert.equal(tBts.length, prog.CATALOG.bts.length);
-    assert.equal(tLic.length, prog.CATALOG.licence.length);
-    // Cours spécifiques : présents dans une filière, absents de l'autre
-    assert.ok(tBts.includes('Support et services aux utilisateurs (ITIL, GLPI)'));
-    assert.ok(!tLic.includes('Support et services aux utilisateurs (ITIL, GLPI)'));
-    assert.ok(tLic.includes('Algorithmique et structures de données'));
-    assert.ok(!tBts.includes('Algorithmique et structures de données'));
-    // Catalogues DISJOINTS : aucun cours partagé entre deux filières
-    const inter = tBts.filter(t => tLic.includes(t));
-    assert.equal(inter.length, 0, 'aucun cours commun entre BTS et Licence : ' + inter.join(', '));
-    // vérifié globalement : chaque cours du supérieur n'est dans au plus une filière
+    assert.deepEqual([...tBts].sort(), [...prog.TRACKS.bts.cyber].sort());
+    assert.deepEqual([...tLic].sort(), [...prog.TRACKS.licence.cyber].sort());
+    assert.equal(tBts.filter(t => tLic.includes(t)).length, 0, 'aucun cours commun entre BTS et Licence');
     const seen = {}; for (const id of prog.IDS) for (const t of prog.CATALOG[id]) { assert.ok(!seen[t], 'cours partagé : ' + t); seen[t] = id; }
-    // Le bulletin compte les cours de la filière, pas tout le supérieur
-    const g = (await sBts.get('/api/reports/me')).data;
-    assert.equal(g.progress.total, prog.CATALOG.bts.length);
+    assert.equal((await sBts.get('/api/reports/me')).data.progress.total, prog.TRACKS.bts.cyber.length);
     // Changer la filière d'une classe
     assert.equal((await admin.patch('/api/classes/' + bts.id, { programme: 'master' })).data.programme, 'master');
-    assert.equal((await titles(sBts)).length, prog.CATALOG.master.length);
-    // Sans filière → catalogue complet
-    const libre = (await admin.post('/api/classes', { name: 'Groupe projet', programme: '' })).data;
+    assert.equal((await titles(sBts)).length, prog.TRACKS.master.cyber.length);
+    // Sans filière → la formation sur tous les niveaux
+    const libre = (await admin.post('/api/classes', { name: 'Groupe projet', programme: '', specialite: 'cyber' })).data;
     const sLibre = await mk('etu-libre', libre.id);
-    assert.equal((await titles(sLibre)).length, require('../content').filter(m => m.level === 'superieur').length);
-    // Filière inconnue refusée
-    assert.equal((await admin.post('/api/classes', { name: 'X', programme: 'doctorat' })).status, 400);
+    assert.equal((await titles(sLibre)).length, prog.IDS.reduce((n, p) => n + prog.TRACKS[p].cyber.length, 0));
+    assert.equal((await admin.post('/api/classes', { name: 'X', programme: 'doctorat', specialite: 'cyber' })).status, 400);
   } finally { ctx.close(); }
 });
 
@@ -1549,29 +1539,25 @@ test('spécialité : une classe « IA & Data » ne voit que les cours de ce doma
     const cData = (await admin.post('/api/classes', { name: 'Parcours Data', specialite: 'iadata' })).data;
     assert.equal(cData.specialite, 'iadata');
     const cCyber = (await admin.post('/api/classes', { name: 'Parcours Cyber', specialite: 'cyber' })).data;
+    const cDev = (await admin.post('/api/classes', { name: 'Parcours Dev', specialite: 'dev' })).data;
     const mk = async (email, cid) => { const u = (await admin.post('/api/users', { role: 'student', name: email, email, class_id: cid })).data; const c = ctx.client(); await c.post('/api/login', { email, password: u.password }); return c; };
-    const sData = await mk('etu-data', cData.id), sCyber = await mk('etu-cyber', cCyber.id);
-    const titles = async c => (await c.get('/api/modules')).data;
-    const td = await titles(sData);
-    assert.ok(td.length > 0);
-    assert.ok(td.every(m => mm.groupOf('superieur', m.category) === 'IA & Data'), 'uniquement des cours IA & Data');
-    assert.ok(td.some(m => m.title.includes('Machine learning')));
-    assert.ok(!td.some(m => ['Réseaux', 'Infrastructure', 'Systèmes'].includes(m.category)), 'aucun cours réseau pour un parcours Data');
-    const tc = await titles(sCyber);
-    assert.ok(tc.every(m => mm.groupOf('superieur', m.category) === 'Cybersécurité'));
-    const g = (await sData.get('/api/reports/me')).data;
-    assert.equal(g.progress.total, td.length);
-    // filière + spécialité combinées : intersection
-    const cBtsData = (await admin.post('/api/classes', { name: 'BTS', programme: 'bts', specialite: 'iadata' })).data;
-    const sBd = await mk('etu-bd', cBtsData.id);
-    assert.ok((await titles(sBd)).every(m => mm.groupOf('superieur', m.category) === 'IA & Data'));
-    await admin.patch('/api/classes/' + cBtsData.id, { specialite: '' });
-    assert.ok((await titles(sBd)).some(m => mm.groupOf('superieur', m.category) !== 'IA & Data'));
+    const sData = await mk('etu-data', cData.id), sCyber = await mk('etu-cyber', cCyber.id), sDev = await mk('etu-dev', cDev.id);
+    const mods = async c => (await c.get('/api/modules')).data;
+    const td = await mods(sData), tc = await mods(sCyber), tv = await mods(sDev);
+    assert.ok(td.length && td.every(m => mm.groupOf('superieur', m.category) === 'IA & Data'), 'IA & Data : uniquement IA & Data');
+    assert.ok(tc.length && tc.every(m => mm.groupOf('superieur', m.category) === 'Cybersécurité'), 'Cyber : uniquement cyber');
+    assert.ok(tv.length && tv.every(m => mm.groupOf('superieur', m.category) === 'Développement'), 'Dev : uniquement développement');
+    assert.ok(tv.some(m => /vibe coding|agents IA/i.test(m.title)), 'le vibe coding fait partie de la formation Dev');
+    const ids = x => new Set(x.map(m => m.id));
+    for (const [a, b] of [[td, tc], [td, tv], [tc, tv]]) assert.equal([...ids(a)].filter(i => ids(b).has(i)).length, 0, 'formations étanches');
+    assert.equal((await sData.get('/api/reports/me')).data.progress.total, td.length);
+    // Pas de « toutes les spécialités » au supérieur
+    assert.equal((await admin.patch('/api/classes/' + cData.id, { specialite: '' })).status, 400);
     assert.equal((await admin.post('/api/classes', { name: 'X', specialite: 'bio' })).status, 400);
   } finally { ctx.close(); }
 });
 
-test('parcours : filière × spécialité = 6 cours propres, aucun en commun entre parcours', async () => {
+test('parcours : filière × formation = des cours propres, aucun en commun entre parcours', async () => {
   const P = require('../programmes');
   const ctx = boot();
   try {
@@ -1579,21 +1565,21 @@ test('parcours : filière × spécialité = 6 cours propres, aucun en commun ent
     const mk = async (email, cid) => { const u = (await admin.post('/api/users', { role: 'student', name: email, email, class_id: cid })).data; const c = ctx.client(); await c.post('/api/login', { email, password: u.password }); return c; };
     const titles = async c => (await c.get('/api/modules')).data.map(m => m.title);
     // Spécialité devinée du nom : SISR → cyber, SLAM → dev
-    const sisr = (await admin.post('/api/classes', { name: 'BTS SIO 2 SISR' })).data;
+    const sisr = (await admin.post('/api/classes', { name: 'BTS SIO 2 SISR', specialite: undefined, guess: 1 })).data;
     assert.equal(sisr.programme, 'bts'); assert.equal(sisr.specialite, 'cyber');
-    const slam = (await admin.post('/api/classes', { name: 'BTS SIO 2 SLAM' })).data;
+    const slam = (await admin.post('/api/classes', { name: 'BTS SIO 2 SLAM', specialite: undefined, guess: 1 })).data;
     assert.equal(slam.specialite, 'dev');
     const ldata = (await admin.post('/api/classes', { name: 'Licence 3', specialite: 'iadata' })).data;
     const seen = {};
     for (const [c, p, s] of [[sisr, 'bts', 'cyber'], [slam, 'bts', 'dev'], [ldata, 'licence', 'iadata']]) {
       const st = await mk('etu-' + c.id, c.id), t = await titles(st);
-      assert.deepEqual([...t].sort(), [...P.TRACKS[p][s]].sort(), `${p}/${s} : exactement les 6 cours du parcours`);
+      assert.deepEqual([...t].sort(), [...P.TRACKS[p][s]].sort(), `${p}/${s} : exactement les cours du parcours`);
       for (const x of t) { assert.ok(!seen[x], 'cours commun entre parcours : ' + x); seen[x] = 1; }
       // l'élève voit son parcours dans /api/me
       const me = (await st.get('/api/me')).data;
       assert.equal(me.parcours.label, P.trackLabel(p, s));
       // le bulletin compte 6 cours
-      assert.equal((await st.get('/api/reports/me')).data.progress.total, 6);
+      assert.equal((await st.get('/api/reports/me')).data.progress.total, P.TRACKS[p][s].length);
     }
     // Changer la spécialité change les 6 cours
     await admin.patch('/api/classes/' + sisr.id, { specialite: 'iadata' });

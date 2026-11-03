@@ -338,3 +338,5 @@ a.btn{text-decoration:none}
 .gb-tbl .gb-fb{width:100%;min-width:180px;height:40px;border:1px solid var(--line);border-radius:10px;padding:0 10px;font:inherit;font-size:.9rem}
 .gb-sub{font-size:.85rem}
 .gb-st{white-space:nowrap;font-size:.82rem;min-width:100px}.gb-ok{color:var(--ok);display:inline-flex;align-items:center;gap:4px}.gb-err{color:var(--bad)}
+select.need{border-color:var(--bad,#d93025);box-shadow:0 0 0 1px var(--bad,#d93025) inset}
+.warn-t{color:var(--bad,#d93025);font-weight:600;font-size:.85rem}
