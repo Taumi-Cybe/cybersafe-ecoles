@@ -30,62 +30,70 @@ const SPECIALITES = [
 
 // TRACKS[filière][spécialité] : les 6 cours du parcours, dans l'ordre.
 const TRACKS = {
+  // Ordre = progression : fondamentaux, puis les blocs du métier, puis le projet.
+  // Cybersécurité : réseaux + infrastructure/systèmes + RGPD/gouvernance à chaque niveau.
+  // Développement : frontend + backend (et données) à chaque niveau.
+  // IA & Data : statistiques + programmation/données + visualisation + apprentissage automatique (+ éthique/RGPD).
   bts: {
     cyber: [
       'Réseaux et services pour le BTS SIO',
+      'Pare-feu, VPN et segmentation du réseau (BTS)',
       'Systèmes Linux : administration et durcissement',
       'Windows Server et Active Directory',
-      'Pare-feu, VPN et segmentation du réseau (BTS)',
       'Sauvegarde, supervision et continuité de service (BTS)',
-      'Projet SISR : sécuriser l\'infrastructure d\'une PME (BTS)',
-      'Mots de passe, gestionnaire et passkeys'
+      'RGPD et protection des données dans les services informatiques (BTS)',
+      'Projet SISR : sécuriser l\'infrastructure d\'une PME (BTS)'
     ],
     iadata: [
       'Bases de données relationnelles et SQL',
       'Modéliser les données : MCD, MLD et méthode Merise (BTS)',
-      'Tableur avancé : tableaux croisés et reporting (BTS)',
       'Python pour traiter des fichiers de données (BTS)',
+      'Statistiques appliquées et visualisation des données (BTS)',
+      'Tableur avancé : tableaux croisés et reporting (BTS)',
+      'Premiers modèles d\'apprentissage automatique (BTS)',
       'L\'IA au service du support informatique (BTS)'
     ],
     dev: [
-      'Développement web : HTML, CSS, JavaScript et applications',
       'Programmation orientée objet (BTS SLAM)',
+      'Développement web : HTML, CSS, JavaScript et applications',
       'Application de gestion avec PHP et MySQL (BTS SLAM)',
       'Application mobile simple : de la maquette à l\'APK (BTS)',
       'Tests, Git et documentation d\'une application (BTS)',
-      'Projet SLAM : de la demande client à l\'application livrée (BTS)',
-      'Support et services aux utilisateurs (ITIL, GLPI)'
+      'Support et services aux utilisateurs (ITIL, GLPI)',
+      'Projet SLAM : de la demande client à l\'application livrée (BTS)'
     ]
   },
   licence: {
     cyber: [
-      'Cryptographie appliquée',
-      'Sécurité des systèmes d\'exploitation (Licence)',
       'Protocoles réseau et sécurité (Licence)',
+      'Administrer et sécuriser une infrastructure : virtualisation, services et durcissement (Licence)',
+      'Sécurité des systèmes d\'exploitation (Licence)',
+      'Cryptographie appliquée',
       'Authentification et contrôle d\'accès (Licence)',
       'Vulnérabilités logicielles et développement sûr (Licence)',
-      'Droit du numérique et protection des données (Licence)',
-      'Vie privée, IA et identité pro'
+      'Droit du numérique et protection des données (Licence)'
     ],
     iadata: [
       'Statistiques et probabilités pour la data (Licence)',
       'Algèbre linéaire et optimisation pour l\'apprentissage (Licence)',
-      'Intelligence artificielle et science des données',
       'Analyse de données avec Python : pandas et visualisation',
       'Bases de données avancées et NoSQL (Licence)',
+      'Intelligence artificielle et science des données',
       'Machine learning en pratique : de la donnée au modèle',
       'Réseaux de neurones et deep learning (Licence)',
-      'Traitement automatique des langues (Licence)'
+      'Traitement automatique des langues (Licence)',
+      'Éthique, protection des données et anonymisation pour la data (Licence)'
     ],
     dev: [
       'Algorithmique et structures de données',
       'Mathématiques pour l\'informatique',
-      'Python pour l\'automatisation et l\'administration',
       'Programmation orientée objet en Java (Licence)',
       'Paradigmes de programmation et programmation fonctionnelle (Licence)',
       'Programmation système en C sous Linux (Licence)',
-      'Génie logiciel : UML, tests et qualité (Licence)',
-      'Développement web full-stack (Licence)'
+      'Développement frontend : JavaScript moderne, React et accessibilité (Licence)',
+      'Développement web full-stack (Licence)',
+      'Python pour l\'automatisation et l\'administration',
+      'Génie logiciel : UML, tests et qualité (Licence)'
     ]
   },
   but: {
@@ -93,56 +101,59 @@ const TRACKS = {
       'Réseaux 1 : modèles en couches, adressage IPv4 et routage',
       'Réseaux 2 : transport et services (TCP, DNS, HTTP, TLS)',
       'Routage dynamique et réseaux d\'opérateurs (BUT)',
-      'Services réseau sous Linux : DHCP, DNS et Web (BUT)',
       'Réseaux sans fil et Wi-Fi sécurisé (BUT)',
-      'Supervision réseau et gestion des incidents (BUT)',
+      'Services réseau sous Linux : DHCP, DNS et Web (BUT)',
       'Architecture et sécurité des infrastructures',
-      'Hygiène numérique de l\'étudiant'
+      'Supervision réseau et gestion des incidents (BUT)',
+      'Cadre juridique, RGPD et analyse de risques pour l\'administrateur réseau (BUT)'
     ],
     iadata: [
       'Bases de données : du modèle aux requêtes (BUT)',
       'Statistique descriptive et exploration de données (BUT)',
       'Visualisation et tableaux de bord (BUT)',
+      'Enquêtes et sondages : concevoir, collecter, redresser (BUT)',
       'Séries temporelles et prévision (BUT)',
       'Introduction à l\'apprentissage automatique (BUT)',
-      'Enquêtes et sondages : concevoir, collecter, redresser (BUT)',
-      'SAE Data : collecter, nettoyer, analyser (BUT)',
-      'Qualité, éthique et RGPD des données (BUT)'
+      'Deep learning et IA générative appliqués (BUT)',
+      'Qualité, éthique et RGPD des données (BUT)',
+      'SAE Data : collecter, nettoyer, analyser (BUT)'
     ],
     dev: [
       'Programmation et développement d\'applications (BUT)',
       'Conception orientée objet et patrons de conception (BUT)',
-      'Développement web côté serveur (BUT)',
       'Interfaces web et ergonomie (BUT)',
+      'Développement web côté serveur (BUT)',
+      'Bases de données pour développeurs : SQL avancé, transactions et ORM (BUT)',
       'Développement d\'applications mobiles natives (BUT)',
       'Qualité de développement : tests et revue de code (BUT)',
       'Git, DevOps et intégration continue',
-      'Projet en mode SAE : du besoin à la livraison',
-      'Gestion de projet informatique et gestion des services (Agile, ITIL)'
+      'Gestion de projet informatique et gestion des services (Agile, ITIL)',
+      'Projet en mode SAE : du besoin à la livraison'
     ]
   },
   bachelor: {
     cyber: [
-      'Sécurité des applications web',
       'Sécurité des réseaux d\'entreprise (Bachelor)',
+      'Administration sécurisée des systèmes Windows et Linux (Bachelor)',
       'Sécurité du cloud et gestion des identités (Bachelor)',
+      'Sécurité des applications web',
       'Audit de sécurité et conformité d\'une PME (Bachelor)',
-      'Ingénierie sociale et fausses offres',
-      'Piloter la sensibilisation à la cybersécurité en entreprise (Bachelor)',
-      'Stage, alternance et données de l\'entreprise'
+      'Piloter la sensibilisation à la cybersécurité en entreprise (Bachelor)'
     ],
     iadata: [
       'SQL pour l\'analyse métier (Bachelor)',
       'Python data pour l\'entreprise (Bachelor)',
       'Business intelligence et tableaux de bord décisionnels (Bachelor)',
+      'Statistiques et machine learning pour les décisions métier (Bachelor)',
       'Data marketing et analyse d\'audience web (Bachelor)',
       'IA générative appliquée aux métiers (Bachelor)',
       'Automatiser les processus avec l\'IA et le no-code (Bachelor)',
+      'Gouvernance des données et conformité RGPD en entreprise (Bachelor)',
       'Projet data en entreprise : du besoin au livrable (Bachelor)'
     ],
     dev: [
-      'Frontend moderne : composants, état et accessibilité',
       'UX/UI design : concevoir une interface (Bachelor)',
+      'Frontend moderne : composants, état et accessibilité',
       'Backend : concevoir une API REST avec Node.js',
       'E-commerce et paiement en ligne (Bachelor)',
       'Développement mobile multiplateforme (Bachelor)',
@@ -153,16 +164,16 @@ const TRACKS = {
   },
   master: {
     cyber: [
+      'Architecture réseau d\'entreprise et segmentation avancée (Master)',
+      'Architecture Zero Trust et sécurité du cloud (Master)',
+      'Sécurité d\'Active Directory et des identités d\'entreprise (Master)',
+      'Sécurité des systèmes industriels et de l\'IoT (Master)',
+      'Cryptographie avancée et post-quantique (Master)',
       'Détection et réponse aux incidents',
       'Renseignement sur la menace (Master)',
       'Analyse forensique et gestion de crise (Master)',
       'Gestion des vulnérabilités et programme de tests de sécurité (Master)',
-      'Architecture Zero Trust et sécurité du cloud (Master)',
-      'Sécurité d\'Active Directory et des identités d\'entreprise (Master)',
-      'Cryptographie avancée et post-quantique (Master)',
-      'Sécurité des systèmes industriels et de l\'IoT (Master)',
-      'Gouvernance, risques et conformité',
-      'Phishing ciblant les universités'
+      'Gouvernance, risques et conformité'
     ],
     iadata: [
       'Ingénierie des données : pipelines et entrepôts (Master)',
@@ -177,6 +188,7 @@ const TRACKS = {
       'IA responsable : biais, explicabilité et réglementation (Master)'
     ],
     dev: [
+      'Architecture frontend à grande échelle : rendu, performance et micro-frontends (Master)',
       'Architecture logicielle et microservices',
       'Conception d\'API et systèmes distribués (Master)',
       'Conception pilotée par le domaine et architecture hexagonale (Master)',

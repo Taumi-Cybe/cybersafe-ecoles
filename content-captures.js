@@ -124,6 +124,20 @@ const CAP = {
 
 // Cours → pages « En vrai » à ajouter (titres exacts des cours).
 const MAP = {
+  'RGPD et protection des données dans les services informatiques (BTS)': ['sha256', 'backup'],
+  'Administrer et sécuriser une infrastructure : virtualisation, services et durcissement (Licence)': ['linux', 'backup', 'tls'],
+  'Cadre juridique, RGPD et analyse de risques pour l\'administrateur réseau (BUT)': ['authlog'],
+  'Administration sécurisée des systèmes Windows et Linux (Bachelor)': ['linux', 'authlog'],
+  'Architecture réseau d\'entreprise et segmentation avancée (Master)': ['subnet', 'tls'],
+  'Développement frontend : JavaScript moderne, React et accessibilité (Licence)': ['node', 'entetes'],
+  'Bases de données pour développeurs : SQL avancé, transactions et ORM (BUT)': ['index', 'sqli'],
+  'Architecture frontend à grande échelle : rendu, performance et micro-frontends (Master)': ['charge', 'entetes'],
+  'Statistiques appliquées et visualisation des données (BTS)': ['pandas', 'plot'],
+  'Premiers modèles d\'apprentissage automatique (BTS)': ['sklearn', 'kmeans'],
+  'Éthique, protection des données et anonymisation pour la data (Licence)': ['sklearn'],
+  'Deep learning et IA générative appliqués (BUT)': ['mlp', 'tfidf'],
+  'Statistiques et machine learning pour les décisions métier (Bachelor)': ['stats', 'kmeans'],
+  'Gouvernance des données et conformité RGPD en entreprise (Bachelor)': ['jupyter'],
   'Les données et leur traitement': ['pandas', 'plot'],
   'Protéger ses comptes et ses appareils': ['bcrypt'],
   'Git, DevOps et intégration continue': ['git'],
@@ -144,7 +158,6 @@ const MAP = {
   'Supervision réseau et gestion des incidents (BUT)': ['authlog'],
   'Sauvegarde, supervision et continuité de service (BTS)': ['authlog', 'sha256'],
   'Analyse forensique et gestion de crise (Master)': ['sha256', 'authlog'],
-  'Mots de passe, gestionnaire et passkeys': ['bcrypt'],
   'Authentification et contrôle d\'accès (Licence)': ['bcrypt', 'jwt'],
   'Analyse de données avec Python : pandas et visualisation': ['pandas', 'plot', 'jupyter'],
   'Python pour traiter des fichiers de données (BTS)': ['pandas', 'jupyter'],
