@@ -1572,6 +1572,8 @@ function createApp(opts = {}) {
 
   /* ───── Site ───── */
   app.use('/api', (req, res) => res.status(404).json({ error: 'Introuvable.' }));
+  // Liens directs vers la fenêtre de connexion / d'inscription (à partager, à mettre sur une affiche…).
+  app.get(['/connexion', '/inscription'], (req, res) => res.set('Cache-Control', 'no-cache').sendFile(path.join(__dirname, 'public', 'index.html')));
   app.use(express.static(path.join(__dirname, 'public'), {
     setHeaders: (res, file) => res.set('Cache-Control', /[\\/](fonts|vendor|img|data)[\\/]/.test(file) ? 'public, max-age=604800' : 'no-cache')
   }));
