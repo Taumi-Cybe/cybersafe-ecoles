@@ -407,6 +407,7 @@ function createApp(opts = {}) {
       db.prepare('DELETE FROM class_modules WHERE class_id=?').run(c.id);
       db.prepare('DELETE FROM class_teachers WHERE class_id=?').run(c.id);
       require('./chat').purgeClass(db, uploadDir, c.id);
+      db.prepare('DELETE FROM project_runs WHERE class_id=?').run(c.id);
       db.prepare('DELETE FROM assignments WHERE class_id=?').run(c.id);
       db.prepare('UPDATE users SET class_id=NULL WHERE class_id=?').run(c.id); db.prepare('DELETE FROM classes WHERE id=?').run(c.id);
     })();
@@ -941,6 +942,37 @@ function createApp(opts = {}) {
     const c = staffClass(req, req.query.class_id);
     if (!c) return res.status(400).json({ error: 'Choisissez une de vos classes.' });
     res.json(require('./missions').forClass(c));
+  });
+  // Projets de soutenance : un projet d'équipe par formation, lancé pour une classe en un clic (un devoir par jalon + la soutenance).
+  const PJ = require('./projects');
+  const runOf = (cid, pid) => db.prepare('SELECT * FROM project_runs WHERE class_id=? AND project_id=?').get(cid, pid);
+  app.get('/api/projects', auth(['admin', 'teacher']), gate, (req, res) => {
+    const c = staffClass(req, req.query.class_id);
+    if (!c) return res.status(400).json({ error: 'Choisissez une de vos classes.' });
+    res.json(PJ.forClass(c).map(p => { const r = runOf(c.id, p.id); return { ...p, run: r ? { start_at: r.start_at, created_at: r.created_at } : null }; }));
+  });
+  app.post('/api/projects/launch', auth(['admin', 'teacher']), gate, (req, res) => {
+    const b = req.body || {}, c = staffClass(req, b.class_id), p = PJ.byId.get(String(b.project_id || ''));
+    if (!c) return res.status(400).json({ error: 'Choisissez une de vos classes.' });
+    if (!p || !PJ.forClass(c).some(x => x.id === p.id)) return res.status(400).json({ error: 'Ce projet ne correspond pas à la formation de cette classe.' });
+    if (runOf(c.id, p.id)) return res.status(409).json({ error: 'Ce projet est déjà lancé pour cette classe.' });
+    const start = Date.parse(b.start_at || '') || Date.now();
+    const at = w => { const d = new Date(start + w * 7 * 864e5); d.setHours(18, 0, 0, 0); return d.toISOString(); };
+    const ins = db.prepare('INSERT INTO assignments (school_id,class_id,author_id,title,instructions,kind,ref,due_at,max_score) VALUES (?,?,?,?,?,?,?,?,?)');
+    const ids = db.transaction(() => {
+      const out = p.milestones.map((m, i) => Number(ins.run(req.user.school_id, c.id, req.user.id, `Projet · Jalon ${i + 1}/${p.milestones.length} · ${m.title}`.slice(0, 120), PJ.jalonInstructions(p, m, i), 'file', null, at(m.week), m.points).lastInsertRowid));
+      out.push(Number(ins.run(req.user.school_id, c.id, req.user.id, `Projet · Soutenance · ${p.title}`.slice(0, 120), PJ.defenseInstructions(p), 'file', null, at(p.duration + 1), 4).lastInsertRowid));
+      db.prepare('INSERT INTO project_runs (school_id,class_id,project_id,author_id,start_at,assignment_ids,created_at) VALUES (?,?,?,?,?,?,?)')
+        .run(req.user.school_id, c.id, p.id, req.user.id, new Date(start).toISOString(), JSON.stringify(out), new Date().toISOString());
+      return out;
+    })();
+    res.json({ ok: true, assignments: ids.length });
+  });
+  // Élève : les projets lancés pour sa classe, avec le cahier des charges.
+  app.get('/api/projects/mine', auth(['student']), gate, (req, res) => {
+    const u = db.prepare('SELECT class_id FROM users WHERE id=?').get(req.user.id);
+    const runs = u?.class_id ? db.prepare('SELECT * FROM project_runs WHERE class_id=? ORDER BY id DESC').all(u.class_id) : [];
+    res.json(runs.filter(r => PJ.byId.has(r.project_id)).map(r => ({ ...PJ.pub(PJ.byId.get(r.project_id)), start_at: r.start_at })));
   });
   app.post('/api/assignments', auth(['admin', 'teacher']), gate, (req, res) => {
     const b = req.body || {}, c = staffClass(req, b.class_id);

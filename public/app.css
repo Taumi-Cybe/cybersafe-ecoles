@@ -462,3 +462,25 @@ button.todo:hover{background:var(--h-soft)}
   .dash-mini{gap:10px;font-size:.85rem}
   .quick .btn{flex:1 1 auto;justify-content:center}
 }
+
+/* Projets de soutenance */
+.pj-top{display:flex;flex-wrap:wrap;justify-content:space-between;gap:16px;align-items:flex-end;margin-bottom:12px}
+.pj-top .field{min-width:220px;margin:0}
+.pj-row{display:grid;grid-template-columns:1fr auto;gap:16px;padding:16px 0;border-top:1px solid var(--line)}
+.pj-row h3{font-size:1.05rem}
+.pj-ctx{margin-top:6px;font-size:.92rem;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.pj-row-a{display:flex;flex-direction:column;gap:8px;align-items:flex-end;justify-content:center}
+.pj-row-a .mini{display:flex;gap:6px;align-items:center;font-size:.85rem;color:var(--mute)}
+.pj-row-a input[type=date]{font:inherit;padding:4px 8px;border:1px solid var(--line);border-radius:8px}
+.pj-card{background:var(--surface);border:1px solid var(--line);border-left:4px solid var(--m5);border-radius:var(--radius);padding:20px;display:grid;gap:12px;margin-bottom:22px}
+.pj-card h3{font-size:1.25rem;margin-top:6px}
+.pj-fig{margin:0}.pj-fig img{width:100%;border-radius:10px;border:1px solid var(--line)}.pj-fig figcaption{font-size:.82rem;color:var(--mute);margin-top:4px}
+.pj-steps{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px}
+.pj-steps li{padding:10px 12px;border-radius:10px;background:var(--bg);display:grid;gap:2px;font-size:.88rem}
+.pj-steps li span{color:var(--mute);font-size:.8rem}
+.pj-steps li.now{background:var(--m5-soft);outline:2px solid var(--m5)}
+.pj-steps li.past{opacity:.6}
+.pj-act{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-start}
+.pj-more summary{cursor:pointer;padding:6px 0;font-weight:500}
+.pj-more ul{margin:6px 0 0;padding-left:20px;font-size:.92rem}
+@media(max-width:700px){.pj-row{grid-template-columns:1fr}.pj-row-a{align-items:flex-start}}

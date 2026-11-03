@@ -1687,3 +1687,36 @@ test('missions professionnelles : adaptées à la formation et données en devoi
     assert.ok(M.forClass({ level: 'lycee' }).length >= 3);
   } finally { ctx.close(); }
 });
+
+test('projets de soutenance : un par formation, lancés en jalons + soutenance', async () => {
+  const PJ = require('../projects'), P = require('../programmes');
+  for (const p of Object.keys(P.TRACKS)) for (const s of Object.keys(P.TRACKS[p])) assert.ok(PJ.forClass({ level: 'superieur', programme: p, specialite: s }).length >= 1, `${p} × ${s}`);
+  for (const p of PJ.PROJECTS) {
+    assert.equal(p.milestones.reduce((a, m) => a + m.points, 0), 16, p.id + ' : jalons sur 16');
+    assert.ok(p.milestones.every(m => m.week <= p.duration), p.id + ' : jalons dans la durée');
+    assert.ok(p.milestones.every((m, i) => PJ.jalonInstructions(p, m, i).length < 4000) && PJ.defenseInstructions(p).length < 4000);
+    assert.ok(require('fs').existsSync(require('path').join(__dirname, '..', 'public', 'projets', p.id + '.pdf')), p.id + ' : cahier des charges PDF');
+  }
+  assert.equal(PJ.forClass({ level: 'lycee' }).length, 0);
+  const ctx = boot();
+  try {
+    const { admin } = await school(ctx, 'pj', 'superieur');
+    const cls = (await admin.post('/api/classes', { name: 'Licence 3 Cyber', level: 'superieur', programme: 'licence', specialite: 'cyber' })).data;
+    const st = (await admin.post('/api/users', { role: 'student', name: 'Awa', email: 'awa', class_id: cls.id })).data;
+    const list = (await admin.get('/api/projects?class_id=' + cls.id)).data;
+    assert.ok(list.length >= 1 && list.every(p => p.specialite === 'cyber' && p.programme === 'licence' && !p.run));
+    const p = list[0];
+    assert.equal((await admin.post('/api/projects/launch', { class_id: cls.id, project_id: 'pj-bts-dev-centre-sante' })).status, 400, 'projet d\'une autre formation');
+    const r = await admin.post('/api/projects/launch', { class_id: cls.id, project_id: p.id, start_at: '2027-01-04T08:00:00.000Z' });
+    assert.equal(r.status, 200); assert.equal(r.data.assignments, p.milestones.length + 1);
+    assert.equal((await admin.post('/api/projects/launch', { class_id: cls.id, project_id: p.id })).status, 409);
+    const s = ctx.client(); await s.post('/api/login', { email: 'awa', password: st.password });
+    const hw = (await s.get('/api/assignments')).data.filter(a => a.title.startsWith('Projet'));
+    assert.equal(hw.length, p.milestones.length + 1);
+    assert.equal(hw.reduce((a, x) => a + x.max_score, 0), 20, 'jalons + soutenance = 20 points');
+    const mine = (await s.get('/api/projects/mine')).data; assert.equal(mine[0].id, p.id); assert.ok(mine[0].pdf && mine[0].context);
+    assert.ok((await admin.get('/api/projects?class_id=' + cls.id)).data.find(x => x.id === p.id).run);
+    assert.equal((await admin.del('/api/classes/' + cls.id)).status, 200);
+    assert.equal(ctx.db.prepare('SELECT COUNT(*) n FROM project_runs').get().n, 0);
+  } finally { ctx.close(); }
+});

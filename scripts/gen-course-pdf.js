@@ -213,7 +213,7 @@ function footer(doc, course, color) {
     doc.save();
     doc.moveTo(M, y).lineTo(A4.w - M, y).strokeColor(LINE).lineWidth(0.8).stroke();
     doc.font('R').fontSize(8).fillColor(MUTE);
-    doc.text('CyberSafe Écoles · Fiche de cours', M, y + 7, { width: CW / 2, lineBreak: false });
+    doc.text(course.client ? 'CyberSafe Écoles · Cahier des charges' : 'CyberSafe Écoles · Fiche de cours', M, y + 7, { width: CW / 2, lineBreak: false });
     doc.text(`${i + 1} / ${range.count}`, M + CW / 2, y + 7, { width: CW / 2, align: 'right', lineBreak: false });
     doc.restore(); doc.page.margins.bottom = bottom;
   }
@@ -330,6 +330,56 @@ function buildCourse(course) {
 }
 
 // ── Génération de tous les cours ──
+// ── Cahiers des charges des projets de soutenance (public/projets/<id>.pdf) ──
+function bullets(doc, list, color) {
+  for (const t of list) {
+    doc.font('R').fontSize(10.5);
+    const h = doc.heightOfString(t, { width: CW - 16, lineGap: 3 }); need(doc, h + 4);
+    const y = doc.y; doc.save().circle(M + 4, y + 6, 2.2).fill(color).restore();
+    doc.x = M + 14; doc.y = y; inlineRuns(doc, t, { size: 10.5 }); doc.y += 3; doc.x = M;
+  }
+}
+function section(doc, title, color) { need(doc, 70); doc.y += 10; doc.font('B').fontSize(14).fillColor(color).text(title, M, doc.y, { width: CW }); doc.y += 5; }
+function buildProject(p) {
+  const color = { cyber: MC.m5, iadata: MC.m1, dev: MC.m3 }[p.specialite] || MC.m2;
+  const LVL = { bts: 'BTS (Bac+2)', licence: 'Licence (Bac+3)', but: 'BUT (Bac+3)', bachelor: 'Bachelor (Bac+3)', master: 'Master (Bac+5)' }[p.programme];
+  const SP = { cyber: 'Cybersécurité', iadata: 'IA & Data', dev: 'Développement & vibe coding' }[p.specialite];
+  const doc = newDoc(); doc.addPage();
+  doc.rect(0, 0, A4.w, 10).fill(color);
+  doc.font('B').fontSize(10).fillColor(color).text(`PROJET DE SOUTENANCE  ·  ${LVL.toUpperCase()}  ·  ${SP.toUpperCase()}`, M, 54);
+  doc.font('B').fontSize(22).fillColor(INK).text(p.title, M, doc.y + 6, { width: CW, lineGap: 1 });
+  doc.font('R').fontSize(11).fillColor(MUTE).text(`Cahier des charges  ·  Client : ${p.client}  ·  ${p.duration} semaines  ·  ${p.team}`, M, doc.y + 8, { width: CW });
+  doc.y += 8;
+  section(doc, '1. Contexte', color); markdown(doc, p.context);
+  section(doc, '2. L\'existant', color); bullets(doc, p.existing, color);
+  if (p.figure && fs.existsSync(path.join(FIG, p.figure + '.svg'))) { doc.y += 4; drawSchema(doc, { type: 'img', src: p.figure + '.svg' }); }
+  section(doc, '3. Ce que le client attend', color); bullets(doc, p.requirements, color);
+  section(doc, '4. Contraintes', color); bullets(doc, p.constraints, color);
+  section(doc, '5. Environnement de travail', color); bullets(doc, p.lab, color);
+  section(doc, '6. Organisation de l\'équipe', color); bullets(doc, p.roles, color);
+  section(doc, '7. Jalons et livrables', color);
+  p.milestones.forEach((m, i) => {
+    need(doc, 60); doc.y += 4;
+    doc.font('B').fontSize(11.5).fillColor(INK).text(`Jalon ${i + 1} · fin de semaine ${m.week} · ${m.title}  (${m.points} pts)`, M, doc.y, { width: CW }); doc.y += 3;
+    bullets(doc, m.deliverables, color);
+  });
+  section(doc, '8. Soutenance', color);
+  markdown(doc, `**${p.defense.minutes} minutes** de présentation par toute l'équipe, puis **${p.defense.questions} minutes** de questions du jury.`);
+  bullets(doc, p.defense.plan, color);
+  doc.y += 4; doc.font('B').fontSize(11).fillColor(INK).text('Exemples de questions du jury', M, doc.y); doc.y += 3; bullets(doc, p.defense.jury, color);
+  section(doc, '9. Évaluation (sur 20)', color);
+  bullets(doc, [...p.milestones.map((m, i) => `Jalon ${i + 1} · ${m.title} : **${m.points} pts**`), `Soutenance : **4 pts**`], color);
+  doc.y += 6; tipBox(doc, 'Règles', 'Travail en équipe, chaque membre doit pouvoir expliquer tout le projet. Toute la partie technique se fait en laboratoire : aucune action sur un système réel sans autorisation écrite. Les sources et outils d\'IA utilisés sont cités.', color);
+  footer(doc, p, color);
+  return doc;
+}
+function writeProjects() {
+  const PJ = require('../projects'), dir = path.join(__dirname, '..', 'public', 'projets');
+  fs.mkdirSync(dir, { recursive: true });
+  return Promise.all(PJ.PROJECTS.map(p => new Promise(res => { const d = buildProject(p), st = fs.createWriteStream(path.join(dir, p.id + '.pdf')); d.pipe(st); d.end(); st.on('finish', res); })))
+    .then(() => { const keep = new Set(PJ.PROJECTS.map(p => p.id + '.pdf')); for (const f of fs.readdirSync(dir)) if (!keep.has(f)) fs.unlinkSync(path.join(dir, f)); console.log(`${PJ.PROJECTS.length} cahiers des charges de projet écrits dans public/projets/`); });
+}
+
 const manifest = {};
 let done = 0;
 const tasks = content.map(course => new Promise(resolve => {
@@ -345,4 +395,4 @@ Promise.all(tasks).then(() => {
   // Supprime les fiches de cours qui n'existent plus (cours renommés ou regroupés).
   const keep = new Set(Object.values(manifest)); for (const f of fs.readdirSync(OUT)) if (f.endsWith('.pdf') && !keep.has(f)) fs.unlinkSync(path.join(OUT, f));
   console.log(`${done} fiches de cours PDF écrites dans public/fiches/`);
-});
+}).then(writeProjects);
