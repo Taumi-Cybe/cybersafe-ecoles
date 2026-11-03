@@ -74,15 +74,16 @@
   }
   function dashHTML(d) {
     if (!d.length) return '<div class="empty">Aucune classe pour le moment.</div>';
-    return d.map(c => `<section class="card"><div class="class-head"><h3>${esc(c.name)} <span class="tag">${LV[c.level] || ''}</span></h3>
-        <a class="btn secondary sm" href="/api/report/class/${c.id}.pdf" download>${icon('download', 15)} Relevés de la classe (PDF)</a></div>
-      <div class="class-sum"><span>Avancement <b>${c.completion}%</b></span><span>Score moyen <b>${c.avgScore ?? '–'}${c.avgScore !== null ? '%' : ''}</b></span><span>Moyenne générale <b>${c.average == null ? '–' : String(c.average).replace('.', ',') + ' / 20'}</b></span><span>${c.students.length} élève${c.students.length > 1 ? 's' : ''}</span></div>
+    const open = d.length === 1;
+    return d.map(c => `<details class="card dash-cls"${open ? ' open' : ''}><summary class="class-head"><h3>${icon('chevron-right', 18, 2)}${esc(c.name)} <span class="tag">${LV[c.level] || ''}</span></h3>
+        <span class="dash-mini"><span>${c.students.length} élève${c.students.length > 1 ? 's' : ''}</span><span>Avancement <b>${c.completion}%</b></span><span>Score <b>${c.avgScore == null ? '–' : c.avgScore + '%'}</b></span><span>Moyenne <b>${c.average == null ? '–' : String(c.average).replace('.', ',')}</b></span></span></summary>
+        <div class="right"><a class="btn secondary sm" href="/api/report/class/${c.id}.pdf" download>${icon('download', 15)} Relevés de la classe (PDF)</a></div>
       <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Élève</th><th>Cours terminés</th><th>Score cours</th><th>Quiz final</th><th>CTF</th><th>Devoirs /20</th><th>Moyenne /20</th><th><span class="sr-only">Mot de passe</span></th></tr></thead><tbody>${c.students.map(s => `<tr><td>${esc(s.name)}</td>
         <td><div class="prog-cell"><div class="meter"><i style="width:${s.modulesTotal ? 100 * s.modulesDone / s.modulesTotal : 0}%"></i></div><span>${s.modulesDone}/${s.modulesTotal}</span></div></td>
         <td><span class="pill ${scoreClass(s.avgScore)}">${s.avgScore === null ? '–' : s.avgScore + '%'}</span></td>
         <td><span class="pill ${scoreClass(s.exam ?? null)}">${s.exam == null ? '–' : s.exam + '%'}</span></td><td>${s.ctf ? `<b>${s.ctf}</b> pts` : '<span class="mute">–</span>'}</td>
         <td>${s.homework == null ? '<span class="mute">–</span>' : String(s.homework).replace('.', ',')}</td><td><b>${s.average == null ? '–' : String(s.average).replace('.', ',')}</b></td>
-        <td class="right nowrap"><button class="mini-btn" data-rsx="${s.id}" data-name="${esc(s.name)}" title="Réinitialiser le mot de passe de ${esc(s.name)}">${icon('key-round', 14, 2)} Mot de passe</button></td></tr>`).join('') || '<tr><td colspan="8" class="mute">Aucun élève dans cette classe</td></tr>'}</tbody></table></div></section>`).join('');
+        <td class="right nowrap"><button class="mini-btn" data-rsx="${s.id}" data-name="${esc(s.name)}" title="Réinitialiser le mot de passe de ${esc(s.name)}">${icon('key-round', 14, 2)} Mot de passe</button></td></tr>`).join('') || '<tr><td colspan="8" class="mute">Aucun élève dans cette classe</td></tr>'}</tbody></table></div></details>`).join('');
   }
   // Réinitialise le mot de passe d'un élève (direction ou enseignant de la classe) et affiche l'identifiant provisoire.
   function wireDashReset(pane) {
@@ -104,19 +105,45 @@
 
   /* ── Espace établissement ── */
   let tab = 'follow';
-  const TABS = [['follow', 'Suivi'], ['classes', 'Classes'], ['accounts', 'Comptes'], ['courses', 'Cours'], ['homework', 'Devoirs'], ['labs', 'TP'], ['rendus', 'Rendus et notes'], ['messages', 'Messages'], ['reports', 'Bulletins'], ['billing', 'Facturation']];
+  // Navigation courte : quelques grandes rubriques, et leurs pages en second niveau (boutons sous les onglets).
+  // [clé, libellé, icône, [[page, libellé], …]] — une rubrique d'une seule page n'affiche pas de second niveau.
+  const ADMIN_NAV = [
+    ['home', 'Accueil', 'house', [['follow', 'Suivi']]],
+    ['school', 'Classes et comptes', 'users', [['classes', 'Classes'], ['accounts', 'Comptes']]],
+    ['teach', 'Pédagogie', 'graduation-cap', [['courses', 'Cours'], ['homework', 'Devoirs'], ['labs', 'TP']]],
+    ['notes', 'Notes', 'pen-line', [['rendus', 'À corriger'], ['book', 'Carnet de notes'], ['reports', 'Bulletins']]],
+    ['messages', 'Messages', 'message-circle', [['messages', 'Messages']]],
+    ['billing', 'Abonnement', 'receipt', [['billing', 'Facturation']]]];
+  const TEACH_NAV = [
+    ['home', 'Accueil', 'house', [['follow', 'Suivi']]],
+    ['teach', 'Pédagogie', 'graduation-cap', [['courses', 'Mes cours'], ['homework', 'Devoirs'], ['labs', 'TP']]],
+    ['notes', 'Notes', 'pen-line', [['rendus', 'À corriger'], ['book', 'Carnet de notes'], ['reports', 'Bulletins']]],
+    ['messages', 'Messages', 'message-circle', [['messages', 'Messages']]]];
+  const groupOf = (nav, page) => nav.find(g => g[3].some(p => p[0] === page)) || nav[0];
+  const lastPage = {};   // dernière page ouverte dans chaque rubrique
+  // Onglets de rubrique + second niveau. go(page) ouvre une page ; locked(page) grise une rubrique.
+  function navHTML(nav, page, locked = () => false) {
+    const g = groupOf(nav, page); lastPage[g[0]] = page;
+    const badge = k => k === 'messages' ? ' data-chat-tab' : k === 'notes' ? ' data-rendus-tab' : '';
+    return `<nav class="atabs gtabs" role="tablist" aria-label="Rubriques">${nav.map(([k, v, ic, pages]) => `<button role="tab" data-g="${k}" data-page="${lastPage[k] || pages[0][0]}" aria-selected="${k === g[0]}" ${locked(k) ? 'disabled' : ''}${badge(k)}>${icon(ic, 17, 2)}<span>${v}</span></button>`).join('')}</nav>
+      ${g[3].length > 1 ? `<div class="seg subnav" role="tablist" aria-label="${esc(g[1])}">${g[3].map(([k, v]) => `<button role="tab" data-page="${k}" aria-selected="${k === page}">${v}</button>`).join('')}</div>` : ''}`;
+  }
+  const wireNav = go => app.querySelectorAll('[data-page]').forEach(b => b.onclick = () => go(b.dataset.page));
+  // Compteur « à corriger » sur la rubrique Notes.
+  const rendusBadge = () => Rendus.count().then(n => { const b = app.querySelector('[data-rendus-tab]'); if (!b) return; b.querySelector('.tab-n')?.remove(); if (n) b.insertAdjacentHTML('beforeend', ` <span class="tab-n">${n}</span>`); }).catch(() => {});
 
   async function adminView(want, notice) {
-    if (want) tab = want;
+    if (want) tab = want === 'notes' ? 'rendus' : want;
     const bill = await api('/api/billing');
     if (!bill.allowed && tab !== 'billing') tab = 'billing';
     app.innerHTML = `<div class="container stack"><div class="page-title"><h1>Espace établissement</h1><p class="mute">${esc(me.school || '')}</p></div>
-      <div class="atabs" role="tablist" aria-label="Sections">${TABS.map(([k, v]) => `<button role="tab" data-tab="${k}" aria-selected="${k === tab}" ${!bill.allowed && k !== 'billing' ? 'disabled' : ''}${k === 'messages' ? ' data-chat-tab' : ''}>${v}</button>`).join('')}</div>
-      ${banner(bill)}${notice ? `<div class="notice warn" role="alert">${esc(notice)}</div>` : ''}<div id="pane" class="stack"></div></div>`;
-    app.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => adminView(b.dataset.tab));
-    if (bill.allowed) Chat.badge();
+      ${navHTML(ADMIN_NAV, tab, k => !bill.allowed && k !== 'billing')}
+      ${tab === 'follow' || tab === 'billing' || bill.state !== 'trial' ? banner(bill) : ''}${notice ? `<div class="notice warn" role="alert">${esc(notice)}</div>` : ''}<div id="pane" class="stack"></div></div>`;
+    wireNav(adminView);
+    if (bill.allowed) { Chat.badge(); rendusBadge(); }
     const pane = $('#pane');
-    ({ follow: followPane, classes: classesPane, accounts: accountsPane, courses: p => Staff.coursesPane(p), homework: p => Staff.homeworkPane(p), labs: p => Labs.teacherPane(p, () => api('/api/classes')), rendus: p => Rendus.pane(p), messages: p => Chat.pane(p), reports: p => Staff.reportsPane(p, true), billing: billingPane })[tab](pane, bill);
+    ({ follow: p => followPane(p, true), classes: classesPane, accounts: accountsPane, courses: p => Staff.coursesPane(p), homework: p => Staff.homeworkPane(p), labs: p => Labs.teacherPane(p, () => api('/api/classes')),
+      rendus: p => Rendus.pane(p, 'inbox'), book: p => Rendus.pane(p, 'book'), messages: p => Chat.pane(p), reports: p => Staff.reportsPane(p, true), billing: billingPane })[tab](pane, bill);
   }
 
   function banner(b) {
@@ -126,9 +153,28 @@
     return '';
   }
 
-  async function followPane(pane) {
-    const d = await api('/api/dashboard');
-    pane.innerHTML = metrics(d) + `<div class="toolbar"><h2>Résultats par classe</h2><button class="btn secondary sm" id="exp" ${d.length ? '' : 'disabled'}>${icon('download', 16)} Exporter (CSV)</button></div>` + dashHTML(d);
+  // Accueil : ce qui demande une action (à corriger, messages, réglages manquants), puis les résultats par classe.
+  async function followPane(pane, isAdmin) {
+    const [d, todo, unread, users, classes] = await Promise.all([api('/api/dashboard'), Rendus.count().catch(() => 0), api('/api/chat/unread').then(r => r.unread).catch(() => 0),
+      isAdmin ? api('/api/users') : [], isAdmin ? api('/api/classes') : []]);
+    const go = isAdmin ? adminView : teacherView;
+    const noClass = users.filter(u => u.role === 'student' && !u.class_id).length;
+    const noSpec = classes.filter(c => c.level === 'superieur' && !c.specialite).length;
+    const noTeacher = classes.filter(c => !(c.teacher_ids || []).length).length;
+    const acts = [
+      todo && ['rendus', 'inbox', `${todo} rendu${todo > 1 ? 's' : ''} à corriger`, 'm4'],
+      unread && ['messages', 'message-circle', `${unread} message${unread > 1 ? 's' : ''} non lu${unread > 1 ? 's' : ''}`, 'm1'],
+      noClass && ['accounts', 'users', `${noClass} élève${noClass > 1 ? 's' : ''} sans classe : ${noClass > 1 ? 'ils ne voient' : 'il ne voit'} aucun cours`, 'm5'],
+      noSpec && ['classes', 'compass', `${noSpec} classe${noSpec > 1 ? 's' : ''} sans formation choisie`, 'm5'],
+      noTeacher && ['classes', 'graduation-cap', `${noTeacher} classe${noTeacher > 1 ? 's' : ''} sans enseignant`, 'm2']].filter(Boolean);
+    const quick = isAdmin ? [['accounts', 'user-plus', 'Ajouter des élèves'], ['homework', 'clock', 'Donner un devoir'], ['reports', 'file-text', 'Préparer les bulletins']]
+      : [['homework', 'clock', 'Donner un devoir'], ['rendus', 'inbox', 'Corriger les rendus'], ['messages', 'message-circle', 'Écrire à une classe']];
+    pane.innerHTML = `<section class="todo-row">${acts.length ? acts.map(([pg, ic, t, h]) => `<button class="todo" data-go="${pg}" style="--h:var(--${h});--h-soft:var(--${h}-soft);--h-ink:var(--${h}-ink)">${icon(ic, 18, 2)}<span>${esc(t)}</span>${icon('arrow-right', 16, 2)}</button>`).join('')
+        : `<div class="todo ok">${icon('check', 18, 2)}<span>Rien d'urgent : tout est à jour.</span></div>`}</section>
+      <div class="quick">${quick.map(([pg, ic, t]) => `<button class="btn secondary sm" data-go="${pg}">${icon(ic, 16, 2)} ${t}</button>`).join('')}</div>
+      ${d.length ? metrics(d) : ''}<div class="toolbar"><h2>Résultats par classe</h2><button class="btn secondary sm" id="exp" ${d.length ? '' : 'disabled'}>${icon('download', 16)} Exporter (CSV)</button></div>
+      ${d.length ? dashHTML(d) : isAdmin ? '<div class="empty">Aucune classe pour le moment. Commencez par <b>Classes et comptes</b>.</div>' : Staff.NO_CLASS()}`;
+    pane.querySelectorAll('[data-go]').forEach(b => b.onclick = () => go(b.dataset.go));
     $('#exp').onclick = () => exportResults(d); wireDashReset(pane);
   }
 
@@ -431,24 +477,13 @@
   /* ── Espace enseignant ── */
   let ttab = 'follow';
   async function teacherView(want) {
-    if (want) ttab = want;
-    const T = [['follow', 'Suivi'], ['rendus', 'Rendus et notes'], ['courses', 'Mes cours'], ['homework', 'Devoirs'], ['labs', 'TP'], ['messages', 'Messages'], ['reports', 'Bulletins']];
-    app.innerHTML = `<div class="container stack"><div class="page-title"><h1>Espace enseignant</h1><p class="mute">Suivez vos classes, donnez des devoirs, rédigez les appréciations.</p></div>
-      <div class="atabs" role="tablist">${T.map(([k, v]) => `<button role="tab" data-tt="${k}" aria-selected="${k === ttab}"${k === 'messages' ? ' data-chat-tab' : ''}>${v}</button>`).join('')}</div><div id="pane" class="stack"></div></div>`;
-    app.querySelectorAll('[data-tt]').forEach(b => b.onclick = () => teacherView(b.dataset.tt));
-    Rendus.count().then(n => { const b = app.querySelector('[data-tt="rendus"]'); if (b && n) b.insertAdjacentHTML('beforeend', ` <span class="tab-n">${n}</span>`); }).catch(() => {});
+    if (want) ttab = want === 'notes' ? 'rendus' : want;
+    app.innerHTML = `<div class="container stack"><div class="page-title"><h1>Espace enseignant</h1><p class="mute">Vos classes, vos devoirs et vos corrections.</p></div>
+      ${navHTML(TEACH_NAV, ttab)}<div id="pane" class="stack"></div></div>`;
+    wireNav(teacherView); Chat.badge(); rendusBadge();
     const pane = $('#pane');
-    if (ttab === 'homework') return Staff.homeworkPane(pane);
-    if (ttab === 'courses') return Staff.coursesPane(pane);
-    if (ttab === 'labs') return Labs.teacherPane(pane, () => api('/api/classes'));
-    Chat.badge();
-    if (ttab === 'rendus') return Rendus.pane(pane);
-    if (ttab === 'messages') return Chat.pane(pane);
-    if (ttab === 'reports') return Staff.reportsPane(pane, false);
-    const d = await api('/api/dashboard');
-    if (!d.length) { pane.innerHTML = Staff.NO_CLASS(); return; }
-    pane.innerHTML = `${metrics(d)}<div class="toolbar"><h2>Résultats par classe</h2><button class="btn secondary sm" id="exp" ${d.length ? '' : 'disabled'}>${icon('download', 16)} Exporter (CSV)</button></div>${dashHTML(d)}`;
-    $('#exp').onclick = () => exportResults(d); wireDashReset(pane);
+    return ({ follow: p => followPane(p, false), courses: p => Staff.coursesPane(p), homework: p => Staff.homeworkPane(p), labs: p => Labs.teacherPane(p, () => api('/api/classes')),
+      rendus: p => Rendus.pane(p, 'inbox'), book: p => Rendus.pane(p, 'book'), messages: p => Chat.pane(p), reports: p => Staff.reportsPane(p, false) })[ttab](pane);
   }
 
   window.adminGo = t => adminView(t);

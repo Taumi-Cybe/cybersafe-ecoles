@@ -26,18 +26,26 @@
     U().setLevel(mods[0]?.level || 'lycee');
     const level = mods[0]?.level, first = (me.name || '').split(' ')[0];
     app.innerHTML = `<div class="campus"><div class="container"><div class="cp-head"><div><span class="tag">${U().LVN[level] || 'Sans classe'}</span>${me.parcours && me.parcours.label ? ` <span class="tag parcours-tag">${icon('compass', 13, 2)} Parcours ${esc(me.parcours.label)}</span>` : ''}<h1>Bonjour ${esc(first)}</h1></div></div>
-      <nav class="ctabs" role="tablist" aria-label="Espace élève">${TABS.map(([k, v, ic]) => `<button role="tab" data-tab="${k}" aria-selected="${k === tab}"${k === 'messages' ? ' data-chat-tab' : ''}>${icon(ic, 17, 2)}<span>${v}</span></button>`).join('')}</nav>
+      <nav class="ctabs" role="tablist" aria-label="Espace élève">${TABS.filter(([k]) => mods.length || k === 'home' || k === 'messages').map(([k, v, ic]) => `<button role="tab" data-tab="${k}" aria-selected="${k === tab}"${k === 'messages' ? ' data-chat-tab' : ''}>${icon(ic, 17, 2)}<span>${v}</span></button>`).join('')}</nav>
       <div id="cpane" class="cpane"></div></div></div>`;
     $$('.ctabs button').forEach(b => b.onclick = () => { tab = b.dataset.tab; if (tab === 'courses') openGroup = null; $$('.ctabs button').forEach(x => x.setAttribute('aria-selected', x === b)); show(); });
     Chat.badge();
-    if (!mods.length && tab !== 'messages') {
-      const noSpec = me.school_type === 'superieur' && me.class_id && !(me.parcours && me.parcours.specialite);
-      $('#cpane').innerHTML = `<div class="empty">${noSpec ? 'Ta classe n\'a pas encore de formation (Cybersécurité, IA & Data ou Développement & vibe coding). Demande à ton établissement de la choisir : tes cours apparaîtront ici.' : 'Ton compte n\'est pas encore rattaché à une classe. Demande à ton établissement de t\'y ajouter.'}</div>`; return;
-    }
     show();
+  }
+  // Compte sans cours : pas encore de classe, ou classe du supérieur sans formation. On explique quoi faire,
+  // et l'élève peut écrire directement à son établissement depuis Messages.
+  function noCourses(pane) {
+    const noSpec = me.school_type === 'superieur' && me.class_id && !(me.parcours && me.parcours.specialite);
+    pane.innerHTML = `<div class="card gate nocls"><span class="gate-ic">${icon(noSpec ? 'compass' : 'users', 26, 2)}</span>
+      <h2>${noSpec ? 'Ta formation n\'est pas encore choisie' : 'Tu n\'es pas encore dans une classe'}</h2>
+      <p class="mute">${noSpec ? 'Ta classe existe, mais l\'établissement n\'a pas encore indiqué sa formation (Cybersécurité, IA & Data ou Développement & vibe coding). Dès que c\'est fait, tes cours, TP et devoirs apparaissent ici.'
+        : 'Ton compte est bien créé, mais l\'établissement ne l\'a pas encore rattaché à une classe. Dès que c\'est fait, tes cours, TP et devoirs apparaissent ici.'}</p>
+      <button class="btn" id="askschool">${icon('message-circle', 17, 2)} Écrire à mon établissement</button></div>`;
+    pane.querySelector('#askschool').onclick = () => { tab = 'messages'; $$('.ctabs button').forEach(x => x.setAttribute('aria-selected', x.dataset.tab === 'messages')); show(); };
   }
   async function show() {
     const pane = $('#cpane'); pane.innerHTML = '<div class="loading" aria-busy="true"></div>';
+    if (!mods.length && tab !== 'messages') return noCourses(pane);
     try { await ({ home: homePane, courses: coursesPane, homework: homeworkPane, grades: gradesPane, play: playPane, labs: p => Labs.studentPane(p), messages: p => Chat.pane(p) })[tab](pane); }
     catch (x) { if (!x.handled) pane.innerHTML = `<div class="empty">${esc(x.message)}</div>`; }
   }
