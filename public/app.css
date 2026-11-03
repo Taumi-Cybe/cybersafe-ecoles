@@ -417,3 +417,11 @@ select.need{border-color:var(--bad,#d93025);box-shadow:0 0 0 1px var(--bad,#d930
   .ch-msg{max-width:88%}
   .ch-x{opacity:1}
 }
+
+/* Missions professionnelles (formulaire de devoir) */
+.mis-card{border:1px solid var(--line);border-left:4px solid var(--m2);border-radius:var(--radius);padding:14px 16px;background:var(--m2-soft);display:grid;gap:10px;margin-bottom:14px}
+.mis-client{font-weight:500}
+.mis-cols{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.mis-cols ul{margin:4px 0 0;padding-left:18px;font-size:.9rem}
+.mis-cols li span{color:var(--m2-ink);font-weight:600;white-space:nowrap}
+@media(max-width:640px){.mis-cols{grid-template-columns:1fr}}

@@ -936,6 +936,12 @@ function createApp(opts = {}) {
       return { ...assignmentOut(a), students: st.length, done: st.filter(x => x.done).length, late: st.filter(x => x.status === 'late').length, graded };
     }));
   });
+  // Missions professionnelles adaptées à une classe (niveau, filière et spécialité), à donner en devoir « travail à rendre ».
+  app.get('/api/missions', auth(['admin', 'teacher']), gate, (req, res) => {
+    const c = staffClass(req, req.query.class_id);
+    if (!c) return res.status(400).json({ error: 'Choisissez une de vos classes.' });
+    res.json(require('./missions').forClass(c));
+  });
   app.post('/api/assignments', auth(['admin', 'teacher']), gate, (req, res) => {
     const b = req.body || {}, c = staffClass(req, b.class_id);
     if (!c) return res.status(400).json({ error: 'Choisissez une de vos classes.' });

@@ -127,10 +127,11 @@ function drawSchema(doc, schema) {
   const vw = m ? +m[1] : 900, vh = m ? +m[2] : 400;
   const w = Math.min(CW, vw), h = w * vh / vw;
   // Retire les attributs width/height du <svg> racine : sinon svg-to-pdfkit ignore l'échelle demandée.
-  svg = svg.replace(/(<svg[^>]*?)\s(?:width|height)="[\d.]+"/g, '$1');
+  svg = svg.replace(/<svg\b[^>]*>/, tag => tag.replace(/\s(?:width|height)="[\d.]+(?:pt|px)?"/g, ''));
   need(doc, h + 14);
-  try { SVGtoPDF(doc, svg, M + (CW - w) / 2, doc.y + 4, { width: w, height: h }); } catch {}
-  doc.y += h + 14; doc.x = M;
+  const y0 = doc.y;   // svg-to-pdfkit peut déplacer doc.y en dessinant du texte : on repart de la position mémorisée
+  try { SVGtoPDF(doc, svg, M + (CW - w) / 2, y0 + 4, { width: w, height: h }); } catch {}
+  doc.y = y0 + h + 14; doc.x = M;
 }
 
 // Encadré « À retenir » / légende.
