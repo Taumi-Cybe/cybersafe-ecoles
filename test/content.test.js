@@ -24,10 +24,10 @@ test('niveaux : aucun cours partagé entre lycée et supérieur', () => {
   assert.ok(content.every(m => ['lycee', 'superieur'].includes(m.level)));
 });
 
-test('12 cours au lycée, 118 au supérieur', () => {
+test('12 cours au lycée, 126 au supérieur', () => {
   const n = l => content.filter(m => m.level === l).length;
   assert.equal(n('lycee'), 12);
-  assert.equal(n('superieur'), 118);
+  assert.equal(n('superieur'), 126);
 });
 
 test('la page d\'accueil affiche la liste de cours à jour (node scripts/gen-sample.js)', () => {
@@ -169,5 +169,23 @@ test('TP (labs) : définis, défensifs, corrigés non vides, questions auto-corr
     // la vue élève ne contient jamais la correction ni les réponses
     const sv = labs.publicView(l, false);
     assert.ok(!('correction' in sv) && sv.questions.every(q => !('answer' in q) && !('solution' in q)), l.id + ' : fuite de correction côté élève');
+  }
+});
+
+test('socle des formations : réseau, infrastructure et RGPD en cyber ; frontend et backend en dev ; stats, données et ML en IA & Data', () => {
+  const P = require('../programmes');
+  const cat = new Map(content.filter(m => m.level === 'superieur').map(m => [m.title, m.category]));
+  const has = (list, cats) => list.some(t => cats.includes(cat.get(t)));
+  for (const p of P.IDS) {
+    const T = P.TRACKS[p];
+    assert.ok(has(T.cyber, ['Réseaux', 'Infrastructure']), `${p} cyber : réseau`);
+    assert.ok(has(T.cyber, ['Infrastructure', 'Systèmes']), `${p} cyber : infrastructure ou systèmes`);
+    assert.ok(has(T.cyber, ['Gouvernance']), `${p} cyber : RGPD / gouvernance`);
+    assert.ok(has(T.dev, ['Frontend', 'Développement web']), `${p} dev : frontend`);
+    assert.ok(has(T.dev, ['Backend']), `${p} dev : backend`);
+    assert.ok(has(T.iadata, ['Analyse de données']), `${p} data : statistiques / analyse`);
+    assert.ok(has(T.iadata, ['Données']), `${p} data : bases de données`);
+    assert.ok(has(T.iadata, ['Machine learning', 'Intelligence artificielle', 'IA générative']), `${p} data : apprentissage automatique`);
+    assert.ok(!T.cyber.some(t => cat.get(t) === 'Sensibilisation' && !/Piloter/.test(t)), `${p} cyber : pas de sensibilisation débutant`);
   }
 });

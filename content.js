@@ -314,12 +314,17 @@ function lycee(list) {
     ...require('./courses-lycee-2').map(build)
   ];
 }
-const sensib = module.exports.map(m => ({ ...m, category: 'Sensibilisation', duration: m.duration || 15 }));
+// Supérieur : les modules de sensibilisation de niveau débutant ne font plus partie des formations (remplacés par
+// des cours de métier : RGPD, infrastructure, systèmes, réseau). Seul le pilotage de la sensibilisation en entreprise reste.
+const RETIRED = new Set(['Mots de passe, gestionnaire et passkeys', 'Hygiène numérique de l\'étudiant', 'Ingénierie sociale et fausses offres',
+  'Vie privée, IA et identité pro', 'Phishing ciblant les universités', 'Stage, alternance et données de l\'entreprise']);
+const sensib = module.exports.filter(m => !(m.level === 'superieur' && RETIRED.has(m.title))).map(m => ({ ...m, category: 'Sensibilisation', duration: m.duration || 15 }));
 module.exports = require('./content-captures').apply([
   ...lycee([...require('./courses-lycee'), ...sensib.filter(m => m.level === 'lycee')].map(build)),
   ...[...require('./courses-superieur'), ...sensib.filter(m => m.level === 'superieur'),
     ...require('./courses-superieur-2'), ...require('./courses-superieur-3'), ...require('./courses-dev-ia'), ...require('./courses-filieres'),
     ...require('./courses-parcours-bts'), ...require('./courses-parcours-licence'), ...require('./courses-parcours-but'),
     ...require('./courses-parcours-bachelor'), ...require('./courses-parcours-master'),
-    ...require('./courses-parcours-2a'), ...require('./courses-parcours-2b'), ...require('./courses-parcours-2c')].map(build)
+    ...require('./courses-parcours-2a'), ...require('./courses-parcours-2b'), ...require('./courses-parcours-2c'),
+    ...require('./courses-parcours-3a'), ...require('./courses-parcours-3b')].map(build)
 ]);

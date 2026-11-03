@@ -283,7 +283,7 @@ module.exports = [
     ['Visibilité accessible aux classes filles mais pas à l\'extérieur ?', ['public', 'protected', 'private'], 1, 'Symbole # en UML.']
   ] },
 
-{ level: 'superieur', category: 'Développement web', duration: 80, icon: '🐘', title: 'Application de gestion avec PHP et MySQL (BTS SLAM)',
+{ level: 'superieur', category: 'Backend', duration: 80, icon: '🐘', title: 'Application de gestion avec PHP et MySQL (BTS SLAM)',
   summary: 'Construire une application web de gestion complète : architecture MVC, accès à la base avec PDO, formulaires, authentification et sécurité.',
   intro: "C'est le cœur de l'option SLAM : une **application de gestion** web, avec une base de données, des formulaires, des comptes utilisateurs. Ce cours vous guide de la structure du projet (**MVC**) jusqu'à la sécurité (requêtes préparées, mots de passe hachés, protection CSRF), sur un exemple fil rouge : la gestion des stages d'un lycée.",
   objectives: ["Organiser une application en **MVC**", "Accéder à MySQL avec **PDO** et des **requêtes préparées**", "Gérer **formulaires**, **validation** et **sessions**", "Sécuriser : **hachage** des mots de passe, échappement, **CSRF**, droits"],
