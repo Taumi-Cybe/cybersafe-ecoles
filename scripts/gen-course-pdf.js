@@ -118,6 +118,8 @@ function codeBlock(doc, code) {
 }
 
 // Rend un schéma (image figée ou schéma structuré) centré, à la bonne échelle.
+// Polices des illustrations : chasse fixe (terminaux) en DejaVu Sans Mono (flèches, cadres, ✔ ✖), le reste en Lexend.
+const FONTCB = (family, bold) => /mono|consolas|courier/i.test(family || '') ? 'M' : bold ? 'B' : 'R';
 function drawSchema(doc, schema) {
   let svg = null;
   if (schema.type === 'img') { const f = path.join(FIG, path.basename(schema.src)); if (fs.existsSync(f)) svg = fs.readFileSync(f, 'utf8'); }
@@ -130,7 +132,7 @@ function drawSchema(doc, schema) {
   svg = svg.replace(/<svg\b[^>]*>/, tag => tag.replace(/\s(?:width|height)="[\d.]+(?:pt|px)?"/g, ''));
   need(doc, h + 14);
   const y0 = doc.y;   // svg-to-pdfkit peut déplacer doc.y en dessinant du texte : on repart de la position mémorisée
-  try { SVGtoPDF(doc, svg, M + (CW - w) / 2, y0 + 4, { width: w, height: h }); } catch {}
+  try { SVGtoPDF(doc, svg, M + (CW - w) / 2, y0 + 4, { width: w, height: h, fontCallback: FONTCB }); } catch {}
   doc.y = y0 + h + 14; doc.x = M;
 }
 
@@ -206,12 +208,14 @@ function footer(doc, course, color) {
   for (let i = 0; i < range.count; i++) {
     doc.switchToPage(range.start + i);
     const y = A4.h - 40;
+    // Le pied de page est sous la marge basse : sans marge à 0, PDFKit croit déborder et ajoute une page blanche à chaque page.
+    const bottom = doc.page.margins.bottom; doc.page.margins.bottom = 0;
     doc.save();
     doc.moveTo(M, y).lineTo(A4.w - M, y).strokeColor(LINE).lineWidth(0.8).stroke();
     doc.font('R').fontSize(8).fillColor(MUTE);
     doc.text('CyberSafe Écoles · Fiche de cours', M, y + 7, { width: CW / 2, lineBreak: false });
     doc.text(`${i + 1} / ${range.count}`, M + CW / 2, y + 7, { width: CW / 2, align: 'right', lineBreak: false });
-    doc.restore();
+    doc.restore(); doc.page.margins.bottom = bottom;
   }
 }
 
@@ -267,13 +271,40 @@ function buildCourse(course) {
   for (const st of course.steps) {
     if (st.kind) continue;   // on saute intro, exercices et défis interactifs
     n++;
-    need(doc, 60);
+    // Un titre ne reste jamais seul en bas de page : il part avec le début de son texte (ou de son illustration).
+    doc.font('R').fontSize(10.5);
+    const first = String(st.text || '').split(/\n{2,}/)[0].replace(/\*\*|`/g, '');
+    need(doc, 40 + Math.min(doc.heightOfString(first, { width: CW, lineGap: 3 }), 140) + (st.schema && !st.text ? 160 : 0));
     doc.y += 6;
     doc.font('B').fontSize(13.5).fillColor(color).text(`${n}. ${st.title}`, M, doc.y, { width: CW });
     doc.y += 4;
     if (st.text) markdown(doc, st.text);
     if (st.schema) drawSchema(doc, st.schema);
     if (st.tip) tipBox(doc, 'À retenir', String(st.tip).replace(/\*\*|`/g, ''), color);
+  }
+
+  // ── Exercices, puis corrigés sur une page à part (pour s'entraîner avant de regarder les réponses) ──
+  const ex = (course.steps.find(s => s.kind === 'exercises') || {}).items || [];
+  if (ex.length) {
+    doc.addPage();
+    doc.font('B').fontSize(16).fillColor(INK).text('Exercices', M, doc.y); doc.y += 2;
+    doc.font('R').fontSize(10).fillColor(MUTE).text('Faites-les sans regarder le cours, puis comparez avec les corrigés en fin de fiche.', M, doc.y, { width: CW }); doc.y += 8;
+    ex.forEach((e, i) => {
+      need(doc, 70); doc.y += 6;
+      doc.font('B').fontSize(11.5).fillColor(color).text(`Exercice ${i + 1}${e.kind === 'case' && e.title ? ' · ' + e.title : ''}`, M, doc.y, { width: CW }); doc.y += 3;
+      if (e.kind === 'case' && e.context) tipBox(doc, 'Situation', String(e.context).replace(/\*\*|`/g, ''), MUTE);
+      markdown(doc, e.q);
+      if (e.kind === 'choice' && e.options) markdown(doc, e.options.map((o, k) => `${String.fromCharCode(97 + k)}) ${o}`).join('\n'));
+      if (e.hint) { doc.font('R').fontSize(9.5).fillColor(MUTE).text('Indice : ' + String(e.hint).replace(/\*\*|`/g, ''), M, doc.y, { width: CW }); doc.y += 4; }
+    });
+    doc.addPage();
+    doc.font('B').fontSize(16).fillColor(INK).text('Corrigés', M, doc.y); doc.y += 8;
+    ex.forEach((e, i) => {
+      const ans = e.kind === 'choice' && e.options ? `Réponse ${String.fromCharCode(97 + e.answer)}) ${e.options[e.answer]}. ` : (e.kind === 'num' || e.kind === 'text') && e.answer != null ? `Réponse : ${e.answer}. ` : '';
+      need(doc, 50); doc.y += 4;
+      doc.font('B').fontSize(11).fillColor(color).text(`Exercice ${i + 1}`, M, doc.y, { width: CW }); doc.y += 2;
+      markdown(doc, ans + (e.solution || ''));
+    });
   }
 
   // ── Mots-clés ──
@@ -311,5 +342,7 @@ const tasks = content.map(course => new Promise(resolve => {
 }));
 Promise.all(tasks).then(() => {
   fs.writeFileSync(path.join(OUT, 'manifest.json'), JSON.stringify(manifest, null, 0));
+  // Supprime les fiches de cours qui n'existent plus (cours renommés ou regroupés).
+  const keep = new Set(Object.values(manifest)); for (const f of fs.readdirSync(OUT)) if (f.endsWith('.pdf') && !keep.has(f)) fs.unlinkSync(path.join(OUT, f));
   console.log(`${done} fiches de cours PDF écrites dans public/fiches/`);
 });
