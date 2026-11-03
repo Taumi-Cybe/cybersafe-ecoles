@@ -189,3 +189,13 @@ test('socle des formations : réseau, infrastructure et RGPD en cyber ; frontend
     assert.ok(!T.cyber.some(t => cat.get(t) === 'Sensibilisation' && !/Piloter/.test(t)), `${p} cyber : pas de sensibilisation débutant`);
   }
 });
+
+test('fiches PDF : au moins 10 pages, aucune fiche orpheline', () => {
+  const fs = require('fs'), path = require('path'), dir = path.join(__dirname, '..', 'public', 'fiches');
+  const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
+  assert.equal(Object.keys(manifest).length, content.length, 'une fiche par cours');
+  for (const [title, file] of Object.entries(manifest)) {
+    const pages = (fs.readFileSync(path.join(dir, file), 'latin1').match(/\/Type \/Page\b(?!s)/g) || []).length;
+    assert.ok(pages >= 10, `${title} : ${pages} pages`);
+  }
+});
