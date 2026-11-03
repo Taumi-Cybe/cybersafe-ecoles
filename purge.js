@@ -37,6 +37,7 @@ function deleteSchool(db, schoolId, { uploadDir } = {}) {
     db.prepare(`DELETE FROM class_modules WHERE class_id IN (SELECT id FROM classes WHERE school_id=?) OR module_id IN (${mods})`).run(sid, sid);
     db.prepare(`DELETE FROM exercise_responses WHERE user_id IN (${users}) OR module_id IN (${mods})`).run(sid, sid);
     db.prepare(`DELETE FROM submissions WHERE assignment_id IN (SELECT id FROM assignments WHERE school_id=?) OR user_id IN (${users})`).run(sid, sid);
+    db.prepare('DELETE FROM project_runs WHERE school_id=?').run(sid);
     db.prepare('DELETE FROM assignments WHERE school_id=?').run(sid);
     db.prepare(`DELETE FROM progress WHERE user_id IN (${users}) OR module_id IN (${mods})`).run(sid, sid);
     db.prepare(`DELETE FROM questions WHERE module_id IN (${mods})`).run(sid);

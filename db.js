@@ -147,7 +147,11 @@ function open(file) {
   if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true });
   const raw = new DatabaseSync(file);
   raw.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA synchronous = NORMAL;');
-  raw.exec(SCHEMA + require('./chat').SCHEMA);
+  raw.exec(SCHEMA + require('./chat').SCHEMA + `
+CREATE TABLE IF NOT EXISTS project_runs (
+  id INTEGER PRIMARY KEY, school_id INTEGER NOT NULL, class_id INTEGER NOT NULL, project_id TEXT NOT NULL,
+  author_id INTEGER, start_at TEXT NOT NULL, assignment_ids TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE(class_id, project_id)
+);`);
   for (const [table, col, ddl] of MIGRATIONS) {
     if (!raw.prepare(`PRAGMA table_info(${table})`).all().some(c => c.name === col)) raw.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${ddl}`);
   }

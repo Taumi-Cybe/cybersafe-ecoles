@@ -165,8 +165,21 @@
     const r = await fetch(`/api/assignments/${id}/upload`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'X-File-Name': encodeURIComponent(file.name) }, body: file });
     const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || 'Dépôt impossible.'); return d;
   }
+  // Projet de soutenance : le cahier des charges et le calendrier des jalons, en tête des devoirs.
+  function projectCard(p) {
+    const due = w => { const d = new Date(Date.parse(p.start_at) + w * 7 * DAY); d.setHours(18, 0, 0, 0); return d; };
+    const steps = [...p.milestones.map((m, i) => ({ t: `Jalon ${i + 1} · ${m.title}`, d: due(m.week), pts: m.points })), { t: 'Soutenance devant le jury', d: due(p.duration + 1), pts: 4 }];
+    const next = steps.find(x => x.d > Date.now());
+    return `<section class="pj-card"><div class="pj-h"><span class="tag">${icon('flag', 13, 2)} Projet de soutenance · ${p.duration} semaines · ${esc(p.team)}</span>
+        <h3>${esc(p.title)}</h3><p class="mute">Client : ${esc(p.client)}</p></div>
+      <p>${esc(p.context)}</p>
+      ${p.figure ? `<details class="pj-more"><summary>Schéma de l'existant chez le client</summary><figure class="pj-fig"><img src="${p.figure}" alt="Schéma de l'existant chez le client" loading="lazy"><figcaption>Votre point de départ : la cible, c'est à votre équipe de la concevoir.</figcaption></figure></details>` : ''}
+      <ol class="pj-steps">${steps.map(x => `<li class="${x === next ? 'now' : x.d < Date.now() ? 'past' : ''}"><b>${esc(x.t)}</b><span>${x.d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' })} · ${x.pts} pts</span></li>`).join('')}</ol>
+      <div class="pj-act"><a class="btn sm" href="${p.pdf}" target="_blank" rel="noopener">${icon('file-text', 16, 2)} Cahier des charges (PDF)</a>
+        <details class="pj-more"><summary>Ce que le client attend</summary><ul>${p.requirements.map(r => `<li>${esc(r)}</li>`).join('')}</ul></details></div></section>`;
+  }
   async function homeworkPane(pane) {
-    const hw = await api('/api/assignments');
+    const [hw, projects] = await Promise.all([api('/api/assignments'), api('/api/projects/mine').catch(() => [])]);
     const todo = hw.filter(a => !a.done && !a.submitted).sort((a, b) => a.due_at.localeCompare(b.due_at));
     const done = hw.filter(a => a.done || a.submitted).sort((a, b) => b.due_at.localeCompare(a.due_at));
     const fileLink = (a, f) => `<a class="rendu-file" href="/api/assignments/${a.id}/file/${me.id}" download>${icon('file-text', 16, 2)} ${esc(f.name)} <small>${fmtSize(f.size)}</small></a>`;
@@ -195,7 +208,7 @@
       ${ACTIVITY[a.kind] && !a.done ? `<button class="btn sm act-btn" data-act="${a.kind}" data-ref="${esc(a.ref || '')}">${ACTIVITY[a.kind]} ${icon('arrow-right', 16, 2)}</button>` : ''}
       ${ACTIVITY[a.kind] && a.done ? `<p class="hw-act-done">${icon('check', 15, 2)} Activité terminée.</p>` : ''}
       ${rendu(a)}</article>`;
-    pane.innerHTML = `<div class="toolbar"><h2>Devoirs</h2></div>${hw.length ? '' : '<div class="empty">Aucun devoir pour le moment.</div>'}
+    pane.innerHTML = `${projects.map(projectCard).join('')}<div class="toolbar"><h2>Devoirs</h2></div>${hw.length ? '' : '<div class="empty">Aucun devoir pour le moment.</div>'}
       ${todo.length ? `<h3 class="sec-t">À faire (${todo.length})</h3><div class="hw-list">${todo.map(item).join('')}</div>` : ''}
       ${done.length ? `<h3 class="sec-t">Rendus (${done.length})</h3><div class="hw-list">${done.map(item).join('')}</div>` : ''}`;
     $$('.act-btn').forEach(b => b.onclick = () => {

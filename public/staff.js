@@ -15,11 +15,37 @@
       <p class="note">Vous pouvez dès maintenant préparer vos propres cours, y compris à partir d'un PDF, dans l'onglet <b>Mes cours</b>.</p></div>`;
 
   /* ═════════ Devoirs ═════════ */
+  // Projets de soutenance : choisir la classe, lire le cahier des charges, lancer (jalons + soutenance créés en devoirs).
+  async function projectsBox(box, classes, done) {
+    const sup = classes.filter(c => c.level === 'superieur');
+    if (!sup.length) { box.remove(); return; }
+    let cid = String(sup[0].id);
+    const draw = async () => {
+      const list = await api('/api/projects?class_id=' + cid).catch(() => []);
+      const next = new Date(Date.now() + 7 * DAY); next.setDate(next.getDate() + ((8 - next.getDay()) % 7)); // lundi suivant
+      box.innerHTML = `<div class="pj-top"><div><h2>Projet de soutenance</h2><p class="mute">Un vrai projet d'équipe sur plusieurs semaines : cahier des charges client, jalons notés, soutenance devant un jury.</p></div>
+          ${UI().sel('pjc', 'class_id', sup.map(c => `<option value="${c.id}" ${String(c.id) === cid ? 'selected' : ''}>${esc(c.name)}</option>`).join(''), 'Classe')}</div>
+        ${!list.length ? '<div class="empty">Aucun projet pour cette classe : choisissez d\'abord sa formation (Cybersécurité, IA & Data ou Développement) dans Classes et comptes.</div>'
+          : list.map(p => `<article class="pj-row"><div class="pj-row-t"><h3>${esc(p.title)}</h3><p class="mute">${esc(p.client)} · ${p.duration} semaines · ${esc(p.team)} · ${p.milestones.length} jalons + soutenance</p>
+              <p class="pj-ctx">${esc(p.context)}</p></div>
+            <div class="pj-row-a"><a class="btn secondary sm" href="${p.pdf}" target="_blank" rel="noopener">${icon('file-text', 16, 2)} Cahier des charges</a>
+              ${p.run ? `<span class="badge done">${icon('check', 13, 2)} Lancé le ${new Date(p.run.created_at).toLocaleDateString('fr-FR')}</span>`
+                : `<label class="mini">Début <input type="date" data-start="${p.id}" value="${next.toISOString().slice(0, 10)}"></label><button class="btn sm" data-launch="${p.id}">${icon('flag', 16, 2)} Lancer le projet</button>`}</div></article>`).join('')}`;
+      box.querySelector('#pjc').onchange = e => { cid = e.target.value; draw(); };
+      box.querySelectorAll('[data-launch]').forEach(b => b.onclick = async () => {
+        const p = list.find(x => x.id === b.dataset.launch), start = box.querySelector(`[data-start="${p.id}"]`).value;
+        if (!await UI().confirmBox('Lancer le projet', `${p.milestones.length + 1} devoirs vont être créés pour la classe : un par jalon, puis la soutenance, avec leurs dates limites à partir du ${new Date(start).toLocaleDateString('fr-FR')}. Les étudiants verront le cahier des charges dans leurs devoirs.`, 'Lancer')) return;
+        try { await api('/api/projects/launch', 'POST', { class_id: cid, project_id: p.id, start_at: new Date(start + 'T08:00').toISOString() }); UI().toast('Projet lancé : jalons et soutenance ajoutés aux devoirs.'); done(); }
+        catch (x) { if (!x.handled) UI().toast(x.message); }
+      });
+    };
+    await draw();
+  }
   async function homeworkPane(pane) {
     const [classes, list] = await Promise.all([api('/api/classes'), api('/api/assignments')]);
     if (!classes.length) { pane.innerHTML = NO_CLASS(); return; }
     const due = new Date(Date.now() + 7 * DAY); due.setHours(18, 0, 0, 0);
-    pane.innerHTML = `<form class="card" id="hf"><h2>Nouveau devoir</h2><div class="grid2 tight">
+    pane.innerHTML = `<section class="card pj-staff" id="pjs"></section><form class="card" id="hf"><h2>Nouveau devoir</h2><div class="grid2 tight">
         ${UI().sel('hc', 'class_id', classes.map(c => `<option value="${c.id}" data-level="${c.level}">${esc(c.name)} (${LV[c.level] || ''})</option>`).join(''), 'Classe')}
         ${UI().sel('hk', 'kind', `<option value="mission">Mission professionnelle (cas réel, fichier à rendre)</option>` + Object.entries(KIND).map(([k, v]) => `<option value="${k}">${v}</option>`).join(''), 'Type de devoir')}</div>
         <div class="field" id="hrefw"><label for="hr" id="hrl">Activité</label><select id="hr" name="ref"></select></div><div id="hmis" class="mis-card" hidden></div>
@@ -35,6 +61,7 @@
           <td>${a.graded}/${a.students}<br><small class="mute">sur ${f20(a.max_score)}</small></td>
           <td class="right nowrap"><button class="btn secondary sm" data-see="${a.id}">Corriger</button> <button class="btn secondary sm" data-del="${a.id}" aria-label="Supprimer ${esc(a.title)}">${icon('trash-2', 15)}</button></td></tr>`).join('')}</tbody></table></div>`
         : '<div class="empty">Aucun devoir pour le moment.</div>'}</section>`;
+    projectsBox(pane.querySelector('#pjs'), classes, () => homeworkPane(pane));
     const f = pane.querySelector('#hf'), hc = f.querySelector('#hc'), hk = f.querySelector('#hk'), hr = f.querySelector('#hr'), ht = f.querySelector('#ht');
     const cache = {};
     let autoTitle = true; ht.oninput = () => { autoTitle = !ht.value; };
