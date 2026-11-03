@@ -425,3 +425,40 @@ select.need{border-color:var(--bad,#d93025);box-shadow:0 0 0 1px var(--bad,#d930
 .mis-cols ul{margin:4px 0 0;padding-left:18px;font-size:.9rem}
 .mis-cols li span{color:var(--m2-ink);font-weight:600;white-space:nowrap}
 @media(max-width:640px){.mis-cols{grid-template-columns:1fr}}
+
+/* Navigation par rubriques (direction, enseignant) */
+.gtabs button{display:inline-flex;align-items:center;gap:8px}
+.gtabs .ic{opacity:.8}
+.subnav{margin-top:4px}
+.subnav button{padding:7px 14px}
+@media(max-width:700px){.gtabs button span{display:none}.gtabs button[aria-selected="true"] span{display:inline}.gtabs button{padding:12px}}
+/* Accueil : à faire et raccourcis */
+.todo-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px}
+.todo{display:flex;align-items:center;gap:12px;padding:14px 16px;border-radius:var(--radius);border:1px solid var(--line);background:var(--surface);font:500 .95rem var(--font);color:var(--ink);text-align:left;cursor:pointer;border-left:4px solid var(--h,var(--m3))}
+.todo>.ic:first-child{color:var(--h-ink,var(--m3-ink))}
+.todo span{flex:1}
+.todo>.ic:last-child{color:var(--mute)}
+button.todo:hover{background:var(--h-soft)}
+.todo.ok{cursor:default;--h:var(--m3);color:var(--m3-ink)}
+.quick{display:flex;flex-wrap:wrap;gap:8px}
+/* Résultats par classe repliables */
+.dash-cls>summary{list-style:none;cursor:pointer;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px}
+.dash-cls>summary::-webkit-details-marker{display:none}
+.dash-cls>summary h3{display:flex;align-items:center;gap:6px}
+.dash-cls>summary h3 .ic{transition:transform .15s}
+.dash-cls[open]>summary h3 .ic{transform:rotate(90deg)}
+.dash-mini{display:flex;flex-wrap:wrap;gap:16px;color:var(--mute);font-size:.9rem}
+.dash-mini b{color:var(--ink)}
+.dash-cls[open]>summary{margin-bottom:12px}
+.nocls .btn{display:inline-flex;align-items:center;gap:8px;margin-top:6px}
+.dash-cls>summary.class-head{margin:0}
+.dash-cls[open]>summary.class-head{margin-bottom:12px}
+.subnav button{white-space:nowrap}
+.subnav button[aria-selected="true"]{background:var(--ink);color:#fff}
+@media(max-width:700px){
+  .metrics{grid-template-columns:1fr 1fr!important;gap:10px}
+  .metric{padding:14px 16px}
+  .dash-cls>summary .tag{display:none}
+  .dash-mini{gap:10px;font-size:.85rem}
+  .quick .btn{flex:1 1 auto;justify-content:center}
+}

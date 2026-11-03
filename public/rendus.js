@@ -21,8 +21,10 @@
 
   // Deux vues : les rendus reçus (à corriger) et le carnet de notes (saisie manuelle pour toute la classe).
   let mode = 'inbox';
-  async function pane(el) {
-    el.innerHTML = `<div class="seg" role="tablist" aria-label="Rendus et notes">
+  // fixed : « inbox » ou « book » imposé par la navigation (rubrique Notes) ; sinon, bascule interne.
+  async function pane(el, fixed) {
+    if (fixed) { mode = fixed; el.innerHTML = '<div id="rdsub" class="stack"></div>'; }
+    else el.innerHTML = `<div class="seg" role="tablist" aria-label="Rendus et notes">
         <button role="tab" data-m="inbox" aria-selected="${mode === 'inbox'}">${icon('inbox', 16, 2)} Rendus reçus</button>
         <button role="tab" data-m="book" aria-selected="${mode === 'book'}">${icon('pen-line', 16, 2)} Carnet de notes</button></div><div id="rdsub" class="stack"></div>`;
     el.querySelectorAll('[data-m]').forEach(b => b.onclick = () => { mode = b.dataset.m; pane(el); });
@@ -42,7 +44,7 @@
   function draw(el) {
     const all = data.items, todo = all.filter(i => !i.grade).length, late = all.filter(i => i.late_ms && !i.grade).length;
     const list = filtered();
-    const badge = document.querySelector('[data-tt="rendus"]');   // compteur de l'onglet enseignant
+    const badge = document.querySelector('[data-rendus-tab]');   // compteur de la rubrique Notes
     if (badge) { badge.querySelector('.tab-n')?.remove(); if (todo) badge.insertAdjacentHTML('beforeend', ` <span class="tab-n">${todo}</span>`); }
     const chip = (k, v, label, n) => `<button class="chip-btn" data-f="${k}" data-v="${v}" aria-pressed="${state[k] === v}">${label}${n != null ? ` <small>${n}</small>` : ''}</button>`;
     const groups = []; list.forEach(it => { const k = dayKey(it.submitted_at), g = groups.at(-1); if (g && g.k === k) g.items.push(it); else groups.push({ k, items: [it] }); });
