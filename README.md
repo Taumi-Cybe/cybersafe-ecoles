@@ -6,7 +6,7 @@ Plateforme de formation à la cybersécurité, à l'IA & Data et au développeme
 - **Cours structurés** : introduction (objectifs, prérequis, plan), pages d'explication illustrées de **schémas** (couches, échanges client-serveur, zones de sécurité, tableaux, arbres, cycles), **exercices corrigés**, puis quiz noté.
 - **Défis interactifs** dans les cours : repérer les pièges d'un message, classer des cartes, remettre des étapes dans l'ordre, labo de mots de passe.
 - **Quiz final** par niveau (10 questions tirées au sort, jeton signé anti-triche, meilleur score conservé).
-- **Mini-CTF** : 6 énigmes par niveau (crypto, encodage, web, OSINT, logs, injection SQL, hachage), indices payants, points et rang dans la classe, boîte à outils intégrée (Base64, hexadécimal, César, SHA-256).
+- **Mini-CTF** : plus de 60 défis défensifs (tronc commun + Cybersécurité, Développement, IA & Data ; niveaux Facile, Intermédiaire, Avancé) : analyse de journaux, réseau, web, code, données personnelles, IA. Indices payants, points, rang dans la classe, boîte à outils intégrée.
 - **Espace étudiant** : accueil, cours (filtres par domaine), devoirs, notes, défis, documentation (fiches mémo + glossaire).
 - **Devoirs** : l'enseignant donne un cours à terminer, le quiz final, un défi CTF ou une réponse écrite, avec date limite et barème ; statut automatique, note et commentaire de l'enseignant.
 - **Bulletins PDF** : notes sur 20, moyennes (cours, devoirs, quiz final, CTF), appréciation de la période, signature de la direction ; par étudiant ou par classe entière.
@@ -103,7 +103,7 @@ Lancement commercial (statut, Stripe en test, pilote, prospection) : **[LANCEMEN
 | `Dockerfile`, `docker-compose*.yml`, `deploy/`, `render.yaml`, `fly.toml`, `railway.json`, `.github/` | hébergement et intégration continue |
 | `db.js` | SQLite, migrations, sauvegardes |
 | `content.js`, `courses-lycee.js`, `courses-superieur.js` | cours, défis interactifs et quiz |
-| `ctf.js` | énigmes CTF (drapeaux côté serveur uniquement) |
+| `ctf.js`, `ctf-sup.js` | défis CTF par formation (solutions côté serveur uniquement, vérifiées par `test/ctf.test.js`) |
 | `report.js` | notes, moyennes, évolution, statut des devoirs, bulletins PDF |
 | `content-extra/` | compléments de cours (pages et exercices), fusionnés par titre de module |
 | `public/` | site ; `campus.js` (espace étudiant), `play.js` (défis, quiz final, CTF), `admin.js` + `staff.js` (établissement, enseignants) |

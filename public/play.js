@@ -263,19 +263,34 @@
   }
 
   /* ═════════ Mini-CTF ═════════ */
-  const CAT_ICON = { Crypto: 'key-round', Cryptographie: 'key-round', Encodage: 'layers', Web: 'globe', OSINT: 'search', Phishing: 'fishing-hook', Logs: 'scroll-text', 'Métadonnées': 'camera', 'Réseau': 'globe', Forensique: 'search' };
+  const CAT_ICON = { Crypto: 'key-round', Cryptographie: 'key-round', Encodage: 'layers', Web: 'globe', OSINT: 'search', Phishing: 'fishing-hook', Logs: 'scroll-text', 'Métadonnées': 'camera', 'Réseau': 'globe', Forensique: 'search',
+    'Mots de passe': 'key-round', Conformité: 'scroll-text', IA: 'sparkles', Code: 'code', Gouvernance: 'scroll-text', Systèmes: 'terminal', 'Gestion des vulnérabilités': 'shield-check', 'Données personnelles': 'lock', Détection: 'search', 'Machine learning': 'sparkles', Données: 'layers' };
+  const DIFF = ['Facile', 'Intermédiaire', 'Avancé'];
+  const ctfFilter = { show: 'todo', cat: '' };
   function ctfHeader(d) {
     return `<div class="ctf-head"><div><span class="kicker">Mini-CTF · ${U().LVN[d.level] || ''}</span><h2>Capture the Flag</h2>
-      <p class="mute">Trouve le drapeau caché dans chaque énigme. Format : <code>CS{...}</code>. Tout est fictif et se résout dans ton navigateur, avec la boîte à outils.</p></div>
-      <div class="ctf-score"><b>${d.points}</b><span>/ ${d.max} pts</span>${d.rank ? `<small>${d.rank}${d.rank === 1 ? 'er' : 'e'} sur ${d.size} dans ta classe</small>` : ''}</div></div>`;
+      <p class="mute">Analyse des traces, du code ou des données pour trouver le drapeau <code>CS{...}</code> ou la réponse demandée. Tout est fictif et se résout dans ton navigateur, avec la boîte à outils.</p></div>
+      <div class="ctf-score"><b>${d.points}</b><span>/ ${d.goal || d.max} pts${d.goal && d.goal < d.max ? ' (objectif)' : ''}</span>${d.rank ? `<small>${d.rank}${d.rank === 1 ? 'er' : 'e'} sur ${d.size} dans ta classe</small>` : ''}</div></div>`;
   }
   async function ctfList(el) {
     const d = await api('/api/ctf');
     if (!d.level) { el.innerHTML = '<div class="empty">Ton compte n\'est rattaché à aucune classe.</div>'; return; }
-    el.innerHTML = ctfHeader(d) + `<div class="ctf-grid">${d.challenges.map(c => `<button class="ctf-card ${c.solved ? 'solved' : ''}" data-id="${c.id}">
+    // Beaucoup de défis : filtre simple (à faire / résolus / tous + thème), regroupés par difficulté.
+    const cats = [...new Set(d.challenges.map(c => c.category))].sort((a, b) => a.localeCompare(b, 'fr'));
+    if (ctfFilter.cat && !cats.includes(ctfFilter.cat)) ctfFilter.cat = '';
+    const solvedN = d.challenges.filter(c => c.solved).length;
+    const shown = d.challenges.filter(c => (ctfFilter.show === 'all' || (ctfFilter.show === 'done') === !!c.solved) && (!ctfFilter.cat || c.category === ctfFilter.cat));
+    const card = c => `<button class="ctf-card ${c.solved ? 'solved' : ''}" data-id="${c.id}">
         <span class="ctf-cat">${icon(CAT_ICON[c.category] || 'flag', 15, 2)} ${esc(c.category)}</span><h3>${esc(c.title)}</h3>
-        <span class="ctf-pts">${c.solved ? `${icon('check', 15, 2.4)} ${c.earned} pts` : `${c.worth} pts`}</span></button>`).join('')}</div>`;
+        <span class="ctf-pts">${c.solved ? `${icon('check', 15, 2.4)} ${c.earned} pts` : `${c.worth} pts`}</span></button>`;
+    el.innerHTML = ctfHeader(d) + `<div class="ctf-filters"><div class="seg" role="tablist" aria-label="Afficher">
+        ${[['todo', `À faire (${d.challenges.length - solvedN})`], ['done', `Résolus (${solvedN})`], ['all', 'Tous']].map(([k, l]) => `<button role="tab" data-show="${k}" aria-selected="${ctfFilter.show === k}">${l}</button>`).join('')}</div>
+        <label class="ctf-catsel"><span class="sr">Thème</span><select id="ccat"><option value="">Tous les thèmes</option>${cats.map(c => `<option ${c === ctfFilter.cat ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label></div>
+      ${shown.length ? DIFF.map(lv => { const l = shown.filter(c => c.difficulty === lv); return l.length ? `<h3 class="ctf-lv">${lv} <small>${l.length}</small></h3><div class="ctf-grid">${l.map(card).join('')}</div>` : ''; }).join('')
+        : `<div class="empty">${ctfFilter.show === 'done' ? 'Aucun défi résolu pour l\'instant.' : 'Tous les défis de ce thème sont résolus. Bravo !'}</div>`}`;
     el.querySelectorAll('.ctf-card').forEach(b => b.onclick = () => ctfDetail(el, d.challenges.find(c => c.id === b.dataset.id)));
+    el.querySelectorAll('[data-show]').forEach(b => b.onclick = () => { ctfFilter.show = b.dataset.show; ctfList(el); });
+    el.querySelector('#ccat').onchange = e => { ctfFilter.cat = e.target.value; ctfList(el); };
     el.insertAdjacentHTML('beforeend', platformsPanel(d.level));
   }
   // Plateformes de CTF gratuites, pour continuer à s'entraîner en dehors de la plateforme.
@@ -312,7 +327,7 @@
       <h2>${esc(c.title)}</h2><div class="body">${U().md(c.description)}</div>${dataView(c)}
       <div id="hints">${c.hints.map((h, i) => `<div class="chint">${icon('lightbulb', 16, 2)}<span><b>Indice ${i + 1}.</b> ${esc(h)}</span></div>`).join('')}</div>
       ${c.solved ? `<div class="fb ok">${icon('check', 22, 2.2)}<div><strong>Défi résolu !</strong>${esc(c.lesson || '')}</div></div>` : `
-      <form id="ff" class="flag-form"><label for="flag" class="sr">Drapeau</label><input id="flag" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="${c.id === 's-sqli' ? 'Ta saisie' : 'CS{...}'}"><button class="btn">Valider</button></form>
+      <form id="ff" class="flag-form"><label for="flag" class="sr">Drapeau</label><input id="flag" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="${c.answer === 'text' ? 'Ta réponse' : 'CS{...}'}"><button class="btn">Valider</button></form>
       <div id="ffb" aria-live="polite"></div>
       ${c.hints_used < c.hints_total ? `<button class="mini-btn" id="hint">${icon('lightbulb', 14)} Indice (−20 % des points)</button>` : ''}`}</div>
       ${toolbox()}`;
@@ -327,7 +342,7 @@
       try {
         const r = await api(`/api/ctf/${c.id}/flag`, 'POST', { flag: v });
         if (r.correct) { c.solved = true; c.earned = r.points; c.lesson = r.lesson; ctfDetail(el, c); if (!U().reduceMotion()) U().confetti(); }
-        else { el.querySelector('#ffb').innerHTML = fbHTML(false, 'Ce n\'est pas le bon drapeau.', ' Vérifie l\'orthographe et le format, ou prends un indice.'); el.querySelector('#flag').select(); }
+        else { el.querySelector('#ffb').innerHTML = fbHTML(false, 'Ce n\'est pas la bonne réponse.', ' Vérifie l\'orthographe et le format, ou prends un indice.'); el.querySelector('#flag').select(); }
       } catch (x) { if (!x.handled) el.querySelector('#ffb').innerHTML = fbHTML(false, x.message, ''); }
     };
     wireToolbox(el);
@@ -338,12 +353,14 @@
   const fromB64 = s => { s = s.trim().replace(/-/g, '+').replace(/_/g, '/').replace(/\s+/g, ''); while (s.length % 4) s += '='; return utf8(Uint8Array.from(atob(s), c => c.charCodeAt(0))); };
   const toB64 = s => btoa(String.fromCharCode(...new TextEncoder().encode(s)));
   const fromHex = s => { const h = s.replace(/[^0-9a-f]/gi, ''); if (h.length % 2) throw new Error(); return utf8(Uint8Array.from(h.match(/../g), x => parseInt(x, 16))); };
+  const fromB32 = s => { const A = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567', c = s.toUpperCase().replace(/[^A-Z2-7]/g, ''); if (!c) throw new Error(); let bits = 0, v = 0; const out = []; for (const ch of c) { v = (v << 5) | A.indexOf(ch); bits += 5; if (bits >= 8) { out.push((v >>> (bits - 8)) & 255); bits -= 8; } } return utf8(Uint8Array.from(out)); };
   const shift = (s, k) => s.replace(/[a-z]/g, c => String.fromCharCode((c.charCodeAt(0) - 97 + k + 260) % 26 + 97)).replace(/[A-Z]/g, c => String.fromCharCode((c.charCodeAt(0) - 65 + k + 260) % 26 + 65));
   async function sha256(s) { const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)); return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join(''); }
   function toolbox() {
     return `<details class="toolbox" open><summary>${icon('wrench', 18, 2)} Boîte à outils</summary>
       <label for="tin" class="sr">Entrée</label><textarea id="tin" rows="3" placeholder="Colle ici le texte à transformer"></textarea>
       <div class="tb-btns"><button class="mini-btn" data-t="b64d">Base64 → texte</button><button class="mini-btn" data-t="b64e">Texte → Base64</button><button class="mini-btn" data-t="hexd">Hex → texte</button>
+        <button class="mini-btn" data-t="url">URL → texte</button><button class="mini-btn" data-t="b32">Base32 → texte</button><button class="mini-btn" data-t="bin">Binaire → texte</button>
         <button class="mini-btn" data-t="sha">SHA-256</button><button class="mini-btn" data-t="rev">Inverser</button>
         <span class="cesar">César <button class="mini-btn" data-k="-1" aria-label="Décalage moins un">−</button><b id="kv">0</b><button class="mini-btn" data-k="1" aria-label="Décalage plus un">+</button></span></div>
       <label for="tout" class="sr">Résultat</label><textarea id="tout" rows="3" readonly placeholder="Résultat"></textarea><div class="tb-err" id="terr" aria-live="polite"></div></details>`;
@@ -357,6 +374,9 @@
         else if (t === 'b64e') tout.value = toB64(v);
         else if (t === 'hexd') tout.value = fromHex(v);
         else if (t === 'rev') tout.value = [...v].reverse().join('');
+        else if (t === 'url') tout.value = decodeURIComponent(v.trim().replace(/\+/g, ' '));
+        else if (t === 'b32') tout.value = fromB32(v);
+        else if (t === 'bin') { const g = v.trim().split(/[^01]+/).filter(Boolean); if (!g.length || g.some(x => x.length !== 8)) throw new Error('Groupes de 8 bits attendus.'); tout.value = utf8(Uint8Array.from(g, x => parseInt(x, 2))); }
         else if (t === 'sha') { if (!crypto.subtle) throw new Error('SHA-256 indisponible dans ce navigateur.'); tout.value = await sha256(v); }
         else if (t === 'cesar') tout.value = shift(v, k);
       } catch (x) { err.textContent = x.message && x.message.length > 3 ? x.message : 'Entrée invalide pour cette transformation.'; }

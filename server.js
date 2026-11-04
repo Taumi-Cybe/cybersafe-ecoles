@@ -711,6 +711,8 @@ function createApp(opts = {}) {
 
   /* ───── Cours et quiz (étudiants) ───── */
   const levelOf = uid => db.prepare('SELECT c.level FROM users u JOIN classes c ON c.id=u.class_id WHERE u.id=?').get(uid)?.level;
+  // Défis CTF proposés à un étudiant : tronc commun + ceux de la formation de sa classe.
+  const ctfListOf = uid => { const c = db.prepare('SELECT c.level, c.specialite FROM users u JOIN classes c ON c.id=u.class_id WHERE u.id=?').get(uid); return c ? ctf.forTrack(c.level, c.specialite) : []; };
   // Filière (programme) de la classe d'un étudiant ; null = pas de filière (catalogue complet).
   const programmeOf = uid => db.prepare('SELECT c.programme p FROM users u JOIN classes c ON c.id=u.class_id WHERE u.id=?').get(uid)?.p || null;
   const inProg = (programmes, programme) => !programme || !programmes || programmes.split(',').includes(programme);
@@ -843,11 +845,11 @@ function createApp(opts = {}) {
   app.get('/api/summary', auth(['student']), gate, (req, res) => {
     const level = levelOf(req.user.id);
     const exam = db.prepare('SELECT best,total,attempts FROM exams WHERE user_id=?').get(req.user.id) || null;
-    const list = ctf.CHALLENGES.filter(c => c.level === level);
+    const list = ctfListOf(req.user.id);
     const solved = db.prepare('SELECT COUNT(*) n, COALESCE(SUM(points),0) p FROM ctf_state WHERE user_id=? AND solved_at IS NOT NULL').get(req.user.id);
     const labList = labs.LABS.filter(l => l.level === level);
     const labDone = db.prepare('SELECT COUNT(*) n FROM lab_state WHERE user_id=? AND lab_id IN (' + labList.map(() => '?').join(',') + ')').get(req.user.id, ...labList.map(l => l.id));
-    res.json({ exam, ctf: { points: solved.p, solved: solved.n, count: list.length, max: list.reduce((a, c) => a + c.points, 0) }, labs: { done: labDone.n, count: labList.length } });
+    res.json({ exam, ctf: { points: solved.p, solved: solved.n, count: list.length, max: list.reduce((a, c) => a + c.points, 0), goal: ctf.goal(list) }, labs: { done: labDone.n, count: labList.length } });
   });
 
   /* ───── Quiz final du niveau (questions tirées au hasard, jeton signé pour empêcher la triche) ───── */
@@ -883,23 +885,26 @@ function createApp(opts = {}) {
     const level = student ? levelOf(req.user.id) : req.school.type;
     if (!level) return res.json({ level: null, challenges: [], points: 0, max: 0 });
     const st = ctfRows(req.user.id);
-    const list = ctf.CHALLENGES.filter(c => c.level === level).map(c => {
+    // Enseignant / direction : tout le catalogue, ou les défis d'une de leurs classes (?class_id=).
+    const sc = !student && req.query.class_id ? staffClass(req, req.query.class_id) : null;
+    const source = student ? ctfListOf(req.user.id) : sc ? ctf.forTrack(sc.level, sc.specialite) : ctf.CHALLENGES.filter(c => c.level === level);
+    const list = source.map(c => {
       const r = st.get(c.id), h = r ? r.hints : 0;
       return { ...ctf.publicView(c), hints: c.hints.slice(0, h), hints_used: h, worth: ctf.worth(c, h), solved: !!(r && r.solved_at), earned: r && r.solved_at ? r.points : 0,
         lesson: r && r.solved_at ? c.lesson : null };
     });
-    const points = list.reduce((a, c) => a + c.earned, 0), max = list.reduce((a, c) => a + c.points, 0);
+    const points = list.reduce((a, c) => a + c.earned, 0), max = list.reduce((a, c) => a + c.points, 0), goal = ctf.goal(source);
     let rank = null, size = null;
     if (student) {   // rang dans la classe, sans afficher le nom des autres étudiants
       const cls = db.prepare('SELECT class_id FROM users WHERE id=?').get(req.user.id).class_id;
       const pts = db.prepare(`SELECT u.id, COALESCE((SELECT SUM(points) FROM ctf_state WHERE user_id=u.id AND solved_at IS NOT NULL),0) p FROM users u WHERE u.class_id=? AND u.role='student'`).all(cls);
       size = pts.length; rank = 1 + pts.filter(x => x.p > points).length;
     }
-    res.json({ level, challenges: list, points, max, rank, size });
+    res.json({ level, challenges: list, points, max, goal, rank, size, tracks: ctf.TRACKS });
   });
   const ownChallenge = (req, res) => {
     const c = ctf.byId.get(String(req.params.id));
-    if (!c || c.level !== levelOf(req.user.id)) { res.status(404).json({ error: 'Défi introuvable.' }); return null; }
+    if (!c || !ctfListOf(req.user.id).includes(c)) { res.status(404).json({ error: 'Défi introuvable.' }); return null; }
     return c;
   };
   app.post('/api/ctf/:id/hint', auth(['student']), gate, (req, res) => {
@@ -1177,7 +1182,7 @@ function createApp(opts = {}) {
       if (report.hiddenFor(db, c.id).has(m.id)) return res.status(400).json({ error: 'Ce cours est masqué pour cette classe : affichez-le d\'abord.' });
       ref = String(m.id);
     }
-    if (kind === 'ctf') { const x = ctf.byId.get(String(b.ref)); if (!x || x.level !== c.level) return res.status(400).json({ error: 'Défi inconnu pour le niveau de cette classe.' }); ref = x.id; }
+    if (kind === 'ctf') { const x = ctf.byId.get(String(b.ref)); if (!x || !ctf.forTrack(c.level, c.specialite).includes(x)) return res.status(400).json({ error: 'Ce défi ne fait pas partie de la formation de cette classe.' }); ref = x.id; }
     if (kind === 'lab') { const x = labs.byId.get(String(b.ref)); if (!x || x.level !== c.level) return res.status(400).json({ error: 'TP inconnu pour le niveau de cette classe.' }); ref = x.id; }
     const id = Number(db.prepare('INSERT INTO assignments (school_id,class_id,author_id,title,instructions,kind,ref,due_at,max_score) VALUES (?,?,?,?,?,?,?,?,?)')
       .run(req.user.school_id, c.id, req.user.id, title, text(b.instructions, 4000), kind, ref, new Date(due).toISOString(), max).lastInsertRowid);

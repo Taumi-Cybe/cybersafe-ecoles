@@ -60,7 +60,7 @@
         <div class="tile" style="${hueStyle('m1')}"><span><i class="t-ic">${icon('graduation-cap', 16, 2)}</i>Cours terminés</span><b>${g.progress.done}<small> / ${g.progress.total}</small></b><div class="meter"><i style="width:${100 * g.progress.done / Math.max(1, g.progress.total)}%"></i></div></div>
         <div class="tile" style="${hueStyle('m3')}"><span><i class="t-ic">${icon('trending-up', 16, 2)}</i>Moyenne générale</span><b>${fmtNote(g.averages.general)}${g.averages.general == null ? '' : '<small> / 20</small>'}</b></div>
         <div class="tile" style="${hueStyle('m4')}"><span><i class="t-ic">${icon('clock', 16, 2)}</i>Devoirs à rendre</span><b>${pending.length}</b>${pending.some(a => a.status === 'late') ? '<em class="late-t">dont en retard</em>' : ''}</div>
-        <div class="tile" style="${hueStyle('m2')}"><span><i class="t-ic">${icon('flag', 16, 2)}</i>Points CTF</span><b>${sum.ctf.points}<small> / ${sum.ctf.max}</small></b></div></div>
+        <div class="tile" style="${hueStyle('m2')}"><span><i class="t-ic">${icon('flag', 16, 2)}</i>Points CTF</span><b>${sum.ctf.points}<small> / ${sum.ctf.goal || sum.ctf.max}</small></b></div></div>
       <div class="cp-grid">
         <section class="card ${next ? 'resume-card' : ''}" style="${next ? hueStyle(hueOf(lv, next.category)) : ''}">${next ? `<span class="kicker">Reprendre</span><h2>${esc(next.title)}</h2><p class="mute">${esc(next.summary)}</p>
           <p class="meta">${esc(next.category)} · ${next.duration} min</p><button class="btn" id="resume">Continuer ${icon('arrow-right', 18, 2)}</button>`
@@ -273,7 +273,7 @@
         ${line('Devoirs', g.homework.length ? `${g.homework.length} devoir${g.homework.length > 1 ? 's' : ''} noté${g.homework.length > 1 ? 's' : ''}` : 'Aucun devoir noté', g.averages.homework)}
         ${g.homework.length ? `<ul class="gm-list flat">${g.homework.map(h => `<li><span>${esc(h.title)}${h.feedback ? `<small class="mute"> · ${esc(h.feedback)}</small>` : ''}</span><span class="mute">${fmtNote(h.score)} / ${fmtNote(h.max_score)}</span><b>${fmtNote(h.on20)}</b></li>`).join('')}</ul>` : ''}
         ${line('Quiz final', g.exam ? `${g.exam.best} / ${g.exam.total}` : 'Pas encore passé', g.averages.exam)}
-        ${line('Défis CTF', `${g.ctf.points} / ${g.ctf.max} points`, g.averages.ctf)}</div></section>
+        ${line('Défis CTF', `${g.ctf.points} points · objectif ${g.ctf.max}`, g.averages.ctf)}</div></section>
       <section class="card"><h2>Appréciations</h2>${g.comments.length ? `<div class="appr-list">${g.comments.map(c => `<div class="appr"><span class="kicker">${esc(c.period)}</span><p>${esc(c.text)}</p></div>`).join('')}</div>` : '<p class="mute">Aucune appréciation pour le moment.</p>'}</section>
       <section class="card"><h2>${icon('trending-up', 20, 2)} Mon évolution</h2>${evolutionSVG(g.history)}</section>`;
     const per = $('#per'), pdf = $('#pdf');
@@ -286,7 +286,7 @@
     const sum = await api('/api/summary');
     pane.innerHTML = `<div class="play-cards"><button class="pcard2" id="pexam"><span class="c-ic">${icon('graduation-cap', 26, 1.8)}</span><div><h2 class="h3">Quiz final du niveau</h2>
         <p>10 questions tirées au hasard dans tous tes cours.</p><b>${sum.exam ? `Meilleur score : ${sum.exam.best} / ${sum.exam.total}` : 'Pas encore passé'}</b></div></button>
-      <div class="pcard2 static"><span class="c-ic">${icon('flag', 26, 1.8)}</span><div><h2 class="h3">Mini-CTF</h2><p>${sum.ctf.count} énigmes de cybersécurité à résoudre.</p><b>${sum.ctf.solved} / ${sum.ctf.count} résolus · ${sum.ctf.points} pts</b></div></div></div>
+      <div class="pcard2 static"><span class="c-ic">${icon('flag', 26, 1.8)}</span><div><h2 class="h3">Mini-CTF</h2><p>${sum.ctf.count} défis de ta formation à résoudre.</p><b>${sum.ctf.solved} / ${sum.ctf.count} résolus · ${sum.ctf.points} pts</b></div></div></div>
       <div id="ctfzone"></div>`;
     $('#pexam').onclick = () => Play.exam(() => home('play'));
     await Play.ctfList($('#ctfzone'));

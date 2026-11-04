@@ -93,7 +93,7 @@
       }
       if (hi.rows > 3 && cache.p && Object.values(cache.p).flat().some(m => m.instructions === hi.value)) { hi.value = ''; hi.rows = 3; }
       if (k === 'module') { cache.m = cache.m || {}; cache.m[cid] = cache.m[cid] || (await api('/api/modules?class_id=' + cid)).filter(m => m.visible !== false); hr.innerHTML = cache.m[cid].map(m => `<option value="${m.id}">${esc(m.category)} · ${esc(m.title)}</option>`).join(''); }
-      if (k === 'ctf') { cache.c = cache.c || {}; cache.c[level] = cache.c[level] || (await api('/api/ctf?level=' + level)).challenges; hr.innerHTML = cache.c[level].map(c => `<option value="${c.id}">${esc(c.category)} · ${esc(c.title)} (${c.points} pts)</option>`).join(''); }
+      if (k === 'ctf') { cache.c = cache.c || {}; cache.c[cid] = cache.c[cid] || (await api('/api/ctf?class_id=' + cid)).challenges; hr.innerHTML = ['Facile', 'Intermédiaire', 'Avancé'].map(lv => `<optgroup label="${lv}">${cache.c[cid].filter(c => c.difficulty === lv).map(c => `<option value="${c.id}">${esc(c.category)} · ${esc(c.title)} (${c.points} pts)</option>`).join('')}</optgroup>`).join(''); }
       if (k === 'lab') { cache.l = cache.l || {}; cache.l[level] = cache.l[level] || (await api('/api/labs?level=' + level)).labs; hr.innerHTML = cache.l[level].map(l => `<option value="${l.id}">${esc(l.category)} · ${esc(l.title)}</option>`).join(''); }
       if (autoTitle) ht.value = k === 'module' || k === 'ctf' || k === 'lab' ? (hr.selectedOptions[0]?.textContent.split(' · ').slice(1).join(' · ').replace(/ \(\d+ pts\)$/, '') || '') : k === 'exam' ? 'Quiz final du niveau' : '';
     };
