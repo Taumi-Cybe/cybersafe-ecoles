@@ -37,10 +37,18 @@ const TRACKS = {
   bts: {
     cyber: [
       'Réseaux et services pour le BTS SIO',
+      'Routage IPv4 et IPv6 : du statique à OSPF (BTS)',
+      'Commutation avancée : trunk, STP, agrégation et sécurité des ports (BTS)',
+      'Wi-Fi d\'entreprise sécurisé : WPA3, 802.1X et RADIUS (BTS)',
       'Pare-feu, VPN et segmentation du réseau (BTS)',
       'Systèmes Linux : administration et durcissement',
       'Windows Server et Active Directory',
+      'Automatiser l\'administration : scripts Bash et PowerShell (BTS)',
+      'Virtualisation et conteneurs : Proxmox, VMware et Docker (BTS)',
+      'Messagerie d\'entreprise sécurisée : SMTP, SPF, DKIM et DMARC (BTS)',
+      'Gestion des identités et des accès : MFA, moindre privilège et cycle de vie (BTS)',
       'Sauvegarde, supervision et continuité de service (BTS)',
+      'Premiers pas en réponse à incident : du signalement à la remédiation (BTS)',
       'RGPD et protection des données dans les services informatiques (BTS)',
       'Projet SISR : sécuriser l\'infrastructure d\'une PME (BTS)'
     ],
