@@ -684,3 +684,4 @@ tr.ans td{padding-top:0}.answer{background:var(--bg);border-radius:8px;padding:1
 .mp-fiche{display:inline-flex;align-items:center;gap:5px;margin:-8px 0 4px 72px;font-size:.78rem;font-weight:600;color:var(--mc-ink,var(--accent));text-decoration:none}
 .mp-fiche:hover{text-decoration:underline}
 @media (max-width:720px){.mp-fiche{margin-left:54px}}
+.hw-subject{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:6px 0 10px}

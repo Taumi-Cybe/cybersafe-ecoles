@@ -1895,3 +1895,54 @@ test('sécurité : confirmation d\'identité pour l\'export, fichiers chiffrés 
     const plain = ctx.app.locals.vault.open(enc); assert.equal(plain.subarray(0, 15).toString(), 'SQLite format 3');
   } finally { ctx.close(); }
 });
+
+test('devoir avec sujet PDF de l\'enseignant : dépôt chiffré, lecture par la classe seulement, remplacement, suppression', async () => {
+  const ctx = boot();
+  try {
+    const { admin, schoolId } = await school(ctx, 'sj');
+    ctx.db.prepare("UPDATE schools SET status='active', plan='ecole', period_end=? WHERE id=?").run(new Date(Date.now() + 1e10).toISOString(), schoolId);
+    const teacher = (await admin.post('/api/users', { role: 'teacher', name: 'Prof S', email: 'prof-s' })).data;
+    const other = (await admin.post('/api/users', { role: 'teacher', name: 'Prof O', email: 'prof-o' })).data;
+    const cls = (await admin.post('/api/classes', { name: 'M1 Cyber', level: 'superieur', teacher_id: teacher.id })).data;
+    const cls2 = (await admin.post('/api/classes', { name: 'M1 Autre', level: 'superieur', teacher_id: other.id })).data;
+    const st = (await admin.post('/api/users', { role: 'student', name: 'Kofi', email: 'kofi-s', class_id: cls.id })).data;
+    const st2 = (await admin.post('/api/users', { role: 'student', name: 'Ines', email: 'ines-s', class_id: cls2.id })).data;
+    const tc = ctx.client(); await tc.post('/api/login', { email: 'prof-s', password: teacher.password });
+    const oc = ctx.client(); await oc.post('/api/login', { email: 'prof-o', password: other.password });
+    const sc = ctx.client(); await sc.post('/api/login', { email: 'kofi-s', password: st.password });
+    const sc2 = ctx.client(); await sc2.post('/api/login', { email: 'ines-s', password: st2.password });
+    const hw = (await tc.post('/api/assignments', { class_id: cls.id, kind: 'file', title: 'Audit du réseau de l\'hôpital', due_at: new Date(Date.now() + 864e5).toISOString() })).data;
+    const SUJET = Buffer.concat([Buffer.from('%PDF-1.7\nSujet : audit du réseau\n'), Buffer.alloc(500, 32)]);
+    const up = (u, b, name = 'sujet audit.pdf') => u.postRaw(`/api/assignments/${hw.id}/subject`, b, { 'Content-Type': 'application/pdf', 'x-file-name': encodeURIComponent(name) });
+    assert.equal((await up(tc, Buffer.from('MZ\x90\x00 pas un pdf'))).status, 415, 'seulement des PDF');
+    assert.equal((await up(sc, SUJET)).status, 403, 'un étudiant ne dépose pas de sujet');
+    assert.equal((await up(oc, SUJET)).status, 404, 'enseignant d\'une autre classe');
+    const r = await up(tc, SUJET); assert.equal(r.status, 200); assert.equal(r.data.subject.name, 'sujet audit.pdf');
+    // l'étudiant voit le sujet dans son devoir et peut le lire
+    const mine = (await sc.get('/api/assignments')).data.find(a => a.id === hw.id);
+    assert.deepEqual(mine.subject, { name: 'sujet audit.pdf', size: SUJET.length });
+    const dl = await sc.getRaw(`/api/assignments/${hw.id}/subject`); assert.equal(dl.status, 200); assert.ok(dl.body.equals(SUJET));
+    assert.match(dl.headers.get('content-disposition'), /attachment/);
+    assert.match((await sc.getRaw(`/api/assignments/${hw.id}/subject?inline=1`)).headers.get('content-disposition'), /^inline/);
+    assert.equal((await sc2.getRaw(`/api/assignments/${hw.id}/subject`)).status, 404, 'étudiant d\'une autre classe');
+    assert.equal((await oc.getRaw(`/api/assignments/${hw.id}/subject`)).status, 404, 'enseignant d\'une autre classe');
+    assert.equal((await admin.getRaw(`/api/assignments/${hw.id}/subject`)).status, 200, 'la direction peut le consulter');
+    // chiffré sur le disque
+    const f = ctx.db.prepare('SELECT f.storage FROM assignments a JOIN files f ON f.id=a.file_id WHERE a.id=?').get(hw.id);
+    assert.equal(fs.readFileSync(path.join(ctx.app.locals.uploadDir, f.storage)).subarray(0, 4).toString(), 'CSE1');
+    // remplacement : l'ancien fichier est effacé
+    const V2 = Buffer.concat([Buffer.from('%PDF-1.7\nversion 2\n'), Buffer.alloc(100, 32)]);
+    assert.equal((await up(tc, V2, 'sujet-v2.pdf')).status, 200);
+    assert.ok(!fs.existsSync(path.join(ctx.app.locals.uploadDir, f.storage)), 'ancien sujet supprimé');
+    assert.equal(ctx.db.prepare("SELECT COUNT(*) n FROM files WHERE kind='subject'").get().n, 1);
+    assert.ok((await sc.getRaw(`/api/assignments/${hw.id}/subject`)).body.equals(V2));
+    // suppression du devoir : le sujet disparaît avec lui
+    assert.equal((await tc.del(`/api/assignments/${hw.id}`)).status, 200);
+    assert.equal(ctx.db.prepare("SELECT COUNT(*) n FROM files WHERE kind='subject'").get().n, 0);
+    // retrait explicite
+    const hw2 = (await tc.post('/api/assignments', { class_id: cls.id, kind: 'text', title: 'Lecture', due_at: new Date(Date.now() + 864e5).toISOString() })).data;
+    await tc.postRaw(`/api/assignments/${hw2.id}/subject`, SUJET, { 'Content-Type': 'application/pdf', 'x-file-name': 'a.pdf' });
+    assert.equal((await tc.del(`/api/assignments/${hw2.id}/subject`)).status, 200);
+    assert.equal((await sc.get('/api/assignments')).data.find(a => a.id === hw2.id).subject, null);
+  } finally { ctx.close(); }
+});

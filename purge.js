@@ -77,7 +77,8 @@ async function runMaintenance({ db, env = process.env, mailer, stripe, appUrl = 
   const orphans = db.prepare(`SELECT id, storage FROM files WHERE created_at < ? AND (
       (kind='course' AND id NOT IN (SELECT file_id FROM course_files))
       OR (kind='submission' AND id NOT IN (SELECT file_id FROM submissions WHERE file_id IS NOT NULL))
-      OR (kind='lab-report' AND id NOT IN (SELECT file_id FROM lab_reports)))`).all(new Date(now - DAY).toISOString());
+      OR (kind='lab-report' AND id NOT IN (SELECT file_id FROM lab_reports))
+      OR (kind='subject' AND id NOT IN (SELECT file_id FROM assignments WHERE file_id IS NOT NULL)))`).all(new Date(now - DAY).toISOString());
   for (const f of orphans) {
     db.prepare('DELETE FROM files WHERE id=?').run(f.id);
     if (uploadDir) require('fs').rmSync(require('path').join(uploadDir, f.storage), { force: true });

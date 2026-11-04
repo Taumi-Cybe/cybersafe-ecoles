@@ -496,3 +496,5 @@ code.key{display:inline-block;font-size:1rem;letter-spacing:.06em;padding:6px 10
 .switch input{width:20px;height:20px;accent-color:var(--ink)}
 .tbl tr.row-warn td{background:var(--bad-soft)}
 @media (max-width:560px){.qr-wrap{grid-template-columns:1fr}.qr{margin:auto}.rc-list{grid-template-columns:1fr}}
+.hw-subject{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:6px 0 10px}
+.subj-link{display:inline-flex;align-items:center;gap:4px;font-size:.82rem;margin-top:4px}
