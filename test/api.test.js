@@ -62,7 +62,7 @@ async function school(ctx, tag = 'a', type = 'superieur') {
   const admin = ctx.client();
   // Supérieur : la formation est obligatoire ; par défaut, les classes créées par les tests sont en Cybersécurité.
   if (type === 'superieur') { const post = admin.post; admin.post = (u, b = {}) => post(u, u === '/api/classes' && !('specialite' in b) ? { ...b, specialite: 'cyber' } : b); }
-  const r = await admin.post('/api/register-school', { school: `Établissement ${tag}`, type, name: 'Direction', email: `dir-${tag}@test.fr`, password: 'motdepasse1' });
+  const r = await admin.post('/api/register-school', { school: `Établissement ${tag}`, type, name: 'Direction', email: `dir-${tag}@test.fr`, password: 'Phrase-solide-42' });
   assert.equal(r.status, 200);
   return { admin, schoolId: r.data.school_id };
 }
@@ -76,11 +76,11 @@ test('inscription, essai, connexion et déconnexion', async () => {
     const { admin } = await school(ctx);
     const me = await admin.get('/api/me'); assert.equal(me.data.role, 'admin'); assert.equal(me.data.school, 'Établissement a'); assert.equal(me.data.school_type, 'superieur');
     const b = await admin.get('/api/billing'); assert.equal(b.data.state, 'trial'); assert.equal(b.data.allowed, true); assert.equal(b.data.limit, plans.TRIAL_MAX_STUDENTS);
-    assert.equal((await ctx.client().post('/api/register-school', { school: 'X', type: 'superieur', name: 'Y', email: 'dir-a@test.fr', password: 'motdepasse1' })).status, 409);
-    assert.equal((await ctx.client().post('/api/register-school', { school: 'X', type: 'superieur', name: 'Y', email: 'pas-un-email', password: 'motdepasse1' })).status, 400);
+    assert.equal((await ctx.client().post('/api/register-school', { school: 'X', type: 'superieur', name: 'Y', email: 'dir-a@test.fr', password: 'Phrase-solide-42' })).status, 409);
+    assert.equal((await ctx.client().post('/api/register-school', { school: 'X', type: 'superieur', name: 'Y', email: 'pas-un-email', password: 'Phrase-solide-42' })).status, 400);
     assert.equal((await ctx.client().post('/api/register-school', { school: 'X', type: 'superieur', name: 'Y', email: 'z@test.fr', password: 'court' })).status, 400);
     const other = ctx.client();
-    assert.equal((await other.post('/api/login', { email: 'DIR-A@test.fr ', password: 'motdepasse1' })).status, 200, 'identifiant insensible à la casse');
+    assert.equal((await other.post('/api/login', { email: 'DIR-A@test.fr ', password: 'Phrase-solide-42' })).status, 200, 'identifiant insensible à la casse');
     assert.equal((await ctx.client().post('/api/login', { email: 'dir-a@test.fr', password: 'faux' })).status, 401);
     assert.equal((await ctx.client().get('/api/me')).status, 401);
     await admin.post('/api/logout');
@@ -94,7 +94,7 @@ test('limitation des tentatives de connexion', async () => {
     const c = ctx.client(); let last;
     for (let i = 0; i < 11; i++) last = await c.post('/api/login', { email: 'dir-a@test.fr', password: 'faux' + i });
     assert.equal(last.status, 429);
-    assert.equal((await ctx.client().post('/api/login', { email: 'dir-a@test.fr', password: 'motdepasse1' })).status, 429, 'même le bon mot de passe est refusé pendant le blocage');
+    assert.equal((await ctx.client().post('/api/login', { email: 'dir-a@test.fr', password: 'Phrase-solide-42' })).status, 429, 'même le bon mot de passe est refusé pendant le blocage');
   } finally { ctx.close(); }
 });
 
@@ -102,11 +102,11 @@ test('parcours complet : classe, comptes, élève, quiz, tableau de bord', async
   const ctx = boot();
   try {
     const { admin } = await school(ctx);
-    const teacher = (await admin.post('/api/users', { role: 'teacher', name: 'M. Durand', email: 'prof@test.fr', password: 'motdepasse1' })).data;
+    const teacher = (await admin.post('/api/users', { role: 'teacher', name: 'M. Durand', email: 'prof@test.fr', password: 'Phrase-solide-42' })).data;
     const cls = (await admin.post('/api/classes', { name: 'BTS SIO 1', level: 'superieur', teacher_id: teacher.id })).data;
     assert.equal((await admin.post('/api/classes', { name: 'X', level: 'inconnu' })).status, 400);
     const st = (await admin.post('/api/users', { role: 'student', name: 'Léa Martin', email: 'lea', class_id: cls.id })).data;
-    assert.equal(st.login, 'lea'); assert.match(st.password, /^[A-Za-z2-9]{8}$/, 'mot de passe provisoire généré');
+    assert.equal(st.login, 'lea'); assert.match(st.password, /^[A-Za-z2-9]{10}$/, 'mot de passe provisoire généré');
     assert.equal((await admin.post('/api/users', { role: 'student', name: 'Doublon', email: 'LEA' })).status, 409);
 
     const s = ctx.client();
@@ -124,7 +124,7 @@ test('parcours complet : classe, comptes, élève, quiz, tableau de bord', async
     assert.equal((await s.get('/api/users')).status, 403, 'un élève n\'accède pas à l\'espace établissement');
     assert.equal((await s.get('/api/dashboard')).status, 403);
 
-    const t = ctx.client(); await t.post('/api/login', { email: 'prof@test.fr', password: 'motdepasse1' });
+    const t = ctx.client(); await t.post('/api/login', { email: 'prof@test.fr', password: 'Phrase-solide-42' });
     const dash = (await t.get('/api/dashboard')).data; assert.equal(dash.length, 1);
     assert.deepEqual(dash[0].students.map(x => [x.name, x.modulesDone, x.modulesTotal, x.avgScore]), [['Léa Martin', 1, NL, 100]]);
     assert.equal(dash[0].completion, Math.round(100 / NL));
@@ -138,8 +138,8 @@ test('niveaux : plateforme réservée au supérieur', async () => {
   const ctx = boot();
   try {
     const { admin } = await school(ctx);
-    assert.equal((await ctx.client().post('/api/register-school', { school: 'X', name: 'Y', email: 'x@test.fr', password: 'motdepasse1' })).status, 200, 'type facultatif : supérieur');
-    for (const bad of ['lycee', 'college']) assert.equal((await ctx.client().post('/api/register-school', { school: 'X', type: bad, name: 'Y', email: bad + '@test.fr', password: 'motdepasse1' })).status, 400, 'refusé : ' + bad);
+    assert.equal((await ctx.client().post('/api/register-school', { school: 'X', name: 'Y', email: 'x@test.fr', password: 'Phrase-solide-42' })).status, 200, 'type facultatif : supérieur');
+    for (const bad of ['lycee', 'college']) assert.equal((await ctx.client().post('/api/register-school', { school: 'X', type: bad, name: 'Y', email: bad + '@test.fr', password: 'Phrase-solide-42' })).status, 400, 'refusé : ' + bad);
     for (const bad of ['primaire', 'college', 'lycee']) assert.equal((await admin.post('/api/classes', { name: 'X', level: bad })).status, 400, 'niveau refusé : ' + bad);
     const l1 = (await admin.post('/api/classes', { name: 'Licence 1' })).data;
     assert.equal(ctx.db.prepare('SELECT level FROM classes WHERE id=?').get(l1.id).level, 'superieur');
@@ -348,7 +348,7 @@ test('paiement non configuré : message clair, pas d\'accès gratuit', async () 
   const ctx = (() => { const app = createApp({ env: { JWT_SECRET: 'test-secret-test-secret', REGISTER_LIMIT: '100' }, db: open(':memory:'), stripe: null }); const server = app.listen(0); return { app, server, base: `http://127.0.0.1:${server.address().port}` }; })();
   try {
     const c = (() => { let cookie = ''; return async (m, u, b) => { const r = await fetch(ctx.base + u, { method: m, headers: { 'Content-Type': 'application/json', Cookie: cookie }, body: b ? JSON.stringify(b) : undefined }); const sc = r.headers.get('set-cookie'); if (sc) cookie = sc.split(';')[0]; return { status: r.status, data: await r.json().catch(() => null) }; }; })();
-    await c('POST', '/api/register-school', { school: 'S', type: 'superieur', name: 'N', email: 'a@b.fr', password: 'motdepasse1' });
+    await c('POST', '/api/register-school', { school: 'S', type: 'superieur', name: 'N', email: 'a@b.fr', password: 'Phrase-solide-42' });
     const r = await c('POST', '/api/billing/checkout', { plan: 'ecole' }); assert.equal(r.status, 503);
     assert.equal((await c('GET', '/api/billing')).data.can_pay, false);
     const w = await fetch(ctx.base + '/api/stripe/webhook', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }); assert.equal(w.status, 503);
@@ -465,11 +465,11 @@ test('devoirs : création, statuts automatiques, réponse écrite, droits enseig
   const ctx = boot();
   try {
     const { admin } = await school(ctx);
-    const prof = (await admin.post('/api/users', { role: 'teacher', name: 'Prof', email: 'prof-d@test.fr', password: 'motdepasse1' })).data;
+    const prof = (await admin.post('/api/users', { role: 'teacher', name: 'Prof', email: 'prof-d@test.fr', password: 'Phrase-solide-42' })).data;
     const cA = (await admin.post('/api/classes', { name: 'BTS A', level: 'superieur', teacher_id: prof.id })).data;
     const cB = (await admin.post('/api/classes', { name: 'B' })).data;
     const st = (await admin.post('/api/users', { role: 'student', name: 'Inès', email: 'ines', class_id: cA.id })).data;
-    const t = ctx.client(); await t.post('/api/login', { email: 'prof-d@test.fr', password: 'motdepasse1' });
+    const t = ctx.client(); await t.post('/api/login', { email: 'prof-d@test.fr', password: 'Phrase-solide-42' });
     const s = ctx.client(); await s.post('/api/login', { email: 'ines', password: st.password });
     const P = require('../programmes');
     const mod = ctx.db.prepare('SELECT id FROM modules WHERE title=?').get(P.TRACKS.bts.cyber[0]).id;
@@ -530,8 +530,8 @@ test('notes, appréciation, signature et relevés PDF', async () => {
     assert.equal((await pdf(admin, `/api/report/student/${st.id}.pdf`)).head, '%PDF-');
     assert.equal((await pdf(admin, `/api/report/class/${c.id}.pdf`)).head, '%PDF-');
     assert.equal((await pdf(s, `/api/report/student/${other.id}.pdf`)).status, 403, 'un élève ne télécharge pas le relevé d\'un autre');
-    const prof = (await admin.post('/api/users', { role: 'teacher', name: 'P', email: 'p-x@test.fr', password: 'motdepasse1' })).data;
-    const t = ctx.client(); await t.post('/api/login', { email: 'p-x@test.fr', password: 'motdepasse1' });
+    const prof = (await admin.post('/api/users', { role: 'teacher', name: 'P', email: 'p-x@test.fr', password: 'Phrase-solide-42' })).data;
+    const t = ctx.client(); await t.post('/api/login', { email: 'p-x@test.fr', password: 'Phrase-solide-42' });
     assert.equal((await pdf(t, `/api/report/class/${c.id}.pdf`)).status, 404, 'enseignant non référent');
     assert.equal((await t.put('/api/appreciations/' + st.id, { text: 'x' })).status, 404);
     assert.ok(prof.id);
@@ -562,12 +562,12 @@ test('cours créés par l\'établissement : édition, publication, visibilité, 
   try {
     const { admin } = await school(ctx);
     const other = await school(ctx, 'b');
-    const t1 = (await admin.post('/api/users', { role: 'teacher', name: 'Prof 1', email: 'p1@test.fr', password: 'motdepasse1' })).data;
-    await admin.post('/api/users', { role: 'teacher', name: 'Prof 2', email: 'p2@test.fr', password: 'motdepasse1' });
+    const t1 = (await admin.post('/api/users', { role: 'teacher', name: 'Prof 1', email: 'p1@test.fr', password: 'Phrase-solide-42' })).data;
+    await admin.post('/api/users', { role: 'teacher', name: 'Prof 2', email: 'p2@test.fr', password: 'Phrase-solide-42' });
     const cls = (await admin.post('/api/classes', { name: '2nde', teacher_id: t1.id })).data;
     const st = (await admin.post('/api/users', { role: 'student', name: 'Eva', email: 'eva', class_id: cls.id })).data;
     const login = async (e, p) => { const c = ctx.client(); await c.post('/api/login', { email: e, password: p }); return c; };
-    const p1 = await login('p1@test.fr', 'motdepasse1'), p2 = await login('p2@test.fr', 'motdepasse1'), s = await login('eva', st.password);
+    const p1 = await login('p1@test.fr', 'Phrase-solide-42'), p2 = await login('p2@test.fr', 'Phrase-solide-42'), s = await login('eva', st.password);
     const base = (await s.get('/api/modules')).data.length;
     const course = { title: 'Le tableur au service de la classe', summary: 'Formules et graphiques', category: 'Bureautique', duration: 30,
       pages: [{ title: 'Les cellules', text: 'Une **cellule** se repère par sa colonne et sa ligne : `B3`.' }, { title: 'Les formules', text: '`=SOMME(B2:B10)`', tip: 'Une formule commence par =' }],
@@ -610,7 +610,7 @@ test('e-mails : bienvenue, mot de passe oublié, devis ; export des données', a
   const wait = () => new Promise(r => setTimeout(r, 30));
   const post = (u, b, ck) => fetch(base + u, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(ck ? { Cookie: ck } : {}) }, body: JSON.stringify(b) });
   try {
-    const r = await post('/api/register-school', { school: 'Lycée Mail', type: 'superieur', name: 'Mme Dir', email: 'dir@mail.test', password: 'motdepasse1' });
+    const r = await post('/api/register-school', { school: 'Lycée Mail', type: 'superieur', name: 'Mme Dir', email: 'dir@mail.test', password: 'Phrase-solide-42' });
     const ck = r.headers.get('set-cookie').split(';')[0]; await wait();
     assert.equal(outbox.length, 1); assert.equal(outbox[0].to, 'dir@mail.test'); assert.match(outbox[0].subject, /Bienvenue/); assert.match(outbox[0].html, /https:\/\/ecoles\.test\//);
     // mot de passe oublié : même réponse pour un compte inconnu, aucun e-mail
@@ -624,7 +624,7 @@ test('e-mails : bienvenue, mot de passe oublié, devis ; export des données', a
     assert.equal((await post('/api/password/reset', { token, password: 'court' })).status, 400);
     assert.equal((await post('/api/password/reset', { token, password: 'nouveau-mdp-1' })).status, 200);
     assert.equal((await post('/api/password/reset', { token, password: 'encore-un-mdp' })).status, 400, 'lien à usage unique');
-    assert.equal((await post('/api/login', { email: 'dir@mail.test', password: 'motdepasse1' })).status, 401);
+    assert.equal((await post('/api/login', { email: 'dir@mail.test', password: 'Phrase-solide-42' })).status, 401);
     assert.equal((await post('/api/login', { email: 'dir@mail.test', password: 'nouveau-mdp-1' })).status, 200);
     // jeton expiré
     await post('/api/password/forgot', { email: 'dir@mail.test' }); await wait();
@@ -747,7 +747,7 @@ test('vérification de la configuration de production', () => {
   const full = checkConfig({ NODE_ENV: 'production', JWT_SECRET: 'x'.repeat(64), APP_URL: 'https://ecoles.exemple.fr', DB_FILE: path.join(os2.tmpdir(), 'cs-check', 'data.db'),
     STRIPE_SECRET_KEY: 'sk_live_abc', STRIPE_WEBHOOK_SECRET: 'whsec_abc', SMTP_HOST: 'smtp.exemple.fr', MAIL_FROM: 'a <a@b.fr>', CONTACT_EMAIL: 'c@b.fr', OWNER_TOKEN: 'o'.repeat(40),
     COMPANY_NAME: 'X', COMPANY_LEGAL_FORM: 'SAS', COMPANY_SIREN: '123 456 789', COMPANY_ADDRESS: 'Paris', COMPANY_DIRECTOR: 'M. X', HOSTING_PROVIDER: 'H', HOSTING_ADDRESS: 'A',
-    DATA_LOCATION: 'France', COMPANY_COURT: 'Paris', COMPANY_VAT_EXEMPT: 'oui', BANK_IBAN: 'FR76 3000 6000 0112 3456 7890 189' });
+    DATA_LOCATION: 'France', COMPANY_COURT: 'Paris', COMPANY_VAT_EXEMPT: 'oui', BANK_IBAN: 'FR76 3000 6000 0112 3456 7890 189', FILES_KEY: 'a'.repeat(64) });
   assert.deepEqual(full.errors, []); assert.deepEqual(full.warnings, []);
   assert.ok(checkConfig({ STRIPE_SECRET_KEY: 'sk_live_x' }).errors.some(e => /vont ensemble/.test(e)));
   assert.ok(checkConfig({ APP_URL: 'http://x.fr' }).errors.some(e => /https/.test(e)));
@@ -776,12 +776,12 @@ test('suppression d\'un établissement par sa direction : tout est effacé sauf 
     // contrôles
     assert.equal((await A.admin.del('/api/school')).status, 400, 'mot de passe requis');
     const del = (b) => fetch(ctx.base + '/api/school', { method: 'DELETE', headers: { 'Content-Type': 'application/json', Cookie: A.admin.cookie() }, body: JSON.stringify(b) });
-    assert.equal((await del({ password: 'motdepasse1', confirm: 'Autre nom' })).status, 400, 'nom à recopier');
+    assert.equal((await del({ password: 'Phrase-solide-42', confirm: 'Autre nom' })).status, 400, 'nom à recopier');
     assert.equal((await del({ password: 'mauvais', confirm: 'Établissement supp' })).status, 400);
     const t = ctx.client(); const prof = (await A.admin.post('/api/users', { role: 'teacher', name: 'P', email: 'prof.supp' })).data;
     await t.post('/api/login', { email: 'prof.supp', password: prof.password });
     assert.equal((await t.del('/api/school')).status, 403, 'réservé à la direction');
-    const r = await del({ password: 'motdepasse1', confirm: '  établissement SUPP ' });
+    const r = await del({ password: 'Phrase-solide-42', confirm: '  établissement SUPP ' });
     assert.equal(r.status, 200);
     for (const tb of ['users', 'classes', 'assignments', 'modules']) assert.equal(count(tb, A.schoolId), 0, tb + ' vidé');
     assert.equal(ctx.db.prepare("SELECT COUNT(*) n FROM progress p WHERE p.user_id NOT IN (SELECT id FROM users)").get().n, 0, 'aucune progression orpheline');
@@ -791,13 +791,13 @@ test('suppression d\'un établissement par sa direction : tout est effacé sauf 
     const ord = ctx.db.prepare('SELECT * FROM orders WHERE school_id=?').get(A.schoolId);
     assert.ok(ord.invoice_number, 'facture conservée'); assert.equal(ord.contact_email, null, 'e-mail de contact effacé');
     assert.equal((await own('GET', `/api/owner/orders/${o.id}/invoice.pdf`)).status, 200, 'facture toujours téléchargeable par le propriétaire');
-    assert.equal((await ctx.client().post('/api/login', { email: 'dir-supp@test.fr', password: 'motdepasse1' })).status, 401);
+    assert.equal((await ctx.client().post('/api/login', { email: 'dir-supp@test.fr', password: 'Phrase-solide-42' })).status, 401);
     assert.equal((await t.get('/api/modules')).status, 401, 'sessions des comptes supprimés invalides');
     assert.equal((await A.admin.get('/api/me')).status, 401, 'session de la direction invalide');
     // l'autre établissement est intact
     assert.ok(count('users', B.schoolId) >= 2); assert.equal(count('modules', B.schoolId), 1); assert.equal((await B.admin.get('/api/dashboard')).status, 200);
     // l'adresse peut resservir
-    assert.equal((await ctx.client().post('/api/register-school', { school: 'Nouveau', type: 'superieur', name: 'D', email: 'dir-supp@test.fr', password: 'motdepasse1' })).status, 200);
+    assert.equal((await ctx.client().post('/api/register-school', { school: 'Nouveau', type: 'superieur', name: 'D', email: 'dir-supp@test.fr', password: 'Phrase-solide-42' })).status, 200);
     const owners = await (await own('GET', '/api/owner/schools')).json();
     assert.ok(!owners.some(x => x.id === A.schoolId), 'établissement supprimé absent de la liste');
   } finally { ctx.close(); }
@@ -808,7 +808,7 @@ test('suppression refusée tant qu\'un abonnement carte est en cours', async () 
   try {
     const { admin, schoolId } = await school(ctx, 'carte');
     ctx.db.prepare("UPDATE schools SET status='active', plan='ecole', stripe_subscription_id='sub_1', period_end=? WHERE id=?").run(new Date(Date.now() + 1e10).toISOString(), schoolId);
-    const r = await fetch(ctx.base + '/api/school', { method: 'DELETE', headers: { 'Content-Type': 'application/json', Cookie: admin.cookie() }, body: JSON.stringify({ password: 'motdepasse1', confirm: 'Établissement carte' }) });
+    const r = await fetch(ctx.base + '/api/school', { method: 'DELETE', headers: { 'Content-Type': 'application/json', Cookie: admin.cookie() }, body: JSON.stringify({ password: 'Phrase-solide-42', confirm: 'Établissement carte' }) });
     assert.equal(r.status, 409);
     assert.equal((await admin.get('/api/billing')).data.auto_renew, true);
   } finally { ctx.close(); }
@@ -1171,7 +1171,7 @@ test('cours PDF : quota de l\'établissement et effacement avec l\'établissemen
     assert.equal((await upload(ctx, L.t, big)).status, 413, 'quota de 10 Mo dépassé');
     const dir = path.join(ctx.app.locals.uploadDir, String(L.schoolId));
     assert.ok(fs.existsSync(dir));
-    const del = await fetch(ctx.base + '/api/school', { method: 'DELETE', headers: { 'Content-Type': 'application/json', Cookie: L.admin.cookie() }, body: JSON.stringify({ password: 'motdepasse1', confirm: 'Établissement quota' }) });
+    const del = await fetch(ctx.base + '/api/school', { method: 'DELETE', headers: { 'Content-Type': 'application/json', Cookie: L.admin.cookie() }, body: JSON.stringify({ password: 'Phrase-solide-42', confirm: 'Établissement quota' }) });
     assert.equal(del.status, 200);
     assert.ok(!fs.existsSync(dir), 'PDF effacés avec l\'établissement');
     assert.equal(ctx.db.prepare('SELECT COUNT(*) n FROM files WHERE school_id=?').get(L.schoolId).n, 0);
@@ -1586,12 +1586,12 @@ test('messagerie : fil de classe, messages privés, pièces jointes et règles d
   const ctx = boot();
   try {
     const { admin } = await school(ctx, 'chat');
-    const teacher = (await admin.post('/api/users', { role: 'teacher', name: 'M. Koné', email: 'kone@test.fr', password: 'motdepasse1' })).data;
+    const teacher = (await admin.post('/api/users', { role: 'teacher', name: 'M. Koné', email: 'kone@test.fr', password: 'Phrase-solide-42' })).data;
     const cls = (await admin.post('/api/classes', { name: '1re A', level: 'superieur', teacher_id: teacher.id })).data;
     const cls2 = (await admin.post('/api/classes', { name: '1re B', level: 'superieur' })).data;
     const mk = async (login, cid) => { const u = (await admin.post('/api/users', { role: 'student', name: 'Élève ' + login, email: login, class_id: cid })).data; const c = ctx.client(); assert.equal((await c.post('/api/login', { email: login, password: u.password })).status, 200); return { ...u, c }; };
     const a = await mk('awa', cls.id), b = await mk('yao', cls.id), z = await mk('zoe', cls2.id);
-    const t = ctx.client(); await t.post('/api/login', { email: 'kone@test.fr', password: 'motdepasse1' });
+    const t = ctx.client(); await t.post('/api/login', { email: 'kone@test.fr', password: 'Phrase-solide-42' });
 
     // Fil de classe : l'élève voit le fil de sa classe uniquement.
     const la = (await a.c.get('/api/chat')).data;
@@ -1712,5 +1712,186 @@ test('projets de soutenance : un par formation, lancés en jalons + soutenance',
     assert.ok((await admin.get('/api/projects?class_id=' + cls.id)).data.find(x => x.id === p.id).run);
     assert.equal((await admin.del('/api/classes/' + cls.id)).status, 200);
     assert.equal(ctx.db.prepare('SELECT COUNT(*) n FROM project_runs').get().n, 0);
+  } finally { ctx.close(); }
+});
+
+/* ───────── Sécurité de bout en bout ───────── */
+const sec = require('../security');
+const crypto = require('crypto');
+
+test('sécurité : en-têtes stricts (CSP sans script en ligne non autorisé), CSRF refusé', async () => {
+  const ctx = boot();
+  try {
+    const r = await fetch(ctx.base + '/');
+    const csp = r.headers.get('content-security-policy');
+    const scriptSrc = csp.split(';').map(x => x.trim()).find(x => x.startsWith('script-src'));
+    assert.ok(scriptSrc && !scriptSrc.includes('unsafe-inline') && !scriptSrc.includes('unsafe-eval'), 'aucun script en ligne arbitraire');
+    assert.match(csp, /default-src 'self'/); assert.match(csp, /object-src 'none'/); assert.match(csp, /frame-ancestors 'none'/);
+    // le script en ligne de la page d'accueil est autorisé par son empreinte, et aucune page n'a de gestionnaire on…=
+    const html = await r.text();
+    for (const h of sec.inlineScriptHashes(html)) assert.ok(scriptSrc.includes(h), 'empreinte du script de la page');
+    for (const f of fs.readdirSync(path.join(__dirname, '..', 'public')).filter(f => /\.(js|html)$/.test(f)))
+      assert.ok(!/\son(click|load|error|submit|change|input)=/.test(fs.readFileSync(path.join(__dirname, '..', 'public', f), 'utf8')), `gestionnaire en ligne dans ${f}`);
+    assert.equal(r.headers.get('cross-origin-opener-policy'), 'same-origin');
+    assert.equal(r.headers.get('x-frame-options'), 'DENY');
+
+    const { admin } = await school(ctx, 'csrf');
+    const cookie = admin.cookie();
+    const post = (headers) => fetch(ctx.base + '/api/classes', { method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: cookie, ...headers }, body: JSON.stringify({ name: 'X', level: 'superieur', specialite: 'cyber' }) });
+    assert.equal((await post({ Origin: 'https://site-pirate.example' })).status, 403, 'origine étrangère');
+    assert.equal((await post({ 'Sec-Fetch-Site': 'cross-site' })).status, 403, 'requête inter-sites');
+    assert.equal((await post({ Origin: 'null' })).status, 403, 'origine opaque');
+    assert.equal((await post({ Origin: ctx.base, 'Sec-Fetch-Site': 'same-origin' })).status, 200, 'nos propres pages passent');
+    // cookie de session : HttpOnly + SameSite=Strict
+    const lr = await fetch(ctx.base + '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'dir-csrf@test.fr', password: 'Phrase-solide-42' }) });
+    assert.match(lr.headers.get('set-cookie'), /HttpOnly/i); assert.match(lr.headers.get('set-cookie'), /SameSite=Strict/i);
+  } finally { ctx.close(); }
+});
+
+test('sécurité : politique de mot de passe, sessions révoquées (déconnexion, changement, réinitialisation)', async () => {
+  const ctx = boot();
+  try {
+    const reg = p => ctx.client().post('/api/register-school', { school: 'École P', name: 'Awa Kone', email: 'awa.kone@test.fr', password: p });
+    assert.equal((await reg('court')).status, 400);
+    assert.match((await reg('azerty123456')).data.error, /plus utilisés|trop simple/);
+    assert.match((await reg('Azerty123')).data.error, /10 caractères/);
+    assert.match((await reg('awakone-2026!')).data.error, /identifiant ou votre nom/);
+    assert.equal((await reg('aaaaaaaaaaaa')).status, 400);
+    assert.equal((await reg('Le baobab de Bouaké')).status, 200);
+
+    const { admin } = await school(ctx, 'sess');
+    const other = ctx.client(); await other.post('/api/login', { email: 'dir-sess@test.fr', password: 'Phrase-solide-42' });
+    assert.equal((await other.get('/api/me')).status, 200);
+    // Déconnexion sur un appareil = toutes les sessions fermées (un cookie volé ne sert plus à rien).
+    const stolen = other.cookie();
+    await other.post('/api/logout');
+    assert.equal((await admin.get('/api/me')).status, 401, 'autre session fermée');
+    assert.equal((await fetch(ctx.base + '/api/me', { headers: { Cookie: stolen } })).status, 401, 'cookie copié inutilisable');
+    // Changement de mot de passe : la session courante continue, les autres sont fermées.
+    const a = ctx.client(), b = ctx.client();
+    await a.post('/api/login', { email: 'dir-sess@test.fr', password: 'Phrase-solide-42' }); await b.post('/api/login', { email: 'dir-sess@test.fr', password: 'Phrase-solide-42' });
+    assert.equal((await a.post('/api/change-password', { currentPassword: 'Phrase-solide-42', newPassword: 'Nouvelle phrase 2026', confirmPassword: 'Nouvelle phrase 2026' })).status, 200);
+    assert.equal((await a.get('/api/me')).status, 200); assert.equal((await b.get('/api/me')).status, 401);
+    // Jeton forgé avec un autre algorithme (« none ») ou une autre clé : refusé.
+    const fake = (h, p) => Buffer.from(JSON.stringify(h)).toString('base64url') + '.' + Buffer.from(JSON.stringify(p)).toString('base64url');
+    const me = (await a.get('/api/me')).data;
+    const none = fake({ alg: 'none', typ: 'JWT' }, { id: me.id, role: 'admin', school_id: me.school_id, sv: 2 }) + '.';
+    assert.equal((await fetch(ctx.base + '/api/me', { headers: { Cookie: 'token=' + none } })).status, 401);
+    // Réinitialisation par l'enseignant : mot de passe provisoire de 10 caractères, sessions de l'étudiant fermées.
+    const cls = (await a.post('/api/classes', { name: 'L1', level: 'superieur', specialite: 'cyber' })).data;
+    const st = (await a.post('/api/users', { role: 'student', name: 'Jean', email: 'jean-s', class_id: cls.id })).data;
+    assert.match(st.password, /^[A-Za-z2-9]{10}$/);
+    const sc = ctx.client(); await sc.post('/api/login', { email: 'jean-s', password: st.password });
+    assert.equal((await sc.get('/api/me')).status, 200);
+    assert.equal((await a.post(`/api/users/${st.id}/reset-password`)).status, 200);
+    assert.equal((await sc.get('/api/me')).status, 401, 'session de l\'étudiant fermée après réinitialisation');
+  } finally { ctx.close(); }
+});
+
+test('sécurité : double authentification (TOTP), codes de secours, rejeu refusé, politique d\'établissement', async () => {
+  const ctx = boot();
+  try {
+    const { admin, schoolId } = await school(ctx, 'tfa');
+    const login = (c, extra = {}) => c.post('/api/login', { email: 'dir-tfa@test.fr', password: 'Phrase-solide-42', ...extra });
+    assert.equal((await admin.post('/api/2fa/setup', { password: 'faux' })).status, 400);
+    const s = (await admin.post('/api/2fa/setup', { password: 'Phrase-solide-42' })).data;
+    assert.match(s.qr_svg, /^<svg/); assert.match(s.otpauth, /^otpauth:\/\/totp\//);
+    const secret = s.secret.replace(/\s/g, '');
+    const stored = ctx.db.prepare("SELECT totp_secret FROM users WHERE email='dir-tfa@test.fr'").get().totp_secret;
+    assert.ok(stored.startsWith('v1:') && !stored.includes(secret), 'secret chiffré en base');
+    assert.equal((await admin.post('/api/2fa/enable', { code: '000000' })).status, 400);
+    const en = await admin.post('/api/2fa/enable', { code: sec.totpAt(secret) });
+    assert.equal(en.status, 200); assert.equal(en.data.recovery_codes.length, 10);
+    assert.equal((await admin.get('/api/me')).status, 200, 'session courante renouvelée');
+    const codesStored = ctx.db.prepare("SELECT recovery_codes FROM users WHERE email='dir-tfa@test.fr'").get().recovery_codes;
+    assert.ok(!codesStored.includes(en.data.recovery_codes[0]), 'codes de secours stockés sous forme d\'empreinte');
+
+    // Connexion : mot de passe seul insuffisant
+    const c = ctx.client();
+    const r1 = await login(c); assert.equal(r1.status, 401); assert.equal(r1.data.code, 'totp_required');
+    assert.equal((await c.get('/api/me')).status, 401, 'aucune session ouverte sans le code');
+    assert.equal((await login(c, { code: '123456' })).status, 401);
+    // le code de l'activation a déjà servi : le rejouer est refusé
+    const next = sec.totpAt(secret, Date.now() + 30000);
+    assert.equal((await login(c, { code: next })).status, 200, 'code valide (pas suivant toléré)');
+    assert.equal((await login(ctx.client(), { code: next })).status, 401, 'même code rejoué : refusé');
+    // code de secours : une seule fois
+    const rc = en.data.recovery_codes[0];
+    assert.equal((await login(ctx.client(), { code: rc.toLowerCase() })).status, 200);
+    assert.equal((await login(ctx.client(), { code: rc })).status, 401, 'code de secours à usage unique');
+    // force brute du code bloquée
+    const bf = ctx.client(); for (let i = 0; i < 5; i++) await login(bf, { code: String(100000 + i) });
+    assert.equal((await login(bf, { code: sec.totpAt(secret, Date.now() + 60000) })).status, 429);
+
+    // Politique : 2FA obligatoire pour le personnel
+    const teacher = (await admin.post('/api/users', { role: 'teacher', name: 'Prof T', email: 'prof-t' })).data;
+    assert.equal((await admin.put('/api/security', { require_2fa: true })).status, 200);
+    const tc = ctx.client(); await tc.post('/api/login', { email: 'prof-t', password: teacher.password });
+    const blockedCall = await tc.get('/api/classes'); assert.equal(blockedCall.status, 403); assert.equal(blockedCall.data.code, 'totp_setup_required');
+    assert.equal((await tc.get('/api/me')).data.totp_setup_required, true);
+    const ts = (await tc.post('/api/2fa/setup', { password: teacher.password })).data;
+    assert.equal((await tc.post('/api/2fa/enable', { code: sec.totpAt(ts.secret.replace(/\s/g, '')) })).status, 200);
+    assert.equal((await tc.get('/api/classes')).status, 200, 'accès rendu après activation');
+    assert.equal((await tc.post('/api/2fa/disable', { password: teacher.password, code: 'x' })).status, 403, 'désactivation interdite par la politique');
+    // Téléphone perdu : la direction retire la 2FA (sessions fermées)
+    assert.equal((await admin.post(`/api/users/${teacher.id}/reset-2fa`)).status, 200);
+    assert.equal((await tc.get('/api/me')).status, 401);
+    const sv = (await admin.get('/api/security')).data;
+    assert.equal(sv.require_2fa, true); assert.equal(sv.staff.find(u => u.login === 'prof-t').totp_enabled, false);
+
+    // Journal de sécurité : événements enregistrés, réservé à l'établissement
+    const log = (await admin.get('/api/audit')).data.items.map(i => i.action);
+    for (const a of ['login', 'login_failed', '2fa_enabled', '2fa_recovery_used', 'security_policy', '2fa_reset_by_admin', 'user_created']) assert.ok(log.includes(a), 'journal : ' + a);
+    assert.ok((await admin.get('/api/audit?kind=alerts')).data.items.every(i => !i.ok || i.action !== 'login'));
+    const other = await school(ctx, 'tfa2');
+    assert.equal((await other.admin.get('/api/audit')).data.items.filter(i => i.action === 'login_failed').length, 0, 'journal cloisonné par établissement');
+    assert.equal((await tc.get('/api/audit')).status, 401);
+    assert.ok(ctx.db.prepare('SELECT COUNT(*) n FROM audit_log WHERE school_id=?').get(schoolId).n > 5);
+  } finally { ctx.close(); }
+});
+
+test('sécurité : confirmation d\'identité pour l\'export, fichiers chiffrés au repos, sauvegarde chiffrée', async () => {
+  const ctx = boot({ FILES_KEY: 'ab'.repeat(32) });
+  try {
+    const { admin, schoolId } = await school(ctx, 'exp');
+    assert.equal((await admin.getRaw('/api/export')).status, 200, 'connexion récente : export direct');
+    // Session ancienne (connectée il y a 1 h) : confirmation exigée
+    const u = ctx.db.prepare("SELECT * FROM users WHERE email='dir-exp@test.fr'").get();
+    const jwt = require('jsonwebtoken');
+    const old = jwt.sign({ id: u.id, role: 'admin', school_id: u.school_id, name: u.name, sv: u.session_version, at: Date.now() - 3600e3 }, 'test-secret-test-secret', { expiresIn: '8h' });
+    const oldGet = await fetch(ctx.base + '/api/export', { headers: { Cookie: 'token=' + old } });
+    assert.equal(oldGet.status, 403); assert.equal((await oldGet.json()).code, 'reauth_required');
+    const bad = await fetch(ctx.base + '/api/reauth', { method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: 'token=' + old }, body: JSON.stringify({ password: 'faux' }) });
+    assert.equal(bad.status, 400);
+    const ok = await fetch(ctx.base + '/api/reauth', { method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: 'token=' + old }, body: JSON.stringify({ password: 'Phrase-solide-42' }) });
+    assert.equal(ok.status, 200);
+    const fresh = ok.headers.get('set-cookie').split(';')[0];
+    assert.equal((await fetch(ctx.base + '/api/export', { headers: { Cookie: fresh } })).status, 200);
+
+    // Fichier déposé : chiffré sur le disque (AES-256-GCM), restitué en clair à la personne autorisée
+    ctx.db.prepare("UPDATE schools SET status='active', plan='ecole', period_end=? WHERE id=?").run(new Date(Date.now() + 1e10).toISOString(), schoolId);
+    const cls = (await admin.post('/api/classes', { name: 'L2', level: 'superieur' })).data;
+    const st = (await admin.post('/api/users', { role: 'student', name: 'Ana', email: 'ana-x', class_id: cls.id })).data;
+    const sc = ctx.client(); await sc.post('/api/login', { email: 'ana-x', password: st.password });
+    const hw = (await admin.post('/api/assignments', { class_id: cls.id, kind: 'file', title: 'Rapport', due_at: new Date(Date.now() + 864e5).toISOString() })).data;
+    const PDF = Buffer.concat([Buffer.from('%PDF-1.4\nDonnées personnelles de test\n'), Buffer.alloc(200, 32)]);
+    const up = await sc.postRaw(`/api/assignments/${hw.id}/upload`, PDF, { 'Content-Type': 'application/pdf', 'x-file-name': 'rapport.pdf' });
+    assert.equal(up.status, 200);
+    const f = ctx.db.prepare('SELECT storage FROM files WHERE id=?').get(up.data.file_id);
+    const onDisk = fs.readFileSync(path.join(ctx.app.locals.uploadDir, f.storage));
+    assert.equal(onDisk.subarray(0, 4).toString(), 'CSE1'); assert.ok(!onDisk.includes(Buffer.from('Données personnelles')), 'contenu illisible sur le disque');
+    await sc.post(`/api/assignments/${hw.id}/submit`, { file_id: up.data.file_id });
+    const dl = await admin.getRaw(`/api/assignments/${hw.id}/file/${st.id}`);
+    assert.equal(dl.status, 200); assert.ok(dl.body.equals(PDF), 'fichier restitué intact');
+    // altération du fichier chiffré : détectée (pas de contenu falsifié servi)
+    onDisk[onDisk.length - 1] ^= 1; fs.writeFileSync(path.join(ctx.app.locals.uploadDir, f.storage), onDisk);
+    assert.notEqual((await admin.getRaw(`/api/assignments/${hw.id}/file/${st.id}`)).status, 200);
+
+    // Sauvegarde chiffrée, restaurable avec la clé
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cs-bk-'));
+    const { target } = backupNow(ctx.db, dir, 7, ctx.app.locals.vault);
+    const enc = fs.readFileSync(target);
+    assert.equal(enc.subarray(0, 4).toString(), 'CSE1'); assert.ok(!enc.includes(Buffer.from('SQLite format')));
+    const plain = ctx.app.locals.vault.open(enc); assert.equal(plain.subarray(0, 15).toString(), 'SQLite format 3');
   } finally { ctx.close(); }
 });

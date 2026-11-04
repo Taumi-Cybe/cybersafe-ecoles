@@ -28,15 +28,15 @@
   }
   function reset(token) {
     const d = dialog(`<form id="rs"><h2>Nouveau mot de passe</h2>
-      <div class="field"><label for="rs1">Nouveau mot de passe (8 caractères minimum)</label><input id="rs1" type="password" autocomplete="new-password" minlength="8" required></div>
-      <div class="field"><label for="rs2">Confirmez le mot de passe</label><input id="rs2" type="password" autocomplete="new-password" minlength="8" required></div>
+      <div class="field"><label for="rs1">Nouveau mot de passe (10 caractères minimum)</label><input id="rs1" type="password" autocomplete="new-password" minlength="10" required></div>
+      <div class="field"><label for="rs2">Confirmez le mot de passe</label><input id="rs2" type="password" autocomplete="new-password" minlength="10" required></div>
       <div class="err" id="rserr" role="alert"></div>
       <div class="dlg-act"><button type="button" class="btn secondary sm" data-close>Annuler</button><button class="btn sm">Enregistrer</button></div></form>`);
     const clean = () => history.replaceState(null, '', location.pathname);
     d.querySelector('[data-close]').onclick = () => { clean(); d.close(); };
     d.querySelector('#rs').onsubmit = async e => {
       e.preventDefault(); const a = d.querySelector('#rs1').value, b = d.querySelector('#rs2').value, err = d.querySelector('#rserr');
-      if (a.length < 8) { err.textContent = 'Mot de passe : 8 caractères minimum.'; return; }
+      if (a.length < 10) { err.textContent = 'Mot de passe : 10 caractères minimum.'; return; }
       if (a !== b) { err.textContent = 'Les deux mots de passe ne correspondent pas.'; return; }
       try {
         await api('/api/password/reset', 'POST', { token, password: a }); clean();
@@ -52,8 +52,8 @@
       <span class="gate-ic">${icon('key-round', 26, 2)}</span><h1>Bienvenue${name ? ', ' + E(name) : ''} !</h1>
       <p class="mute">Pour protéger ton compte, choisis ton propre mot de passe. Celui qui t'a été remis ne fonctionnera plus ensuite.</p>
       <div class="field"><label for="fp0">Mot de passe reçu</label><input id="fp0" type="password" autocomplete="current-password" required></div>
-      <div class="field"><label for="fp1">Nouveau mot de passe <span class="mute">(8 caractères minimum)</span></label><input id="fp1" type="password" autocomplete="new-password" minlength="8" required></div>
-      <div class="field"><label for="fp2">Confirme le nouveau mot de passe</label><input id="fp2" type="password" autocomplete="new-password" minlength="8" required></div>
+      <div class="field"><label for="fp1">Nouveau mot de passe <span class="mute">(10 caractères minimum)</span></label><input id="fp1" type="password" autocomplete="new-password" minlength="10" required></div>
+      <div class="field"><label for="fp2">Confirme le nouveau mot de passe</label><input id="fp2" type="password" autocomplete="new-password" minlength="10" required></div>
       <p class="note">Un bon mot de passe : une phrase de plusieurs mots, que tu n'utilises nulle part ailleurs.</p>
       <div class="err" id="fperr" role="alert"></div>
       <div class="dlg-act"><button type="button" class="btn secondary" id="fpout">Se déconnecter</button><button class="btn">Enregistrer et continuer</button></div></form></div>`;

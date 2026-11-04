@@ -23,6 +23,8 @@ const { createMailer } = require('./mailer');
 const { company, publicInfo } = require('./company');
 const invoice = require('./invoice');
 const purge = require('./purge');
+const { createVault } = require('./vault');
+const sec = require('./security');
 
 const LEVELS = ['superieur'];   // plateforme réservée à l'enseignement supérieur (BTS, Licence, BUT, Bachelor, Master)
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -46,6 +48,9 @@ function createApp(opts = {}) {
   const quotaOf = schoolId => env.UPLOAD_QUOTA_MB ? Math.max(10, Number(env.UPLOAD_QUOTA_MB)) * 1048576
     : (1024 + 100 * db.prepare("SELECT COUNT(*) n FROM users WHERE school_id=? AND role='student'").get(schoolId).n) * 1048576;
   const db = opts.db || open(dbFile);
+  // Chiffrement au repos des fichiers déposés et des secrets (voir vault.js).
+  const vault = createVault(env);
+  if (prod && !vault.dedicatedKey) console.warn('ATTENTION : FILES_KEY non définie ; la clé de chiffrement des fichiers est dérivée de JWT_SECRET. Voir DEPLOY.md.');
   // Supprime du disque et de la base les fichiers « rendus » liés aux soumissions visées, avant de les effacer.
   // (la référence est d'abord détachée : clés étrangères actives)
   const rmRenduFiles = (sqlWhere, ...params) => {
@@ -78,20 +83,29 @@ function createApp(opts = {}) {
   const sweep = setInterval(() => { const now = Date.now(); for (const [k, b] of buckets) if (b.reset < now) buckets.delete(k); }, 600000); sweep.unref();
 
   const app = express();
-  app.locals.db = db; app.locals.stripe = stripe; app.locals.billing = billing; app.locals.mailer = mailer; app.locals.dbFile = dbFile; app.locals.uploadDir = uploadDir; app.locals.sweep = sweep;
+  app.locals.vault = vault; app.locals.db = db; app.locals.stripe = stripe; app.locals.billing = billing; app.locals.mailer = mailer; app.locals.dbFile = dbFile; app.locals.uploadDir = uploadDir; app.locals.sweep = sweep;
   app.disable('x-powered-by');
   if (prod || env.TRUST_PROXY) app.set('trust proxy', Number(env.TRUST_PROXY ?? 1));
 
+  // Politique de sécurité du contenu stricte : aucun script externe, aucun script en ligne sauf ceux des pages
+  // livrées (autorisés par leur empreinte SHA-256, calculée au démarrage). Une injection HTML ne peut donc pas exécuter de code.
+  const CSP_HASHES = [...new Set(['index.html', 'legal.html', 'owner.html'].flatMap(f => {
+    try { return sec.inlineScriptHashes(nodeFs.readFileSync(path.join(__dirname, 'public', f), 'utf8')); } catch { return []; }
+  }))].join(' ');
+  const CSP = ["default-src 'self'", `script-src 'self' ${CSP_HASHES}`, "style-src 'self' 'unsafe-inline'", "img-src 'self' data: blob:",
+    "font-src 'self' data:", "connect-src 'self'", "frame-src 'self' blob:", "media-src 'self' blob:", "worker-src 'self' blob:", "manifest-src 'self'",
+    "frame-ancestors 'none'", "base-uri 'self'", "object-src 'none'", "form-action 'self'"].concat(prod ? ['upgrade-insecure-requests'] : []).join('; ');
   const health = (req, res) => { try { db.prepare('SELECT 1').get(); res.json({ status: 'ok', uptime: Math.round(process.uptime()) }); } catch { res.status(500).json({ status: 'db_error' }); } };
   app.get(['/healthz', '/api/health'], health);
   app.use((req, res, next) => {
     if (prod && req.headers['x-forwarded-proto'] === 'http') return res.redirect(308, `https://${req.get('host')}${req.originalUrl}`);
     res.set({
       'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'strict-origin-when-cross-origin',
-      'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
-      'Content-Security-Policy': "frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'"
+      'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()',
+      'Content-Security-Policy': CSP, 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Resource-Policy': 'same-origin',
+      'X-Permitted-Cross-Domain-Policies': 'none', 'Origin-Agent-Cluster': '?1'
     });
-    if (prod) res.set('Strict-Transport-Security', 'max-age=15552000; includeSubDomains');
+    if (prod) res.set('Strict-Transport-Security', 'max-age=63072000; includeSubDomains');
     next();
   });
   app.use(compression());
@@ -109,20 +123,63 @@ function createApp(opts = {}) {
   app.use(express.json({ limit: '1mb' }));
   app.use(cookieParser());
   app.use('/api', (req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
+  // Protection CSRF : toute requête qui modifie des données doit venir de nos propres pages.
+  // Le navigateur envoie toujours Origin (ou Sec-Fetch-Site) : une page d'un autre site est refusée, même avec le cookie.
+  const allowedOrigins = new Set([env.APP_URL && (() => { try { return new URL(env.APP_URL).origin; } catch { return null; } })()].filter(Boolean));
+  app.use('/api', (req, res, next) => {
+    if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next();
+    const site = req.get('sec-fetch-site');
+    if (site && !['same-origin', 'none'].includes(site)) return res.status(403).json({ error: 'Requête refusée (origine externe).', code: 'csrf' });
+    const origin = req.get('origin') || (() => { try { return new URL(req.get('referer')).origin; } catch { return null; } })();
+    if (origin && origin !== 'null') {
+      let host = null; try { host = new URL(origin).host; } catch {}
+      if (host !== req.get('host') && !allowedOrigins.has(origin)) return res.status(403).json({ error: 'Requête refusée (origine externe).', code: 'csrf' });
+    } else if (origin === 'null') return res.status(403).json({ error: 'Requête refusée (origine externe).', code: 'csrf' });
+    next();
+  });
+  // Limite générale par session (ou par adresse sans session) : freine l'aspiration de données et les robots.
+  const API_RATE = Number(env.API_RATE_LIMIT || 900);
+  app.use('/api', (req, res, next) => {
+    const t = req.cookies?.token, key = t ? 'api:s:' + sec.sha256(t).slice(0, 24) : 'api:ip:' + req.ip;
+    if (rate(key, t ? API_RATE : API_RATE * 3, 60000)) return res.status(429).json({ error: 'Trop de requêtes. Patientez une minute.' });
+    next();
+  });
+
+  /* ───── Journal de sécurité (qui a fait quoi, quand, d'où) ───── */
+  const audit = (req, action, o = {}) => {
+    const u = o.user || req.user || {};
+    try {
+      db.prepare('INSERT INTO audit_log (school_id,user_id,actor,role,action,target,detail,ip,ua,ok,at) VALUES (?,?,?,?,?,?,?,?,?,?,?)').run(
+        o.school_id ?? u.school_id ?? null, u.id ?? null, u.name ?? null, u.role ?? null, action, o.target == null ? null : String(o.target).slice(0, 160),
+        o.detail == null ? null : String(o.detail).slice(0, 400), String(req.ip || '').slice(0, 64), String(req.get('user-agent') || '').slice(0, 200), o.ok === false ? 0 : 1, new Date().toISOString());
+    } catch (e) { console.error('Journal de sécurité :', e.message); }
+  };
+  app.locals.audit = audit;
+  // Conservation : 1 an, puis effacement automatique (minimisation des données).
+  const auditSweep = setInterval(() => { try { db.prepare('DELETE FROM audit_log WHERE at < ?').run(new Date(Date.now() - 365 * 864e5).toISOString()); } catch {} }, 6 * 3600e3); auditSweep.unref();
 
   /* ───── Authentification ───── */
-  const sign = u => jwt.sign({ id: u.id, role: u.role, school_id: u.school_id, name: u.name }, secret, { expiresIn: '8h' });
-  const setCookie = (res, u) => res.cookie('token', sign(u), { httpOnly: true, sameSite: 'lax', secure: prod, maxAge: 8 * 3600 * 1000 });
+  // Jeton de session : signé (HS256 uniquement), 8 h maximum. « sv » = version de session du compte : la déconnexion,
+  // un changement ou une réinitialisation de mot de passe l'incrémentent, ce qui invalide aussitôt toutes les sessions
+  // ouvertes (y compris un cookie volé). « at » = heure de la dernière authentification (pour les actions sensibles).
+  const sign = (u, at = Date.now()) => jwt.sign({ id: u.id, role: u.role, school_id: u.school_id, name: u.name, sv: u.session_version || 0, at }, secret, { expiresIn: '8h', algorithm: 'HS256' });
+  const setCookie = (res, u, at) => res.cookie('token', sign(u, at), { httpOnly: true, sameSite: 'strict', secure: prod, maxAge: 8 * 3600 * 1000, path: '/' });
+  const JWT_OPTS = { algorithms: ['HS256'] };
   const PW_FREE = new Set(['/api/me', '/api/logout', '/api/password', '/api/change-password']);
+  const TOTP_FREE = new Set(['/api/me', '/api/logout', '/api/2fa', '/api/2fa/setup', '/api/2fa/enable']);
+  const STAFF = new Set(['admin', 'teacher']);
   const auth = roles => (req, res, next) => {
     let u;
-    try { u = jwt.verify(req.cookies.token, secret); } catch { return res.status(401).json({ error: 'Non connecté' }); }
+    try { u = jwt.verify(req.cookies.token, secret, JWT_OPTS); } catch { return res.status(401).json({ error: 'Non connecté' }); }
     // Un compte supprimé (ou son établissement) perd l'accès immédiatement, sans attendre l'expiration de la session.
-    const cur = db.prepare('SELECT role, school_id, must_change_password FROM users WHERE id=?').get(u.id);
-    if (!cur || cur.school_id !== u.school_id) return res.clearCookie('token').status(401).json({ error: 'Non connecté' });
-    u.role = cur.role;
+    const cur = db.prepare('SELECT u.role, u.school_id, u.name, u.must_change_password, u.session_version, u.totp_enabled, s.require_2fa FROM users u LEFT JOIN schools s ON s.id=u.school_id WHERE u.id=?').get(u.id);
+    if (!cur || cur.school_id !== u.school_id || (u.sv || 0) !== (cur.session_version || 0)) return res.clearCookie('token').status(401).json({ error: 'Non connecté' });
+    u.role = cur.role; u.name = cur.name;
     // Premier accès avec un mot de passe fourni par l'établissement : il faut d'abord le changer.
     if (cur.must_change_password && !PW_FREE.has(req.path)) return res.status(403).json({ error: 'Choisissez d\'abord votre propre mot de passe.', code: 'password_change_required' });
+    // L'établissement impose la double authentification à son personnel : configuration obligatoire avant tout accès.
+    if (cur.require_2fa && STAFF.has(cur.role) && !cur.totp_enabled && !TOTP_FREE.has(req.path) && !PW_FREE.has(req.path))
+      return res.status(403).json({ error: 'Votre établissement impose la double authentification : activez-la pour continuer.', code: 'totp_setup_required' });
     if (roles && !roles.includes(u.role)) return res.status(403).json({ error: 'Accès refusé' });
     req.user = u; next();
   };
@@ -147,7 +204,7 @@ function createApp(opts = {}) {
     const b = req.body || {}, school = text(b.school, 150), name = text(b.name, 100), email = norm(b.email), password = String(b.password ?? '');
     if (!school || !name || !EMAIL.test(email)) return res.status(400).json({ error: 'Nom de l\'établissement, nom et adresse e-mail valides requis.' });
     const type = b.type || 'superieur'; if (!LEVELS.includes(type)) return res.status(400).json({ error: 'CyberSafe Écoles est réservé aux établissements d\'enseignement supérieur (BTS, Licence, BUT, Bachelor, Master).' });
-    if (password.length < 8 || password.length > 200) return res.status(400).json({ error: 'Mot de passe : 8 caractères minimum.' });
+    { const bad = sec.passwordProblem(password, { login: email, name }); if (bad) return res.status(400).json({ error: bad }); }
     if (db.prepare('SELECT 1 FROM users WHERE email=?').get(email)) return res.status(409).json({ error: 'Cette adresse est déjà utilisée.' });
     const hash = await hashPassword(password);
     const trialEnd = new Date(Date.now() + plans.TRIAL_DAYS * DAY).toISOString();
@@ -156,6 +213,7 @@ function createApp(opts = {}) {
       const uid = Number(db.prepare("INSERT INTO users (school_id,role,name,email,password_hash) VALUES (?,'admin',?,?,?)").run(sid, name, email, hash).lastInsertRowid);
       return { id: uid, role: 'admin', school_id: sid, name };
     })();
+    audit(req, 'school_register', { user: u, target: school });
     setCookie(res, u).json(u);
     mailer.welcome(email, { name, school, type, url: baseUrl(req) + '/' }).catch(() => {});
   }));
@@ -184,12 +242,15 @@ function createApp(opts = {}) {
     const token = String(req.body?.token || ''), password = String(req.body?.password ?? '');
     const r = token && db.prepare('SELECT * FROM password_resets WHERE token_hash=?').get(sha(token));
     if (!r || r.used || r.expires_at < new Date().toISOString()) return res.status(400).json({ error: 'Ce lien n\'est plus valable. Faites une nouvelle demande.' });
-    if (password.length < 8 || password.length > 200) return res.status(400).json({ error: 'Mot de passe : 8 caractères minimum.' });
+    const who = db.prepare('SELECT id,name,email,role,school_id FROM users WHERE id=?').get(r.user_id);
+    { const bad = sec.passwordProblem(password, { login: who?.email, name: who?.name }); if (bad) return res.status(400).json({ error: bad }); }
     const hash = await hashPassword(password);
     db.transaction(() => {
-      db.prepare('UPDATE users SET password_hash=?, must_change_password=0 WHERE id=?').run(hash, r.user_id);
+      // Nouvelle version de session : toutes les sessions ouvertes (peut-être par un intrus) sont fermées.
+      db.prepare('UPDATE users SET password_hash=?, must_change_password=0, session_version=session_version+1 WHERE id=?').run(hash, r.user_id);
       db.prepare('DELETE FROM password_resets WHERE user_id=?').run(r.user_id);
     })();
+    if (who) audit(req, 'password_reset_link', { user: who });
     res.json({ ok: true });
   }));
 
@@ -202,18 +263,123 @@ function createApp(opts = {}) {
     if (blocked(ipKey, LOGIN_IP_MAX) || blocked(userKey, 10)) return res.status(429).json({ error: 'Trop de tentatives. Réessayez dans quelques minutes.' });
     const u = db.prepare('SELECT * FROM users WHERE email=?').get(login);
     const ok = await verifyPassword(String(b.password ?? ''), u ? u.password_hash : await DUMMY);
-    if (!u || !ok) { rate(ipKey, LOGIN_IP_MAX, 900000); rate(userKey, 10, 900000); return res.status(401).json({ error: 'Identifiant ou mot de passe incorrect.' }); }
+    if (!u || !ok) {
+      rate(ipKey, LOGIN_IP_MAX, 900000); rate(userKey, 10, 900000);
+      if (u) audit(req, 'login_failed', { user: u, ok: false, detail: 'mot de passe incorrect' });
+      return res.status(401).json({ error: 'Identifiant ou mot de passe incorrect.' });
+    }
+    // Double authentification : le mot de passe ne suffit pas, il faut aussi le code de l'application (ou un code de secours).
+    if (u.totp_enabled) {
+      const code = String(b.code ?? '').trim();
+      if (!code) return res.status(401).json({ error: 'Saisissez le code à 6 chiffres de votre application d\'authentification.', code: 'totp_required' });
+      if (blocked('totp:' + u.id, 5)) return res.status(429).json({ error: 'Trop de codes incorrects. Réessayez dans 15 minutes.' });
+      const how = checkSecondFactor(u, code);
+      if (!how) {
+        rate('totp:' + u.id, 5, 900000); rate(userKey, 10, 900000);
+        audit(req, 'login_failed', { user: u, ok: false, detail: 'code de double authentification incorrect' });
+        return res.status(401).json({ error: 'Code incorrect ou expiré.', code: 'totp_required' });
+      }
+      buckets.delete('totp:' + u.id);
+      if (how === 'recovery') audit(req, '2fa_recovery_used', { user: u });
+    }
     buckets.delete(userKey);
+    db.prepare('UPDATE users SET last_login_at=? WHERE id=?').run(new Date().toISOString(), u.id);
+    audit(req, 'login', { user: u });
     setCookie(res, u).json({ id: u.id, role: u.role, name: u.name, must_change_password: !!u.must_change_password });
   }));
-  app.post('/api/logout', (req, res) => res.clearCookie('token').json({ ok: true }));
+  // Vérifie un code TOTP (sans rejeu possible) ou consomme un code de secours. Renvoie 'totp', 'recovery' ou null.
+  const totpLast = new Map();
+  function checkSecondFactor(u, code) {
+    const secret = vault.openText(u.totp_secret);
+    const step = sec.verifyTotp(secret, code, Date.now(), totpLast.get(u.id) ?? -1);
+    if (step !== null) { totpLast.set(u.id, step); return 'totp'; }
+    const left = sec.useRecoveryCode(u.recovery_codes, code);
+    if (left) { db.prepare('UPDATE users SET recovery_codes=? WHERE id=?').run(left, u.id); return 'recovery'; }
+    return null;
+  }
+  // Déconnexion : ferme la session sur TOUS les appareils (la version de session change, les anciens jetons ne valent plus rien).
+  app.post('/api/logout', (req, res) => {
+    try {
+      const t = jwt.verify(req.cookies.token, secret, JWT_OPTS);
+      const r = db.prepare('UPDATE users SET session_version=session_version+1 WHERE id=? AND session_version=?').run(t.id, t.sv || 0);
+      if (r.changes) audit(req, 'logout', { user: t });
+    } catch {}
+    res.clearCookie('token', { path: '/' }).json({ ok: true });
+  });
+  // Ré-authentification pour les actions sensibles (export des données, suppression, sécurité) : valable 15 minutes.
+  const FRESH_MS = 15 * 60000;
+  const fresh = (req, res, next) => {
+    if (Date.now() - Number(req.user.at || 0) < FRESH_MS) return next();
+    res.status(403).json({ error: 'Pour cette action, confirmez votre identité.', code: 'reauth_required' });
+  };
+  app.post('/api/reauth', auth(), wrap(async (req, res) => {
+    if (rate('reauth:' + req.user.id, 8, 900000)) return res.status(429).json({ error: 'Trop de tentatives. Réessayez dans 15 minutes.' });
+    const u = db.prepare('SELECT * FROM users WHERE id=?').get(req.user.id);
+    if (!u || !(await verifyPassword(String(req.body?.password ?? ''), u.password_hash))) { audit(req, 'reauth_failed', { ok: false }); return res.status(400).json({ error: 'Mot de passe incorrect.' }); }
+    if (u.totp_enabled && !checkSecondFactor(u, req.body?.code)) return res.status(400).json({ error: u.totp_enabled && req.body?.code ? 'Code incorrect ou expiré.' : 'Saisissez aussi le code de votre application.', code: 'totp_required' });
+    buckets.delete('reauth:' + req.user.id);
+    setCookie(res, u).json({ ok: true });
+  }));
+
+  /* ───── Double authentification (TOTP) ───── */
+  const qrSvg = text => require('qrcode').toString(text, { type: 'svg', margin: 1, errorCorrectionLevel: 'M' });
+  app.get('/api/2fa', auth(), (req, res) => {
+    const u = db.prepare('SELECT u.totp_enabled, u.recovery_codes, s.require_2fa FROM users u LEFT JOIN schools s ON s.id=u.school_id WHERE u.id=?').get(req.user.id);
+    let left = 0; try { left = JSON.parse(u.recovery_codes || '[]').length; } catch {}
+    res.json({ enabled: !!u.totp_enabled, required: !!u.require_2fa && STAFF.has(req.user.role), recovery_left: u.totp_enabled ? left : 0 });
+  });
+  // Étape 1 : un secret est généré (stocké chiffré) et présenté sous forme de QR code à scanner.
+  app.post('/api/2fa/setup', auth(), wrap(async (req, res) => {
+    const u = db.prepare('SELECT * FROM users WHERE id=?').get(req.user.id);
+    if (u.totp_enabled) return res.status(409).json({ error: 'La double authentification est déjà active.' });
+    if (rate('2fa-setup:' + u.id, 10, 3600000)) return res.status(429).json({ error: 'Trop de demandes. Réessayez plus tard.' });
+    if (!(await verifyPassword(String(req.body?.password ?? ''), u.password_hash))) return res.status(400).json({ error: 'Mot de passe incorrect.' });
+    const secret = sec.newTotpSecret(), url = sec.otpauthUrl(secret, u.email);
+    db.prepare('UPDATE users SET totp_secret=?, totp_enabled=0 WHERE id=?').run(vault.sealText(secret), u.id);
+    res.json({ secret: secret.match(/.{1,4}/g).join(' '), otpauth: url, qr_svg: await qrSvg(url) });
+  }));
+  // Étape 2 : le premier code de l'application confirme le réglage ; 10 codes de secours sont remis (une seule fois).
+  app.post('/api/2fa/enable', auth(), (req, res) => {
+    const u = db.prepare('SELECT * FROM users WHERE id=?').get(req.user.id);
+    if (u.totp_enabled) return res.status(409).json({ error: 'La double authentification est déjà active.' });
+    if (!u.totp_secret) return res.status(400).json({ error: 'Commencez par scanner le QR code.' });
+    if (rate('totp:' + u.id, 5, 900000)) return res.status(429).json({ error: 'Trop de codes incorrects. Réessayez dans 15 minutes.' });
+    const step = sec.verifyTotp(vault.openText(u.totp_secret), req.body?.code);
+    if (step === null) return res.status(400).json({ error: 'Code incorrect : vérifiez l\'heure de votre téléphone et saisissez le code affiché.' });
+    totpLast.set(u.id, step); buckets.delete('totp:' + u.id);
+    const rc = sec.newRecoveryCodes();
+    db.prepare('UPDATE users SET totp_enabled=1, recovery_codes=?, session_version=session_version+1 WHERE id=?').run(rc.stored, u.id);
+    audit(req, '2fa_enabled');
+    // Les autres sessions sont fermées ; celle-ci est renouvelée.
+    setCookie(res, { ...u, session_version: (u.session_version || 0) + 1 }).json({ ok: true, recovery_codes: rc.codes });
+  });
+  app.post('/api/2fa/recovery-codes', auth(), fresh, (req, res) => {
+    const u = db.prepare('SELECT totp_enabled FROM users WHERE id=?').get(req.user.id);
+    if (!u.totp_enabled) return res.status(400).json({ error: 'La double authentification n\'est pas active.' });
+    const rc = sec.newRecoveryCodes();
+    db.prepare('UPDATE users SET recovery_codes=? WHERE id=?').run(rc.stored, req.user.id);
+    audit(req, '2fa_recovery_regenerated');
+    res.json({ recovery_codes: rc.codes });
+  });
+  app.post('/api/2fa/disable', auth(), wrap(async (req, res) => {
+    const u = db.prepare('SELECT u.*, s.require_2fa FROM users u LEFT JOIN schools s ON s.id=u.school_id WHERE u.id=?').get(req.user.id);
+    if (!u.totp_enabled) return res.json({ ok: true });
+    if (u.require_2fa && STAFF.has(u.role)) return res.status(403).json({ error: 'Votre établissement impose la double authentification : elle ne peut pas être désactivée.' });
+    if (rate('2fa-off:' + u.id, 5, 900000)) return res.status(429).json({ error: 'Trop de tentatives. Réessayez dans 15 minutes.' });
+    if (!(await verifyPassword(String(req.body?.password ?? ''), u.password_hash))) return res.status(400).json({ error: 'Mot de passe incorrect.' });
+    if (!checkSecondFactor(u, req.body?.code)) return res.status(400).json({ error: 'Code incorrect ou expiré.' });
+    db.prepare('UPDATE users SET totp_enabled=0, totp_secret=NULL, recovery_codes=NULL WHERE id=?').run(u.id);
+    audit(req, '2fa_disabled');
+    res.json({ ok: true });
+  }));
   app.get('/api/me', auth(), (req, res) => {
     const s = billing.getSchool(req.user.school_id);
-    const row = db.prepare('SELECT must_change_password, recovery_email, email, class_id FROM users WHERE id=?').get(req.user.id) || {};
+    const row = db.prepare('SELECT u.must_change_password, u.recovery_email, u.email, u.class_id, u.totp_enabled, s.require_2fa FROM users u LEFT JOIN schools s ON s.id=u.school_id WHERE u.id=?').get(req.user.id) || {};
     // Parcours de l'étudiant (filière × spécialité de sa classe), affiché en tête de son espace.
     const cl = req.user.role === 'student' ? db.prepare('SELECT c.programme, c.specialite FROM users u JOIN classes c ON c.id=u.class_id WHERE u.id=?').get(req.user.id) : null;
     const parcours = cl && (cl.programme || cl.specialite) ? { programme: cl.programme || null, specialite: cl.specialite || null, label: programmes.trackLabel(cl.programme, cl.specialite) } : null;
-    res.json({ ...req.user, school: s ? s.name : '', school_type: s ? s.type : null, must_change_password: !!row.must_change_password, login: row.email, recovery_email: row.recovery_email || '', class_id: row.class_id || null, parcours });
+    const { at, sv, iat, exp, ...pub } = req.user;
+    res.json({ ...pub, totp_enabled: !!row.totp_enabled, totp_setup_required: !!row.require_2fa && STAFF.has(req.user.role) && !row.totp_enabled, school: s ? s.name : '', school_type: s ? s.type : null, must_change_password: !!row.must_change_password, login: row.email, recovery_email: row.recovery_email || '', class_id: row.class_id || null, parcours });
   });
   // Adresse e-mail de récupération : l'étudiant (ou tout utilisateur) la renseigne lui-même pour pouvoir
   // réinitialiser son mot de passe en cas d'oubli, sans passer par la direction.
@@ -228,10 +394,9 @@ function createApp(opts = {}) {
     const { current, next } = req.body || {};
     const u = db.prepare('SELECT * FROM users WHERE id=?').get(req.user.id);
     if (!u || !(await verifyPassword(String(current ?? ''), u.password_hash))) return res.status(400).json({ error: 'Mot de passe actuel incorrect.' });
-    if (String(next ?? '').length < 8 || String(next).length > 200) return res.status(400).json({ error: 'Nouveau mot de passe : 8 caractères minimum.' });
+    { const bad = sec.passwordProblem(next, { login: u.email, name: u.name }); if (bad) return res.status(400).json({ error: bad }); }
     if (await verifyPassword(String(next), u.password_hash)) return res.status(400).json({ error: 'Le nouveau mot de passe doit être différent de l\'actuel.' });
-    db.prepare('UPDATE users SET password_hash=?, must_change_password=0 WHERE id=?').run(await hashPassword(next), u.id);
-    res.json({ ok: true });
+    passwordChanged(req, res, u, await hashPassword(next));
   }));
   // Même opération, avec confirmation (format demandé : currentPassword, newPassword, confirmPassword).
   app.post('/api/change-password', auth(), wrap(async (req, res) => {
@@ -239,12 +404,17 @@ function createApp(opts = {}) {
     if (rate('pw:' + req.user.id, 10, 900000)) return res.status(429).json({ error: 'Trop de tentatives. Réessayez dans 15 minutes.' });
     const u = db.prepare('SELECT * FROM users WHERE id=?').get(req.user.id);
     if (!u || !(await verifyPassword(cur, u.password_hash))) return res.status(400).json({ error: 'Mot de passe actuel incorrect.' });
-    if (next.length < 8 || next.length > 200) return res.status(400).json({ error: 'Nouveau mot de passe : 8 caractères minimum.' });
+    { const bad = sec.passwordProblem(next, { login: u.email, name: u.name }); if (bad) return res.status(400).json({ error: bad }); }
     if (next !== conf) return res.status(400).json({ error: 'La confirmation ne correspond pas au nouveau mot de passe.' });
     if (next === cur) return res.status(400).json({ error: 'Le nouveau mot de passe doit être différent de l\'actuel.' });
-    db.prepare('UPDATE users SET password_hash=?, must_change_password=0 WHERE id=?').run(await hashPassword(next), u.id);
-    res.json({ ok: true });
+    passwordChanged(req, res, u, await hashPassword(next));
   }));
+  // Nouveau mot de passe : les autres sessions (autres appareils, éventuel intrus) sont fermées, celle-ci est renouvelée.
+  function passwordChanged(req, res, u, hash) {
+    db.prepare('UPDATE users SET password_hash=?, must_change_password=0, session_version=session_version+1 WHERE id=?').run(hash, u.id);
+    audit(req, 'password_changed');
+    setCookie(res, { ...u, session_version: (u.session_version || 0) + 1 }).json({ ok: true });
+  }
 
   /* ───── Abonnement ───── */
   app.get('/api/legal', (req, res) => res.set('Cache-Control', 'public, max-age=300').json(publicInfo(env)));
@@ -421,12 +591,13 @@ function createApp(opts = {}) {
   app.post('/api/users', auth(['admin']), gate, wrap(async (req, res) => {
     const b = req.body || {}, role = b.role, name = text(b.name, 100), login = norm(b.email ?? b.login);
     if (!['teacher', 'student'].includes(role) || !name || !LOGIN.test(login)) return res.status(400).json({ error: 'Rôle, nom et identifiant (3 caractères minimum, sans espace) requis.' });
-    const given = String(b.password ?? ''); if (given && (given.length < 8 || given.length > 200)) return res.status(400).json({ error: 'Mot de passe : 8 caractères minimum.' });
+    const given = String(b.password ?? ''); if (given) { const bad = sec.passwordProblem(given, { login, name }); if (bad) return res.status(400).json({ error: bad }); }
     const cid = Number(b.class_id) || null; if (cid && !ownClass(req, cid)) return res.status(400).json({ error: 'Classe inconnue.' });
     if (db.prepare('SELECT 1 FROM users WHERE email=?').get(login)) return res.status(409).json({ error: 'Cet identifiant est déjà utilisé.' });
     if (role === 'student') { const f = seatCheck(req, 1); if (f) return res.status(f.status).json(f.body); }
     const password = given || genPassword();
     const id = Number(db.prepare('INSERT INTO users (school_id,role,name,email,password_hash,class_id,must_change_password) VALUES (?,?,?,?,?,?,1)').run(req.user.school_id, role, name, login, await hashPassword(password), cid).lastInsertRowid);
+    audit(req, 'user_created', { target: `${role} ${login}` });
     res.json({ id, login, password: given ? undefined : password });
   }));
   // Import en masse : une ligne par étudiant, identifiant et mot de passe générés au besoin.
@@ -483,6 +654,7 @@ function createApp(opts = {}) {
     })();
     const created = todo.map(t => ({ name: t.name, login: t.login, password: t.password, class: t.group.name }))
       .sort((a, b) => classOrder.compare(a.class, b.class) || a.name.localeCompare(b.name, 'fr'));
+    if (created.length) audit(req, 'users_imported', { detail: `${created.length} compte(s) créé(s)` });
     res.json({ created, skipped, classes: summary, new_classes: summary.filter(c => !c.exists).length });
   }));
   app.patch('/api/users/:id', auth(['admin']), gate, (req, res) => {
@@ -501,12 +673,22 @@ function createApp(opts = {}) {
       if (!ok) return res.status(403).json({ error: 'Vous ne pouvez réinitialiser que le mot de passe des étudiants de vos classes.' });
     }
     const password = genPassword();
-    db.prepare('UPDATE users SET password_hash=?, must_change_password=1 WHERE id=?').run(await hashPassword(password), u.id);
+    db.prepare('UPDATE users SET password_hash=?, must_change_password=1, session_version=session_version+1 WHERE id=?').run(await hashPassword(password), u.id);
+    audit(req, 'password_reset_by_staff', { target: `${u.role} ${u.email}` });
     res.json({ login: u.email, password });
   }));
+  // Téléphone perdu : la direction retire la double authentification d'un compte (identité à vérifier en personne).
+  app.post('/api/users/:id/reset-2fa', auth(['admin']), fresh, (req, res) => {
+    const u = ownUser(req, Number(req.params.id)); if (!u) return res.status(404).json({ error: 'Compte introuvable.' });
+    db.prepare('UPDATE users SET totp_enabled=0, totp_secret=NULL, recovery_codes=NULL, session_version=session_version+1 WHERE id=?').run(u.id);
+    audit(req, '2fa_reset_by_admin', { target: `${u.role} ${u.email}` });
+    res.json({ ok: true });
+  });
   // Suppression définitive du compte et de ses résultats (droit à l'effacement).
   app.delete('/api/users/:id', auth(['admin']), gate, (req, res) => {
     const u = ownUser(req, Number(req.params.id)); if (!u) return res.status(404).json({ error: 'Compte introuvable.' });
+    if (u.id === req.user.id) return res.status(400).json({ error: 'Vous ne pouvez pas supprimer votre propre compte ici.' });
+    audit(req, 'user_deleted', { target: `${u.role} ${u.email}` });
     db.transaction(() => {
       db.prepare('DELETE FROM progress WHERE user_id=?').run(u.id);
       db.prepare('DELETE FROM ctf_state WHERE user_id=?').run(u.id);
@@ -797,7 +979,7 @@ function createApp(opts = {}) {
     if (used + buf.length > quotaOf(req.user.school_id)) return res.status(413).json({ error: 'Espace de stockage de l\'établissement plein.' });
     const stored = 'rendus/' + crypto.randomBytes(16).toString('hex') + '.pdf';
     fs.mkdirSync(path.join(uploadDir, String(req.user.school_id), 'rendus'), { recursive: true });
-    fs.writeFileSync(path.join(uploadDir, String(req.user.school_id), stored), buf, { mode: 0o640 });
+    fs.writeFileSync(path.join(uploadDir, String(req.user.school_id), stored), vault.seal(buf), { mode: 0o600 });
     const now = new Date().toISOString();
     db.transaction(() => {
       const fid = Number(db.prepare("INSERT INTO files (school_id,author_id,name,size,sha256,storage,kind,created_at) VALUES (?,?,?,?,?,?,'lab-report',?)")
@@ -821,7 +1003,7 @@ function createApp(opts = {}) {
     const abs = path.resolve(uploadDir, row.storage);
     if (!abs.startsWith(path.resolve(uploadDir) + path.sep) || !fs.existsSync(abs)) return res.status(404).json({ error: 'Fichier introuvable.' });
     res.set({ 'Content-Disposition': `attachment; filename="${row.name.replace(/[^\x20-\x7e]/g, '_').replace(/"/g, '')}"; filename*=UTF-8''${encodeURIComponent(row.name)}`, 'Content-Type': 'application/pdf', 'Cache-Control': 'private, max-age=60' });
-    fs.createReadStream(abs).pipe(res);
+    res.end(vault.open(fs.readFileSync(abs)));   // déchiffré à la volée (AES-256-GCM)
   });
   app.post('/api/labs/:id/submit', auth(['student']), gate, (req, res) => {
     const l = ownLab(req, res); if (!l) return;
@@ -1062,7 +1244,7 @@ function createApp(opts = {}) {
     }
     const dir = path.join(uploadDir, String(req.user.school_id), 'rendus'), stored = 'rendus/' + crypto.randomBytes(16).toString('hex') + (ext ? '.' + ext : '');
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(uploadDir, String(req.user.school_id), stored), buf, { mode: 0o640 });
+    fs.writeFileSync(path.join(uploadDir, String(req.user.school_id), stored), vault.seal(buf), { mode: 0o600 });
     const id = Number(db.prepare("INSERT INTO files (school_id,author_id,name,size,sha256,storage,kind,created_at) VALUES (?,?,?,?,?,?,'submission',?)")
       .run(req.user.school_id, req.user.id, name, buf.length, crypto.createHash('sha256').update(buf).digest('hex'), `${req.user.school_id}/${stored}`, new Date().toISOString()).lastInsertRowid);
     res.json({ file_id: id, name, size: buf.length });
@@ -1095,7 +1277,7 @@ function createApp(opts = {}) {
     const abs = path.join(uploadDir, row.storage);
     if (!abs.startsWith(path.resolve(uploadDir) + path.sep) || !fs.existsSync(abs)) return res.status(404).json({ error: 'Fichier introuvable.' });
     res.set({ 'Content-Disposition': `attachment; filename="${row.name.replace(/[^\x20-\x7e]/g, '_').replace(/"/g, '')}"; filename*=UTF-8''${encodeURIComponent(row.name)}`, 'Content-Type': 'application/octet-stream', 'Cache-Control': 'private, max-age=60' });
-    fs.createReadStream(abs).pipe(res);
+    res.end(vault.open(fs.readFileSync(abs)));   // déchiffré à la volée (AES-256-GCM)
   });
   // Notation par l'enseignant : note (sur le barème du devoir) et commentaire. Une fois noté, la réponse est verrouillée.
   app.post('/api/assignments/:id/grade', auth(['admin', 'teacher']), gate, (req, res) => {
@@ -1188,7 +1370,7 @@ function createApp(opts = {}) {
     const f = renduFileRow(r.k); if (!f) return res.status(404).json({ error: 'Fichier introuvable.' });
     let author = null, pages = null;
     try {
-      const buf = fs.readFileSync(path.join(uploadDir, f.storage)), txt = buf.toString('latin1');
+      const buf = vault.open(fs.readFileSync(path.join(uploadDir, f.storage))), txt = buf.toString('latin1');
       author = pdfAuthor(txt);
       const p = txt.match(/\/Type\s*\/Page(?!s)/g); pages = p ? p.length : null;
     } catch {}
@@ -1214,7 +1396,7 @@ function createApp(opts = {}) {
     const isPdf = /\.pdf$/i.test(f.name);
     res.set({ 'Content-Disposition': `${isPdf && req.query.inline ? 'inline' : 'attachment'}; filename="${f.name.replace(/[^\x20-\x7e]/g, '_').replace(/"/g, '')}"; filename*=UTF-8''${encodeURIComponent(f.name)}`,
       'Content-Type': isPdf ? 'application/pdf' : 'application/octet-stream', 'Cache-Control': 'private, max-age=60', 'X-Content-Type-Options': 'nosniff' });
-    fs.createReadStream(abs).pipe(res);
+    res.end(vault.open(fs.readFileSync(abs)));   // déchiffré à la volée (AES-256-GCM)
   });
   // Noter un rendu. TP donné en devoir ou devoir : la note va au devoir (et donc au bulletin) ; TP libre : note propre au compte rendu.
   app.post('/api/rendus/grade', auth(['admin', 'teacher']), gate, (req, res) => {
@@ -1290,6 +1472,7 @@ function createApp(opts = {}) {
       ON CONFLICT(user_id,lab_id) DO UPDATE SET score=excluded.score, max_score=excluded.max_score, feedback=excluded.feedback, grader_id=excluded.grader_id, graded_at=excluded.graded_at`).run(u.id, e.l.id, sc, e.max, fb, req.user.id, now);
     report.recordHistory(db, u.id);
     const g = report.grades(db, u.id);
+    audit(req, 'grade_changed', { target: `${u.name} (${u.email})`, detail: `${e.type === 'hw' ? 'devoir' : 'TP'} : ${String(req.body?.score ?? '').slice(0, 10)}` });
     res.json({ ok: true, grade: e.type === 'hw' ? report.assignmentGrade(db, e.a, u.id) : labGrade(u.id, e.l.id, e.a), general: g.averages.general });
   });
 
@@ -1445,7 +1628,7 @@ function createApp(opts = {}) {
     if (!/\.pdf$/i.test(name)) name += '.pdf';
     const dir = path.join(uploadDir, String(req.user.school_id)), stored = crypto.randomBytes(16).toString('hex') + '.pdf';
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, stored), buf, { mode: 0o640 });
+    fs.writeFileSync(path.join(dir, stored), vault.seal(buf), { mode: 0o600 });
     const id = Number(db.prepare("INSERT INTO files (school_id,author_id,name,size,sha256,storage,kind,created_at) VALUES (?,?,?,?,?,?,'course',?)")
       .run(req.user.school_id, req.user.id, name, buf.length, crypto.createHash('sha256').update(buf).digest('hex'), `${req.user.school_id}/${stored}`, new Date().toISOString()).lastInsertRowid);
     res.json({ id, name, size: buf.length });
@@ -1462,7 +1645,7 @@ function createApp(opts = {}) {
     const disp = req.query.download ? 'attachment' : 'inline';
     res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `${disp}; filename="${f.name.replace(/[^\x20-\x7e]/g, '_').replace(/"/g, '')}"; filename*=UTF-8''${encodeURIComponent(f.name)}`,
       'Cache-Control': 'private, max-age=300', 'X-Frame-Options': 'SAMEORIGIN', 'Content-Security-Policy': "frame-ancestors 'self'" });
-    fs.createReadStream(abs).pipe(res);
+    res.end(vault.open(fs.readFileSync(abs)));   // déchiffré à la volée (AES-256-GCM)
   });
   app.delete('/api/files/:id', auth(['admin', 'teacher']), gate, (req, res) => {
     const f = fileRow(req, req.params.id); if (!f) return res.status(404).json({ error: 'Fichier introuvable.' });
@@ -1565,7 +1748,43 @@ function createApp(opts = {}) {
   });
 
   /* ───── Export complet des données de l'établissement (réversibilité, droit d'accès) ───── */
-  app.get('/api/export', auth(['admin']), (req, res) => {
+  /* ───── Sécurité de l'établissement : journal, double authentification du personnel ───── */
+  const AUDIT_LABELS = {
+    login: 'Connexion', login_failed: 'Connexion refusée', logout: 'Déconnexion', password_changed: 'Mot de passe modifié',
+    password_reset_link: 'Mot de passe réinitialisé (lien e-mail)', password_reset_by_staff: 'Mot de passe réinitialisé par l\'établissement',
+    '2fa_enabled': 'Double authentification activée', '2fa_disabled': 'Double authentification désactivée', '2fa_reset_by_admin': 'Double authentification retirée par la direction',
+    '2fa_recovery_used': 'Code de secours utilisé', '2fa_recovery_regenerated': 'Nouveaux codes de secours', reauth_failed: 'Confirmation d\'identité refusée',
+    user_created: 'Compte créé', users_imported: 'Import de comptes', user_deleted: 'Compte supprimé', data_export: 'Export des données',
+    security_policy: 'Politique de sécurité modifiée', school_register: 'Inscription de l\'établissement', grade_changed: 'Note saisie ou modifiée',
+    file_download: 'Fichier consulté'
+  };
+  app.get('/api/security', auth(['admin']), (req, res) => {
+    const sid = req.user.school_id, since = new Date(Date.now() - 864e5).toISOString();
+    const s = db.prepare('SELECT require_2fa FROM schools WHERE id=?').get(sid);
+    const staff = db.prepare("SELECT id,name,role,email AS login,totp_enabled,last_login_at FROM users WHERE school_id=? AND role IN ('admin','teacher') ORDER BY role,name").all(sid)
+      .map(u => ({ ...u, totp_enabled: !!u.totp_enabled }));
+    const failed = db.prepare("SELECT COUNT(*) n FROM audit_log WHERE school_id=? AND action='login_failed' AND at>=?").get(sid, since).n;
+    const studentsWith2fa = db.prepare("SELECT COUNT(*) n FROM users WHERE school_id=? AND role='student' AND totp_enabled=1").get(sid).n;
+    res.json({ require_2fa: !!s.require_2fa, staff, failed_logins_24h: failed, students_with_2fa: studentsWith2fa, encryption: vault.dedicatedKey ? 'dedicated' : 'derived' });
+  });
+  app.put('/api/security', auth(['admin']), fresh, (req, res) => {
+    const want = !!req.body?.require_2fa;
+    const me2 = db.prepare('SELECT totp_enabled FROM users WHERE id=?').get(req.user.id);
+    if (want && !me2.totp_enabled) return res.status(400).json({ error: 'Activez d\'abord la double authentification sur votre propre compte.' });
+    db.prepare('UPDATE schools SET require_2fa=? WHERE id=?').run(want ? 1 : 0, req.user.school_id);
+    audit(req, 'security_policy', { detail: want ? 'double authentification obligatoire pour le personnel' : 'double authentification facultative' });
+    res.json({ ok: true, require_2fa: want });
+  });
+  app.get('/api/audit', auth(['admin']), (req, res) => {
+    const kind = String(req.query.kind || ''), where = ['school_id=?'], args = [req.user.school_id];
+    if (kind === 'alerts') where.push("(ok=0 OR action IN ('2fa_disabled','2fa_reset_by_admin','2fa_recovery_used','security_policy','data_export','user_deleted','password_reset_by_staff'))");
+    else if (kind === 'logins') where.push("action IN ('login','login_failed','logout')");
+    const rows = db.prepare(`SELECT id,actor,role,action,target,detail,ip,ua,ok,at FROM audit_log WHERE ${where.join(' AND ')} ORDER BY at DESC, id DESC LIMIT 500`).all(...args);
+    res.json({ items: rows.map(r => ({ ...r, ok: !!r.ok, label: AUDIT_LABELS[r.action] || r.action })) });
+  });
+
+  app.get('/api/export', auth(['admin']), fresh, (req, res) => {
+    audit(req, 'data_export');
     const sid = req.user.school_id, q = (sql, ...a) => db.prepare(sql).all(sid, ...a);
     const school = db.prepare('SELECT id,name,type,city,director_name,director_title,school_year,status,plan,trial_ends_at,period_end,created_at FROM schools WHERE id=?').get(sid);
     const data = {
@@ -1620,7 +1839,7 @@ function createApp(opts = {}) {
   });
 
   /* ───── Messagerie ───── */
-  require('./chat').mount({ app, db, auth, gate, text, uploadDir, quotaOf, UPLOAD_MAX, express, rate });
+  require('./chat').mount({ app, db, auth, gate, text, uploadDir, quotaOf, UPLOAD_MAX, express, rate, vault });
 
   /* ───── Site ───── */
   app.use('/api', (req, res) => res.status(404).json({ error: 'Introuvable.' }));
@@ -1648,7 +1867,7 @@ if (require.main === module) {
     const { errors, warnings } = require('./scripts/check-config').checkConfig(env);
     for (const m of [...errors, ...warnings]) console.warn('Configuration : ' + m);
   }
-  const stopBackups = startBackups(db, env.BACKUP_DIR || path.join(path.dirname(dbFile), 'backups'));
+  const stopBackups = startBackups(db, env.BACKUP_DIR || path.join(path.dirname(dbFile), 'backups'), require('./vault').createVault(env));
   const stopMaintenance = purge.startMaintenance({ db, env, mailer: app.locals.mailer, stripe: app.locals.stripe, uploadDir: app.locals.uploadDir, appUrl: (env.APP_URL || '').replace(/\/$/, '') });
   const server = app.listen(Number(env.PORT) || 3000, () => console.log(`CyberSafe Écoles prête sur le port ${server.address().port}`));
   // Connexions persistantes : plus longues que celles du navigateur et du reverse proxy (Caddy, Nginx),

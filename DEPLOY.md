@@ -23,6 +23,7 @@ Modèle complet et commenté : `.env.example`.
 |---|---|---|
 | `NODE_ENV=production` | oui | active HTTPS forcé, cookies sécurisés, HSTS |
 | `JWT_SECRET` | oui | 32 caractères aléatoires ou plus : `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"` |
+| `FILES_KEY` | oui | clé de chiffrement (AES-256-GCM) des fichiers déposés, des pièces jointes, des secrets de double authentification et des sauvegardes : `openssl rand -hex 32`. **Gardez-en une copie hors du serveur** (gestionnaire de mots de passe de l'entreprise) : sans elle, fichiers et sauvegardes sont illisibles. Ne la changez pas après l'ouverture. |
 | `APP_URL` | oui | adresse publique, ex. `https://ecoles.mon-domaine.fr` (sans `/` final) |
 | `DB_FILE` | oui | chemin du fichier SQLite sur le disque persistant (Docker : `/data/data.db`) |
 | `PORT` | non | 3000 par défaut (la plupart des hébergeurs le fournissent) |
@@ -34,7 +35,7 @@ Modèle complet et commenté : `.env.example`.
 | `COMPANY_*`, `HOSTING_*`, `DATA_LOCATION`, `MAIL_PROVIDER`… | avant l'ouverture | remplissent les pages légales, les devis et les factures (§8) |
 | `BANK_HOLDER`, `BANK_IBAN`, `BANK_BIC` | pour le virement | imprimés sur les devis, jamais affichés publiquement (§6) |
 
-Le serveur **refuse de démarrer** en production sans `JWT_SECRET` valide.
+Le serveur **refuse de démarrer** en production sans `JWT_SECRET` valide. Les mesures de sécurité (chiffrement, double authentification, journal, sauvegardes chiffrées, réponse à incident) sont décrites dans [`docs/securite.md`](docs/securite.md).
 
 ## 2. Option A (recommandée) : VPS en France avec Docker et HTTPS automatique
 

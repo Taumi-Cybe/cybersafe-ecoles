@@ -23,6 +23,8 @@ services:
         generateValue: true
       - key: OWNER_TOKEN
         generateValue: true
+      - key: FILES_KEY        # openssl rand -hex 32 (64 caractères hexadécimaux), copie à garder hors du serveur
+        sync: false
       - key: APP_URL
         sync: false
       - key: CONTACT_EMAIL

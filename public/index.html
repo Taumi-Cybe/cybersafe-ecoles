@@ -23,6 +23,7 @@
 <script src="/staff.js"></script>
 <script src="/quote.js"></script>
 <script src="/account.js"></script>
+<script src="/security.js"></script>
 <script src="/site.js"></script>
 </head>
 <body>
@@ -37,7 +38,7 @@ const ROLE={admin:'Établissement',teacher:'Enseignant',student:'Étudiant'};
 let me=null, globeCtl=null;
 
 // Appel à l'API. 401 : session expirée. 402 : abonnement inactif (traité ici, l'erreur est marquée « handled »).
-async function api(url,method='GET',body){
+async function api(url,method='GET',body,retried){
   let r;
   try{r=await fetch(url,{method,headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined})}
   catch{const e=new Error('Connexion impossible. Vérifiez votre réseau.');throw e}
@@ -47,6 +48,8 @@ async function api(url,method='GET',body){
   if(r.status===401&&me&&url!=='/api/login'){me=null;e.handled=true;render();}
   else if(r.status===402&&d.code==='subscription_required'){e.handled=true;Admin.gateScreen(d);}
   else if(r.status===403&&d.code==='password_change_required'&&me){e.handled=true;me.must_change_password=true;render();}
+  else if(r.status===403&&d.code==='totp_setup_required'&&me){e.handled=true;me.totp_setup_required=true;render();}
+  else if(r.status===403&&d.code==='reauth_required'&&me&&!retried){if(await Security.reauth())return api(url,method,body,true);e.handled=true;}
   throw e;
 }
 addEventListener('unhandledrejection',ev=>{if(ev.reason&&ev.reason.handled)ev.preventDefault()});
@@ -72,10 +75,12 @@ function render(){
   if(globeCtl){globeCtl.destroy();globeCtl=null}
   if(!me)return landing();
   if(me.must_change_password)return Account.firstPassword(app,render);
+  if(me.totp_setup_required)return Security.forcedSetup(app,render);
   const view={admin:()=>Admin.adminView('follow'),teacher:()=>Admin.teacherView(),student:()=>Campus.home('home')}[me.role];
   Promise.resolve().then(view).catch(e=>{
     if(e.handled)return;
-    app.innerHTML=`<div class="container"><div class="card gate"><h1>Un problème est survenu</h1><p class="mute">${esc(e.message)}</p><button class="btn" onclick="init()">Réessayer</button></div></div>`;
+    app.innerHTML=`<div class="container"><div class="card gate"><h1>Un problème est survenu</h1><p class="mute">${esc(e.message)}</p><button class="btn" id="retry">Réessayer</button></div></div>`;
+    $('#retry').onclick=init;
   });
 }
 

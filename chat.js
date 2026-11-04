@@ -26,7 +26,7 @@ const ALLOWED = { pdf: '%PDF', zip: 'PK', docx: 'PK', xlsx: 'PK', pptx: 'PK', od
   png: '\x89PNG', jpg: '\xff\xd8\xff', jpeg: '\xff\xd8\xff', gif: 'GIF8', webp: 'RIFF', txt: null, csv: null, md: null, py: null, sql: null, pcap: null, pcapng: null, log: null };
 const MIME = { pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' };
 
-function mount({ app, db, auth, gate, text, uploadDir, quotaOf, UPLOAD_MAX, express, rate }) {
+function mount({ app, db, auth, gate, text, uploadDir, quotaOf, UPLOAD_MAX, express, rate, vault }) {
   db.exec(SCHEMA);
   const now = () => new Date().toISOString();
   const me = req => db.prepare('SELECT u.id,u.name,u.role,u.school_id,u.class_id,s.type FROM users u JOIN schools s ON s.id=u.school_id WHERE u.id=?').get(req.user.id);
@@ -160,7 +160,7 @@ function mount({ app, db, auth, gate, text, uploadDir, quotaOf, UPLOAD_MAX, expr
     if (used + buf.length > quotaOf(u.school_id)) return res.status(413).json({ error: 'Espace de stockage de l\'établissement plein.' });
     const stored = `${u.school_id}/chat/` + crypto.randomBytes(16).toString('hex') + '.' + ext;
     fs.mkdirSync(path.join(uploadDir, String(u.school_id), 'chat'), { recursive: true });
-    fs.writeFileSync(path.join(uploadDir, stored), buf, { mode: 0o640 });
+    fs.writeFileSync(path.join(uploadDir, stored), vault.seal(buf), { mode: 0o600 });
     const id = Number(db.prepare("INSERT INTO files (school_id,author_id,name,size,sha256,storage,kind,created_at) VALUES (?,?,?,?,?,?,'chat',?)")
       .run(u.school_id, u.id, name, buf.length, crypto.createHash('sha256').update(buf).digest('hex'), stored, now()).lastInsertRowid);
     res.json({ file_id: id, name, size: buf.length });
@@ -179,7 +179,7 @@ function mount({ app, db, auth, gate, text, uploadDir, quotaOf, UPLOAD_MAX, expr
     res.set({ 'Content-Type': inline ? MIME[ext] : 'application/octet-stream', 'X-Content-Type-Options': 'nosniff',
       'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename="${f.name.replace(/[^\x20-\x7e]/g, '_').replace(/"/g, '')}"; filename*=UTF-8''${encodeURIComponent(f.name)}`,
       'Cache-Control': 'private, max-age=300', 'Content-Security-Policy': "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox" });
-    fs.createReadStream(abs).pipe(res);
+    res.end(vault.open(fs.readFileSync(abs)));   // déchiffré à la volée (AES-256-GCM)
   });
 }
 
