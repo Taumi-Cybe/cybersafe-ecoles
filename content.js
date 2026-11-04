@@ -27,5 +27,5 @@ module.exports = require('./content-captures').apply([
     ...require('./courses-parcours-bachelor'), ...require('./courses-parcours-master'),
     ...require('./courses-parcours-2a'), ...require('./courses-parcours-2b'), ...require('./courses-parcours-2c'),
     ...require('./courses-parcours-3a'), ...require('./courses-parcours-3b'),
-    ...require('./courses-15-bts-cyber')].map(build)
+    ...require('./courses-15-bts-cyber'), ...require('./courses-15-bts-iadata'), ...require('./courses-15-bts-dev')].map(build)
 ].filter(m => m.level === 'superieur'));

@@ -55,18 +55,34 @@ const TRACKS = {
     iadata: [
       'Bases de données relationnelles et SQL',
       'Modéliser les données : MCD, MLD et méthode Merise (BTS)',
+      'SQL pour l\'analyse : sous-requêtes, vues et fonctions de fenêtre (BTS)',
+      'Administrer une base de données : comptes, droits, sauvegardes et performances (BTS)',
+      'Bases NoSQL : documents, clés-valeurs et MongoDB (BTS)',
       'Python pour traiter des fichiers de données (BTS)',
+      'Qualité et nettoyage des données (BTS)',
+      'Récupérer des données : API, JSON et collecte web responsable (BTS)',
       'Statistiques appliquées et visualisation des données (BTS)',
       'Tableur avancé : tableaux croisés et reporting (BTS)',
+      'Tableaux de bord décisionnels avec Power BI (BTS)',
+      'Données personnelles pour l\'analyste : anonymiser et pseudonymiser (BTS)',
       'Premiers modèles d\'apprentissage automatique (BTS)',
-      'L\'IA au service du support informatique (BTS)'
+      'L\'IA au service du support informatique (BTS)',
+      'IA générative au travail : prompts, vérification et confidentialité (BTS)'
     ],
     dev: [
+      'Algorithmique et structures de données (BTS)',
       'Programmation orientée objet (BTS SLAM)',
+      'UML et conception : cas d\'utilisation, classes et séquences (BTS)',
       'Développement web : HTML, CSS, JavaScript et applications',
+      'Interfaces responsives et accessibles : CSS moderne et RGAA (BTS)',
+      'JavaScript moderne : modules, DOM, événements et appels d\'API (BTS)',
       'Application de gestion avec PHP et MySQL (BTS SLAM)',
+      'Créer une API REST avec Node.js et Express (BTS)',
+      'Framework MVC : une application de gestion avec Laravel (BTS)',
+      'Sécurité des applications : l\'OWASP Top 10 pour le développeur (BTS)',
       'Application mobile simple : de la maquette à l\'APK (BTS)',
       'Tests, Git et documentation d\'une application (BTS)',
+      'Gestion de projet agile avec Scrum (BTS)',
       'Support et services aux utilisateurs (ITIL, GLPI)',
       'Projet SLAM : de la demande client à l\'application livrée (BTS)'
     ]
