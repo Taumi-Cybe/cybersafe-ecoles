@@ -37,8 +37,8 @@
     d.innerHTML = `<div class="dlg-in"><h2>Mon compte</h2>
       <form id="pwf" class="acc-sec"><h3>Changer mon mot de passe</h3>
         ${field('pw0', 'Mot de passe actuel', 'type="password" autocomplete="current-password" required')}
-        ${field('pw1', 'Nouveau mot de passe (8 caractères minimum)', 'type="password" autocomplete="new-password" minlength="8" required')}
-        ${field('pw2', 'Confirmer le nouveau mot de passe', 'type="password" autocomplete="new-password" minlength="8" required')}
+        ${field('pw1', 'Nouveau mot de passe (10 caractères minimum)', 'type="password" autocomplete="new-password" minlength="10" required')}
+        ${field('pw2', 'Confirmer le nouveau mot de passe', 'type="password" autocomplete="new-password" minlength="10" required')}
         <div class="err" id="pwerr" role="alert"></div>
         <div class="right"><button class="btn sm">Enregistrer le mot de passe</button></div></form>
       <form id="ref" class="acc-sec"><h3>E-mail de récupération</h3>
@@ -46,9 +46,11 @@
         ${field('re0', 'Adresse e-mail de récupération', `type="email" autocomplete="email" value="${esc(rec)}" placeholder="prenom.nom@exemple.fr"`)}
         <div class="err" id="reerr" role="alert"></div>
         <div class="right"><button class="btn secondary sm">Enregistrer l'e-mail</button></div></form>
+      <section class="acc-sec" id="t2sec"></section>
       <div class="dlg-act"><button type="button" class="btn secondary sm" id="pwx">Fermer</button></div></div>`;
     document.body.appendChild(d); d.showModal();
     d.querySelector('#pwx').onclick = () => { d.close(); d.remove(); };
+    Security.accountSection(d.querySelector('#t2sec'));
     d.querySelector('#pwf').onsubmit = async e => {
       e.preventDefault();
       try { await api('/api/change-password', 'POST', { currentPassword: d.querySelector('#pw0').value, newPassword: d.querySelector('#pw1').value, confirmPassword: d.querySelector('#pw2').value }); toast('Mot de passe modifié.'); d.querySelector('#pwf').reset(); }
@@ -109,7 +111,7 @@
   // [clé, libellé, icône, [[page, libellé], …]] — une rubrique d'une seule page n'affiche pas de second niveau.
   const ADMIN_NAV = [
     ['home', 'Accueil', 'house', [['follow', 'Suivi']]],
-    ['school', 'Classes et comptes', 'users', [['classes', 'Classes'], ['accounts', 'Comptes']]],
+    ['school', 'Classes et comptes', 'users', [['classes', 'Classes'], ['accounts', 'Comptes'], ['security', 'Sécurité']]],
     ['teach', 'Pédagogie', 'graduation-cap', [['courses', 'Cours'], ['homework', 'Devoirs'], ['labs', 'TP']]],
     ['notes', 'Notes', 'pen-line', [['rendus', 'À corriger'], ['book', 'Carnet de notes'], ['reports', 'Bulletins']]],
     ['messages', 'Messages', 'message-circle', [['messages', 'Messages']]],
@@ -143,11 +145,11 @@
     if (bill.allowed) { Chat.badge(); rendusBadge(); }
     const pane = $('#pane');
     ({ follow: p => followPane(p, true), classes: classesPane, accounts: accountsPane, courses: p => Staff.coursesPane(p), homework: p => Staff.homeworkPane(p), labs: p => Labs.teacherPane(p, () => api('/api/classes')),
-      rendus: p => Rendus.pane(p, 'inbox'), book: p => Rendus.pane(p, 'book'), messages: p => Chat.pane(p), reports: p => Staff.reportsPane(p, true), billing: billingPane })[tab](pane, bill);
+      rendus: p => Rendus.pane(p, 'inbox'), book: p => Rendus.pane(p, 'book'), messages: p => Chat.pane(p), reports: p => Staff.reportsPane(p, true), billing: billingPane, security: p => Security.pane(p) })[tab](pane, bill);
   }
 
   function banner(b) {
-    if (b.state === 'trial') { const n = daysLeft(b.ends_at); return `<div class="notice">Essai gratuit : <b>${n} jour${n > 1 ? 's' : ''}</b> restant${n > 1 ? 's' : ''} (${b.students}/${b.limit} étudiants). <a href="#" onclick="adminGo('billing');return false">Voir les formules</a></div>`; }
+    if (b.state === 'trial') { const n = daysLeft(b.ends_at); return `<div class="notice">Essai gratuit : <b>${n} jour${n > 1 ? 's' : ''}</b> restant${n > 1 ? 's' : ''} (${b.students}/${b.limit} étudiants). <a href="#" data-admin-go="billing">Voir les formules</a></div>`; }
     if (b.state === 'past_due') return `<div class="notice warn">Le dernier paiement n'a pas abouti. Mettez à jour votre moyen de paiement dans l'onglet Facturation pour éviter la suspension.</div>`;
     if (b.cancel_at_period_end && b.allowed) return `<div class="notice">Votre abonnement prend fin le ${fmtDate(b.ends_at)}.</div>`;
     return '';
@@ -392,7 +394,7 @@
         ${o.status === 'pending' ? `<button class="btn ghost sm" data-ocancel="${o.id}">Annuler</button>` : ''}</td></tr>`).join('')}</tbody></table></div>
       ${O.orders.some(o => o.status === 'pending') ? `<p class="note">Virement à ${O.terms_days} jours, en indiquant le numéro du devis. L'abonnement démarre dès que le paiement est reçu, et la facture acquittée apparaît ici.</p>` : ''}</section>` : '';
     const exportCard = `<section class="card"><div class="toolbar"><div><h2>Vos données</h2><p class="mute">Téléchargez à tout moment l'ensemble des données de l'établissement : classes, comptes, résultats, devoirs, appréciations et cours créés (format JSON, sans les mots de passe).</p></div>
-      <a class="btn secondary sm" href="/api/export" download>${icon('download', 16)} Exporter toutes les données</a></div></section>`;
+      <a class="btn secondary sm" href="/api/export" data-secure-dl="/api/export">${icon('download', 16)} Exporter toutes les données</a></div></section>`;
     const dangerCard = `<section class="card danger-zone"><div class="toolbar"><div><h2>Supprimer l'établissement</h2><p class="mute">Efface définitivement les classes, les comptes (direction comprise), les résultats, les devoirs et les cours créés. Les factures déjà émises sont conservées, comme l'exige la loi. ${bill.purge_at ? '' : `Sans abonnement, cette suppression a lieu automatiquement ${bill.retention_days} jours après la fin de l'accès.`}</p></div>
       <button type="button" class="btn danger sm" id="delschool">Supprimer…</button></div></section>`;
     pane.innerHTML = status.replace('</section>', purgeNote + '</section>') + cards + '<div id="bmsg"></div>' + ordersCard + exportCard + dangerCard;
@@ -413,7 +415,7 @@
     const d = document.createElement('dialog'); d.className = 'dlg';
     d.innerHTML = `<form id="dsf"><h2>Supprimer définitivement l'établissement ?</h2>
       <p>Toutes les données de <b>${esc(me.school || '')}</b> seront effacées <b>immédiatement et sans retour possible</b> : classes, comptes des étudiants, des enseignants et de la direction, résultats, devoirs, appréciations, cours créés.</p>
-      <p class="mute">Pensez à <a href="/api/export" download>exporter vos données</a> avant. ${bill.auto_renew ? 'Résiliez d\'abord votre abonnement par carte.' : ''}</p>
+      <p class="mute">Pensez à <a href="/api/export" data-secure-dl="/api/export">exporter vos données</a> avant. ${bill.auto_renew ? 'Résiliez d\'abord votre abonnement par carte.' : ''}</p>
       ${field('ds1', `Recopiez le nom de l'établissement : <b>${esc(me.school || '')}</b>`, 'required autocomplete="off"')}
       ${field('ds2', 'Votre mot de passe', 'type="password" required autocomplete="current-password"')}
       <div class="err" id="dserr" role="alert"></div>
@@ -486,5 +488,6 @@
   }
 
   window.adminGo = t => adminView(t);
+  document.addEventListener('click', e => { const a = e.target.closest('[data-admin-go]'); if (a) { e.preventDefault(); adminView(a.dataset.adminGo); } });
   window.Admin = { adminView, teacherView, gateScreen, passwordDialog, stripeReturn, ui: { modal, confirmBox, toast, field, sel, download } };
 })();

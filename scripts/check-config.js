@@ -12,6 +12,8 @@ function checkConfig(env = process.env) {
   // Indispensable
   if (!has('JWT_SECRET') || env.JWT_SECRET.length < 32) errors.push('JWT_SECRET : 32 caractères aléatoires minimum (générer : node -e "console.log(require(\'crypto\').randomBytes(32).toString(\'hex\'))").');
   else ok.push('Secret des sessions');
+  if (!/^[0-9a-f]{64}$/i.test(String(env.FILES_KEY || '').trim())) errors.push('FILES_KEY : clé de chiffrement des fichiers et sauvegardes, 64 caractères hexadécimaux (générer : openssl rand -hex 32). Conservez-en une copie hors du serveur : sans elle, fichiers et sauvegardes sont illisibles.');
+  else ok.push('FILES_KEY : fichiers déposés et sauvegardes chiffrés (AES-256-GCM)');
   if (!has('APP_URL')) errors.push('APP_URL : adresse publique du site (https://…), utilisée dans les e-mails et par Stripe.');
   else if (!/^https:\/\/[^/]+/.test(env.APP_URL)) errors.push('APP_URL doit commencer par https:// en production.');
   else if (/\/$/.test(env.APP_URL)) warnings.push('APP_URL : retirez le « / » final.');

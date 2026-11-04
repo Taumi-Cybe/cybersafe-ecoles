@@ -21,7 +21,7 @@ async function verifyPassword(pw, stored) {
 
 // Mot de passe provisoire lisible (sans caractères ambigus : 0/O, 1/l/I).
 const ALPHABET = 'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-function genPassword(n = 8) {
+function genPassword(n = 10) {
   let s = '';
   for (let i = 0; i < n; i++) s += ALPHABET[crypto.randomInt(ALPHABET.length)];
   return s;

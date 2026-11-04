@@ -140,7 +140,11 @@ const MIGRATIONS = [
   ['schools', 'trial_limit', 'INTEGER'], ['schools', 'owner_note', 'TEXT'], ['schools', 'deleted_at', 'TEXT'], ['schools', 'purge_warned_for', 'TEXT'],
   ['users', 'must_change_password', 'INTEGER NOT NULL DEFAULT 0'], ['assignments', 'max_score', 'REAL NOT NULL DEFAULT 20'], ['schools', 'period_scheme', 'TEXT'],
   ['submissions', 'file_id', 'INTEGER'], ['submissions', 'text', "TEXT NOT NULL DEFAULT ''"], ['users', 'recovery_email', 'TEXT'],
-  ['files', 'kind', "TEXT NOT NULL DEFAULT 'course'"]
+  ['files', 'kind', "TEXT NOT NULL DEFAULT 'course'"],
+  // Sécurité : révocation des sessions, double authentification (TOTP), politique d'établissement.
+  ['users', 'session_version', 'INTEGER NOT NULL DEFAULT 0'], ['users', 'totp_secret', 'TEXT'], ['users', 'totp_enabled', 'INTEGER NOT NULL DEFAULT 0'],
+  ['users', 'recovery_codes', 'TEXT'], ['users', 'last_login_at', 'TEXT'], ['schools', 'require_2fa', 'INTEGER NOT NULL DEFAULT 0'],
+  ['assignments', 'file_id', 'INTEGER']
 ];
 
 function open(file) {
@@ -151,7 +155,12 @@ function open(file) {
 CREATE TABLE IF NOT EXISTS project_runs (
   id INTEGER PRIMARY KEY, school_id INTEGER NOT NULL, class_id INTEGER NOT NULL, project_id TEXT NOT NULL,
   author_id INTEGER, start_at TEXT NOT NULL, assignment_ids TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE(class_id, project_id)
-);`);
+);
+CREATE TABLE IF NOT EXISTS audit_log (
+  id INTEGER PRIMARY KEY, school_id INTEGER, user_id INTEGER, actor TEXT, role TEXT, action TEXT NOT NULL,
+  target TEXT, detail TEXT, ip TEXT, ua TEXT, ok INTEGER NOT NULL DEFAULT 1, at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_audit_school ON audit_log(school_id, at);`);
   for (const [table, col, ddl] of MIGRATIONS) {
     if (!raw.prepare(`PRAGMA table_info(${table})`).all().some(c => c.name === col)) raw.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${ddl}`);
   }
@@ -255,17 +264,24 @@ function mergeModuleInto(db, from, to) {
 }
 
 // Sauvegardes : une copie par jour, les 7 dernières sont conservées.
-function backupNow(db, dir, keepDays = 7) {
+// Sauvegarde quotidienne de la base. Avec un coffre (vault.js), la copie est chiffrée (AES-256-GCM, « .db.enc ») :
+// une sauvegarde volée est illisible sans FILES_KEY. Restauration : node scripts/restore-backup.js <fichier.db.enc> <cible.db>
+function backupNow(db, dir, keepDays = 7, vault = null) {
   fs.mkdirSync(dir, { recursive: true });
-  const name = `data-${new Date().toISOString().slice(0, 10)}.db`, target = path.join(dir, name);
+  const day = new Date().toISOString().slice(0, 10), plain = path.join(dir, `data-${day}.db`), target = vault ? plain + '.enc' : plain;
   let created = false;
-  if (!fs.existsSync(target)) { db.exec(`VACUUM INTO '${target.replace(/'/g, "''")}'`); created = true; }
-  const files = fs.readdirSync(dir).filter(f => /^data-\d{4}-\d{2}-\d{2}\.db$/.test(f)).sort();
+  if (!fs.existsSync(target)) {
+    const tmp = vault ? path.join(dir, `.tmp-${process.pid}-${Date.now()}.db`) : plain;
+    db.exec(`VACUUM INTO '${tmp.replace(/'/g, "''")}'`);
+    if (vault) { fs.writeFileSync(target, vault.seal(fs.readFileSync(tmp)), { mode: 0o600 }); fs.unlinkSync(tmp); }
+    created = true;
+  }
+  const files = fs.readdirSync(dir).filter(f => /^data-\d{4}-\d{2}-\d{2}\.db(\.enc)?$/.test(f)).sort();
   files.slice(0, Math.max(0, files.length - keepDays)).forEach(f => fs.unlinkSync(path.join(dir, f)));
   return { target, created };
 }
-function startBackups(db, dir) {
-  const run = () => { try { backupNow(db, dir); } catch (e) { console.error('Sauvegarde impossible :', e.message); } };
+function startBackups(db, dir, vault = null) {
+  const run = () => { try { backupNow(db, dir, 7, vault); } catch (e) { console.error('Sauvegarde impossible :', e.message); } };
   run();
   const t = setInterval(run, 6 * 3600 * 1000); t.unref();
   return () => clearInterval(t);

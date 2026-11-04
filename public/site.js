@@ -19,6 +19,8 @@
         <h2 class="auth-t" id="authT">Se connecter</h2>
         ${field('le', 'Identifiant ou e-mail', 'type="text" name="email" autocomplete="username" autocapitalize="none" spellcheck="false" required')}
         ${field('lp', 'Mot de passe', 'type="password" name="password" autocomplete="current-password" required')}
+        <div class="field" id="lcode" hidden><label for="lc">Code de vérification</label><input id="lc" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="11" placeholder="123 456" disabled>
+          <small class="mute">Code à 6 chiffres de votre application, ou un code de secours.</small></div>
         <div class="err" id="lerr" role="alert"></div>
         <button class="abtn block">Se connecter</button>
         <button type="button" class="link-btn" id="forgot">Mot de passe oublié ?</button></form>
@@ -29,7 +31,7 @@
         ${field('rs', 'Établissement', 'name="school" required')}
         ${field('rn', 'Votre nom', 'name="name" autocomplete="name" required')}
         ${field('re', 'E-mail', 'type="email" name="email" autocomplete="email" required')}
-        ${field('rp', 'Mot de passe (8 caractères min.)', 'type="password" name="password" autocomplete="new-password" minlength="8" required')}
+        ${field('rp', 'Mot de passe (10 caractères min.)', 'type="password" name="password" autocomplete="new-password" minlength="10" required')}
         <div class="err" id="rerr" role="alert"></div>
         <button class="abtn block">Créer le compte</button></form>
     </dialog>`;
@@ -157,7 +159,15 @@
     if (/^#(connexion|login)$/.test(location.hash) || /^\/connexion\/?$/.test(location.pathname)) openAuth('login');
     if (/^#(inscription|essai)$/.test(location.hash) || /^\/inscription\/?$/.test(location.pathname)) openAuth('register');
 
-    $('#lf').onsubmit = async e => { e.preventDefault(); $('#lerr').textContent = ''; try { await handlers.login(Object.fromEntries(new FormData(e.target))); } catch (x) { $('#lerr').textContent = x.message; } };
+    $('#lf').onsubmit = async e => {
+      e.preventDefault(); $('#lerr').textContent = '';
+      try { await handlers.login(Object.fromEntries(new FormData(e.target))); }
+      catch (x) {
+        // Double authentification : le mot de passe est bon, on demande le code de l'application.
+        if (x.code === 'totp_required' && $('#lcode').hidden) { $('#lcode').hidden = false; $('#lc').disabled = false; $('#lc').focus(); return; }
+        $('#lerr').textContent = x.message;
+      }
+    };
     $('#forgot').onclick = () => { dlg.close(); window.Account && Account.forgot($('#le').value); };
     if (window.Account && Account.pendingReset()) setTimeout(() => Account.reset(Account.pendingReset()), 300);
     $('#rf').onsubmit = async e => {
