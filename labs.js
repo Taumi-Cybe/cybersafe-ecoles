@@ -186,7 +186,9 @@ const LABS = [
 const NIVEAU = { 'tp-l-motdepasse': 1, 'tp-l-metadonnees': 1, 'tp-s-cyberchef': 1, 'tp-s-wireshark': 2, 'tp-s-packettracer': 2, 'tp-s-vm-linux': 2 };
 LABS.forEach(l => { if (!l.niveau) l.niveau = NIVEAU[l.id] || 2; });
 LABS.push(...require('./labs-extra'), ...require('./labs-dev-ia'));
-LABS.sort((x, y) => (x.level === y.level ? 0 : x.level === 'lycee' ? -1 : 1) || x.niveau - y.niveau);
+// Plateforme 100 % supérieur : les TP de niveau lycée ne sont plus proposés.
+for (let i = LABS.length - 1; i >= 0; i--) if (LABS[i].level !== 'superieur') LABS.splice(i, 1);
+LABS.sort((x, y) => x.niveau - y.niveau);
 const NIVEAUX = { 1: 'Découverte', 2: 'Intermédiaire', 3: 'Avancé' };
 
 const byId = new Map(LABS.map(l => [l.id, l]));

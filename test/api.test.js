@@ -58,7 +58,7 @@ function boot(extra = {}) {
   return { app, db, base, client, webhook, calls, subs, close };
 }
 
-async function school(ctx, tag = 'a', type = 'lycee') {
+async function school(ctx, tag = 'a', type = 'superieur') {
   const admin = ctx.client();
   // Supérieur : la formation est obligatoire ; par défaut, les classes créées par les tests sont en Cybersécurité.
   if (type === 'superieur') { const post = admin.post; admin.post = (u, b = {}) => post(u, u === '/api/classes' && !('specialite' in b) ? { ...b, specialite: 'cyber' } : b); }
@@ -74,11 +74,11 @@ test('inscription, essai, connexion et déconnexion', async () => {
   const ctx = boot();
   try {
     const { admin } = await school(ctx);
-    const me = await admin.get('/api/me'); assert.equal(me.data.role, 'admin'); assert.equal(me.data.school, 'Établissement a'); assert.equal(me.data.school_type, 'lycee');
+    const me = await admin.get('/api/me'); assert.equal(me.data.role, 'admin'); assert.equal(me.data.school, 'Établissement a'); assert.equal(me.data.school_type, 'superieur');
     const b = await admin.get('/api/billing'); assert.equal(b.data.state, 'trial'); assert.equal(b.data.allowed, true); assert.equal(b.data.limit, plans.TRIAL_MAX_STUDENTS);
-    assert.equal((await ctx.client().post('/api/register-school', { school: 'X', type: 'lycee', name: 'Y', email: 'dir-a@test.fr', password: 'motdepasse1' })).status, 409);
-    assert.equal((await ctx.client().post('/api/register-school', { school: 'X', type: 'lycee', name: 'Y', email: 'pas-un-email', password: 'motdepasse1' })).status, 400);
-    assert.equal((await ctx.client().post('/api/register-school', { school: 'X', type: 'lycee', name: 'Y', email: 'z@test.fr', password: 'court' })).status, 400);
+    assert.equal((await ctx.client().post('/api/register-school', { school: 'X', type: 'superieur', name: 'Y', email: 'dir-a@test.fr', password: 'motdepasse1' })).status, 409);
+    assert.equal((await ctx.client().post('/api/register-school', { school: 'X', type: 'superieur', name: 'Y', email: 'pas-un-email', password: 'motdepasse1' })).status, 400);
+    assert.equal((await ctx.client().post('/api/register-school', { school: 'X', type: 'superieur', name: 'Y', email: 'z@test.fr', password: 'court' })).status, 400);
     const other = ctx.client();
     assert.equal((await other.post('/api/login', { email: 'DIR-A@test.fr ', password: 'motdepasse1' })).status, 200, 'identifiant insensible à la casse');
     assert.equal((await ctx.client().post('/api/login', { email: 'dir-a@test.fr', password: 'faux' })).status, 401);
@@ -103,7 +103,7 @@ test('parcours complet : classe, comptes, élève, quiz, tableau de bord', async
   try {
     const { admin } = await school(ctx);
     const teacher = (await admin.post('/api/users', { role: 'teacher', name: 'M. Durand', email: 'prof@test.fr', password: 'motdepasse1' })).data;
-    const cls = (await admin.post('/api/classes', { name: '2nde B', level: 'lycee', teacher_id: teacher.id })).data;
+    const cls = (await admin.post('/api/classes', { name: 'BTS SIO 1', level: 'superieur', teacher_id: teacher.id })).data;
     assert.equal((await admin.post('/api/classes', { name: 'X', level: 'inconnu' })).status, 400);
     const st = (await admin.post('/api/users', { role: 'student', name: 'Léa Martin', email: 'lea', class_id: cls.id })).data;
     assert.equal(st.login, 'lea'); assert.match(st.password, /^[A-Za-z2-9]{8}$/, 'mot de passe provisoire généré');
@@ -111,11 +111,11 @@ test('parcours complet : classe, comptes, élève, quiz, tableau de bord', async
 
     const s = ctx.client();
     assert.equal((await s.post('/api/login', { email: 'lea', password: st.password })).status, 200);
-    const mods = (await s.get('/api/modules')).data; const NL = ctx.db.prepare("SELECT COUNT(*) n FROM modules WHERE level='lycee'").get().n; assert.ok(NL >= 10); assert.equal(mods.length, NL); assert.ok(mods.every(m => m.level === 'lycee' && m.category));
+    const P = require('../programmes'); const mods = (await s.get('/api/modules')).data; const NL = P.TRACKS.bts.cyber.length; assert.ok(NL >= 5); assert.equal(mods.length, NL); assert.ok(mods.every(m => m.level === 'superieur' && m.category));
     const m = (await s.get('/api/modules/' + mods[0].id)).data; assert.ok(m.steps.length >= 4); assert.equal(m.questions.length, require('../content').find(x => x.title === m.title).questions.length); assert.ok(m.steps.some(x => x.kind), 'le module contient un défi interactif');
     assert.ok(!JSON.stringify(m.questions).includes('"answer"'), 'les bonnes réponses du quiz ne sont pas envoyées avec la leçon');
-    const other = db => db.prepare("SELECT id FROM modules WHERE level='superieur' LIMIT 1").get().id;
-    assert.equal((await s.get('/api/modules/' + other(ctx.db))).status, 403, 'module d\'un autre niveau refusé');
+    const other = db => db.prepare('SELECT id FROM modules WHERE title=?').get(P.TRACKS.bts.iadata[0]).id;
+    assert.equal((await s.get('/api/modules/' + other(ctx.db))).status, 403, 'module d\'une autre formation refusé');
     assert.equal((await s.post(`/api/modules/${other(ctx.db)}/submit`, { answers: {} })).status, 403);
     const q = m.questions[0]; const chk = (await s.post(`/api/modules/${m.id}/check`, { question_id: q.id, choice: 0 })).data;
     assert.equal(typeof chk.correct, 'boolean'); assert.ok(chk.explanation);
@@ -128,43 +128,39 @@ test('parcours complet : classe, comptes, élève, quiz, tableau de bord', async
     const dash = (await t.get('/api/dashboard')).data; assert.equal(dash.length, 1);
     assert.deepEqual(dash[0].students.map(x => [x.name, x.modulesDone, x.modulesTotal, x.avgScore]), [['Léa Martin', 1, NL, 100]]);
     assert.equal(dash[0].completion, Math.round(100 / NL));
-    await admin.post('/api/classes', { name: 'Classe sans prof', level: 'lycee' });
+    await admin.post('/api/classes', { name: 'Classe sans prof', level: 'superieur' });
     assert.equal((await t.get('/api/dashboard')).data.length, 1, 'un enseignant ne voit que ses classes');
     assert.equal((await admin.get('/api/dashboard')).data.length, 2);
   } finally { ctx.close(); }
 });
 
-test('niveaux : seuls lycée et supérieur existent', async () => {
+test('niveaux : plateforme réservée au supérieur', async () => {
   const ctx = boot();
   try {
     const { admin } = await school(ctx);
-    assert.equal((await ctx.client().post('/api/register-school', { school: 'X', name: 'Y', email: 'x@test.fr', password: 'motdepasse1' })).status, 400, 'type d\'établissement obligatoire');
-    assert.equal((await ctx.client().post('/api/register-school', { school: 'X', type: 'college', name: 'Y', email: 'x@test.fr', password: 'motdepasse1' })).status, 400);
-    for (const bad of ['primaire', 'college', 'superieur']) assert.equal((await admin.post('/api/classes', { name: 'X', level: bad })).status, 400, 'niveau refusé dans un lycée : ' + bad);
-    assert.equal((await admin.post('/api/classes', { name: 'Seconde 1' })).status, 200, 'niveau du lycée par défaut');
-    assert.equal((await admin.get('/api/me')).data.school_type, 'lycee');
-    const sup = await school(ctx, 'u', 'superieur');
-    assert.equal((await sup.admin.post('/api/classes', { name: 'L1', level: 'lycee' })).status, 400);
-    const l1 = (await sup.admin.post('/api/classes', { name: 'Licence 1' })).data;
+    assert.equal((await ctx.client().post('/api/register-school', { school: 'X', name: 'Y', email: 'x@test.fr', password: 'motdepasse1' })).status, 200, 'type facultatif : supérieur');
+    for (const bad of ['lycee', 'college']) assert.equal((await ctx.client().post('/api/register-school', { school: 'X', type: bad, name: 'Y', email: bad + '@test.fr', password: 'motdepasse1' })).status, 400, 'refusé : ' + bad);
+    for (const bad of ['primaire', 'college', 'lycee']) assert.equal((await admin.post('/api/classes', { name: 'X', level: bad })).status, 400, 'niveau refusé : ' + bad);
+    const l1 = (await admin.post('/api/classes', { name: 'Licence 1' })).data;
     assert.equal(ctx.db.prepare('SELECT level FROM classes WHERE id=?').get(l1.id).level, 'superieur');
-    const supMods = (await sup.admin.get('/api/modules')).data; assert.ok(supMods.length > 5 && supMods.every(m => m.level === 'superieur'), 'le personnel du supérieur ne voit que les cours du supérieur');
     const levels = ctx.db.prepare('SELECT DISTINCT level FROM modules ORDER BY level').all().map(r => r.level);
-    assert.deepEqual(levels, ['lycee', 'superieur']);
-    // une base existante avec d'anciennes classes est ramenée au lycée au démarrage
+    assert.deepEqual(levels, ['superieur']);
+    // une base existante avec d'anciens lycées et classes de lycée passe entièrement dans le supérieur au démarrage
     const f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'cs-')), 'old.db');
-    const d = open(f); d.prepare("INSERT INTO schools (name) VALUES ('Old')").run();
-    d.prepare("INSERT INTO classes (school_id,name,level) VALUES (1,'CE2','primaire'),(1,'6e','college'),(1,'L3','superieur')").run(); d.close();
+    const d = open(f); d.prepare("INSERT INTO schools (name,type) VALUES ('Old','lycee')").run();
+    d.prepare("INSERT INTO classes (school_id,name,level) VALUES (1,'CE2','primaire'),(1,'Seconde','lycee'),(1,'L3','superieur')").run();
+    d.prepare("DELETE FROM meta WHERE key='superieur_only_v1'").run(); d.close();
     const d2 = open(f);
-    assert.deepEqual(d2.prepare('SELECT level FROM classes ORDER BY id').all().map(r => r.level), ['lycee', 'lycee', 'superieur']);
+    assert.deepEqual(d2.prepare('SELECT level FROM classes ORDER BY id').all().map(r => r.level), ['superieur', 'superieur', 'superieur']);
+    assert.equal(d2.prepare('SELECT type FROM schools').get().type, 'superieur');
     d2.close();
   } finally { ctx.close(); }
 });
-
 test('isolation entre établissements', async () => {
   const ctx = boot();
   try {
     const a = await school(ctx, 'a'), b = await school(ctx, 'b');
-    const clsA = (await a.admin.post('/api/classes', { name: 'A1', level: 'lycee' })).data;
+    const clsA = (await a.admin.post('/api/classes', { name: 'A1', level: 'superieur' })).data;
     const stA = (await a.admin.post('/api/users', { role: 'student', name: 'Élève A', email: 'eleve.a', class_id: clsA.id })).data;
     assert.equal((await b.admin.post('/api/users', { role: 'student', name: 'Intrus', email: 'intrus', class_id: clsA.id })).status, 400, 'classe d\'un autre établissement');
     assert.equal((await b.admin.del('/api/users/' + stA.id)).status, 404);
@@ -178,7 +174,7 @@ test('import en masse, mots de passe, suppression', async () => {
   const ctx = boot();
   try {
     const { admin } = await school(ctx);
-    const cls = (await admin.post('/api/classes', { name: 'L1 A', level: 'lycee' })).data;
+    const cls = (await admin.post('/api/classes', { name: 'L1 A', level: 'superieur' })).data;
     const rows = [{ name: 'Léa Martin' }, { name: 'Léa Martin' }, { name: 'Noah Bernard', login: 'noah.b' }, { name: '' }, { name: 'Inès Petit', login: 'noah.b' }, { name: 'Zoé Éclair', login: 'ab' }];
     const r = (await admin.post('/api/users/import', { class_id: cls.id, rows })).data;
     assert.deepEqual(r.created.map(x => x.login), ['lea.martin', 'lea.martin2', 'noah.b']);
@@ -196,7 +192,7 @@ test('import en masse, mots de passe, suppression', async () => {
     assert.equal((await s2.post('/api/password', { current: reset.password, next: 'nouveaumdp1' })).status, 200);
     assert.equal((await ctx.client().post('/api/login', { email: 'lea.martin', password: 'nouveaumdp1' })).status, 200);
 
-    const mod = ctx.db.prepare("SELECT id FROM modules WHERE level='lycee' LIMIT 1").get().id;
+    const mod = (await s2.get('/api/modules')).data[0].id;
     await s2.post(`/api/modules/${mod}/submit`, { answers: {} });
     assert.equal(ctx.db.prepare('SELECT COUNT(*) n FROM progress WHERE user_id=?').get(lea.id).n, 1);
     assert.equal((await admin.patch('/api/users/' + lea.id, { class_id: null })).status, 200);
@@ -239,7 +235,7 @@ test('limite d\'élèves pendant l\'essai', async () => {
   const ctx = boot();
   try {
     const { admin } = await school(ctx);
-    const cls = (await admin.post('/api/classes', { name: 'C', level: 'lycee' })).data;
+    const cls = (await admin.post('/api/classes', { name: 'C', level: 'superieur' })).data;
     assert.equal((await admin.post('/api/users', { role: 'student', name: 'A', email: 'aaa', class_id: cls.id })).status, 200);
     const r = await admin.post('/api/users/import', { class_id: cls.id, rows: [{ name: 'B' }, { name: 'C' }, { name: 'D' }] });
     assert.equal(r.status, 402); assert.equal(r.data.code, 'seat_limit');
@@ -254,12 +250,12 @@ test('fin d\'essai : accès bloqué, facturation toujours accessible', async () 
   const ctx = boot();
   try {
     const { admin, schoolId } = await school(ctx);
-    const cls = (await admin.post('/api/classes', { name: 'C', level: 'lycee' })).data;
+    const cls = (await admin.post('/api/classes', { name: 'C', level: 'superieur' })).data;
     const st = (await admin.post('/api/users', { role: 'student', name: 'Léa', email: 'lea', class_id: cls.id })).data;
     const s = ctx.client(); await s.post('/api/login', { email: 'lea', password: st.password });
     assert.equal((await s.get('/api/modules')).status, 200);
     ctx.db.prepare('UPDATE schools SET trial_ends_at=? WHERE id=?').run(new Date(Date.now() - 1000).toISOString(), schoolId);
-    for (const r of [await s.get('/api/modules'), await admin.get('/api/dashboard'), await admin.get('/api/users'), await admin.post('/api/classes', { name: 'N', level: 'lycee' })]) {
+    for (const r of [await s.get('/api/modules'), await admin.get('/api/dashboard'), await admin.get('/api/users'), await admin.post('/api/classes', { name: 'N', level: 'superieur' })]) {
       assert.equal(r.status, 402); assert.equal(r.data.code, 'subscription_required');
     }
     assert.equal((await admin.get('/api/me')).status, 200);
@@ -271,7 +267,7 @@ test('paiement Stripe : session, webhooks signés, renouvellement, annulation', 
   const ctx = boot({ APP_URL: 'https://ecoles.example.com/' });
   try {
     const { admin, schoolId } = await school(ctx);
-    const cls = (await admin.post('/api/classes', { name: 'C', level: 'lycee' })).data;
+    const cls = (await admin.post('/api/classes', { name: 'C', level: 'superieur' })).data;
     const st = (await admin.post('/api/users', { role: 'student', name: 'Léa', email: 'lea', class_id: cls.id })).data;
     const s = ctx.client(); await s.post('/api/login', { email: 'lea', password: st.password });
 
@@ -341,9 +337,9 @@ test('formule : un établissement trop grand ne peut pas la choisir', async () =
   const ctx = boot();
   try {
     const { admin } = await school(ctx);
-    const cls = (await admin.post('/api/classes', { name: 'C', level: 'lycee' })).data;
+    const cls = (await admin.post('/api/classes', { name: 'C', level: 'superieur' })).data;
     await admin.post('/api/users/import', { class_id: cls.id, rows: [{ name: 'A' }, { name: 'B' }] });
-    const r = await admin.post('/api/billing/checkout', { plan: 'ecole' }); assert.equal(r.status, 409); assert.match(r.data.error, /2 élèves/);
+    const r = await admin.post('/api/billing/checkout', { plan: 'ecole' }); assert.equal(r.status, 409); assert.match(r.data.error, /2 étudiants/);
     assert.equal(ctx.calls.checkout.length, 0);
   } finally { plans.PLANS[0].students = old; ctx.close(); }
 });
@@ -391,8 +387,8 @@ test('production : secret obligatoire', () => {
 
 test('mise à jour des cours sans perdre les résultats, sauvegarde', () => {
   const db = open(':memory:');
-  const mk = title => [{ level: 'lycee', title, summary: 's', icon: 'i', steps: [{ title: 'a', text: 'b' }], questions: [['Q ?', ['a', 'b'], 1, 'e']] },
-    { level: 'lycee', title: 'Deux', summary: 's', icon: 'i', steps: [], questions: [['Q2 ?', ['a', 'b'], 0, 'e']] }];
+  const mk = title => [{ level: 'superieur', title, summary: 's', icon: 'i', steps: [{ title: 'a', text: 'b' }], questions: [['Q ?', ['a', 'b'], 1, 'e']] },
+    { level: 'superieur', title: 'Deux', summary: 's', icon: 'i', steps: [], questions: [['Q2 ?', ['a', 'b'], 0, 'e']] }];
   assert.equal(syncContent(db, mk('Un')), true); assert.equal(syncContent(db, mk('Un')), false, 'contenu inchangé : rien à faire');
   db.exec("INSERT INTO schools (name) VALUES ('S'); INSERT INTO users (school_id,role,name,email,password_hash) VALUES (1,'student','E','e','x')");
   const m1 = db.prepare("SELECT id FROM modules WHERE position=1").get().id, m2 = db.prepare("SELECT id FROM modules WHERE position=2").get().id;
@@ -441,26 +437,26 @@ test('défis CTF : niveau, indices, drapeau, points, rang, jamais de solution en
   const ctx = boot();
   try {
     const { admin } = await school(ctx);
-    const cls = (await admin.post('/api/classes', { name: '2nde', level: 'lycee' })).data;
+    const cls = (await admin.post('/api/classes', { name: '2nde', level: 'superieur' })).data;
     const mk = async n => { const u = (await admin.post('/api/users', { role: 'student', name: n, email: n.toLowerCase(), class_id: cls.id })).data; const c = ctx.client(); await c.post('/api/login', { email: n.toLowerCase(), password: u.password }); return c; };
     const a = await mk('Alice'), b = await mk('Bruno');
     const list = (await a.get('/api/ctf')).data;
-    assert.equal(list.level, 'lycee'); assert.equal(list.challenges.length, 9); assert.ok(list.challenges.every(c => c.level === 'lycee'));
-    const raw = JSON.stringify(list); assert.ok(!raw.includes('veni_vidi') && !raw.includes('check'), 'aucun drapeau dans la réponse');
-    assert.equal((await a.post('/api/ctf/s-hash/flag', { flag: 'CS{soleil2024}' })).status, 404, 'défi d\'un autre niveau');
-    assert.deepEqual((await a.post('/api/ctf/l-cesar/flag', { flag: 'CS{mauvais}' })).data, { correct: false });
-    const h = (await a.post('/api/ctf/l-b64/hint')).data; assert.equal(h.hints.length, 1); assert.equal(h.worth, 40);
-    const ok1 = (await a.post('/api/ctf/l-cesar/flag', { flag: ' cs{VENI_VIDI_DECODE} ' })).data; assert.deepEqual([ok1.correct, ok1.points], [true, 50]); assert.ok(ok1.lesson);
-    const ok2 = (await a.post('/api/ctf/l-b64/flag', { flag: 'base64_nest_pas_secret' })).data; assert.equal(ok2.points, 40, 'un indice coûte 20 %');
-    assert.equal((await a.post('/api/ctf/l-cesar/flag', { flag: 'x' })).data.already, true);
-    const after = (await a.get('/api/ctf')).data; assert.equal(after.points, 90); assert.equal(after.rank, 1); assert.equal(after.size, 2);
+    assert.equal(list.level, 'superieur'); assert.equal(list.challenges.length, 12); assert.ok(list.challenges.every(c => c.level === 'superieur'));
+    const raw = JSON.stringify(list); assert.ok(!raw.includes('force_brute') && !raw.includes('check'), 'aucun drapeau dans la réponse');
+    assert.equal((await a.post('/api/ctf/l-cesar/flag', { flag: 'CS{x}' })).status, 404, 'les anciens défis du lycée n\'existent plus');
+    assert.deepEqual((await a.post('/api/ctf/s-rot/flag', { flag: 'CS{mauvais}' })).data, { correct: false });
+    const h = (await a.post('/api/ctf/s-chaine/hint')).data; assert.equal(h.hints.length, 1); assert.equal(h.worth, 80);
+    const ok1 = (await a.post('/api/ctf/s-rot/flag', { flag: ' cs{FORCE_BRUTE_25_ESSAIS} ' })).data; assert.deepEqual([ok1.correct, ok1.points], [true, 75]); assert.ok(ok1.lesson);
+    const ok2 = (await a.post('/api/ctf/s-chaine/flag', { flag: 'deux_couches_zero_secret' })).data; assert.equal(ok2.points, 80, 'un indice coûte 20 %');
+    assert.equal((await a.post('/api/ctf/s-rot/flag', { flag: 'x' })).data.already, true);
+    const after = (await a.get('/api/ctf')).data; assert.equal(after.points, 155); assert.equal(after.rank, 1); assert.equal(after.size, 2);
     assert.equal((await b.get('/api/ctf')).data.rank, 2);
     assert.equal((await a.get('/api/dashboard')).status, 403);
-    const dash = (await admin.get('/api/dashboard')).data[0].students.find(x => x.name === 'Alice'); assert.equal(dash.ctf, 90);
-    const preview = (await admin.get('/api/ctf?level=superieur')).data; assert.equal(preview.level, 'lycee', 'le personnel ne voit que le parcours de son établissement'); assert.equal(preview.challenges.length, 9);
-    assert.equal((await admin.post('/api/ctf/l-cesar/flag', { flag: 'x' })).status, 403, 'seuls les élèves soumettent');
-    for (let i = 0; i < 30; i++) await b.post('/api/ctf/l-logs/flag', { flag: 'x' + i });
-    assert.equal((await b.post('/api/ctf/l-logs/flag', { flag: 'y' })).status, 429, 'limitation des tentatives');
+    const dash = (await admin.get('/api/dashboard')).data[0].students.find(x => x.name === 'Alice'); assert.equal(dash.ctf, 155);
+    const preview = (await admin.get('/api/ctf?level=lycee')).data; assert.equal(preview.level, 'superieur', 'un seul parcours de défis'); assert.equal(preview.challenges.length, 12);
+    assert.equal((await admin.post('/api/ctf/s-rot/flag', { flag: 'x' })).status, 403, 'seuls les étudiants soumettent');
+    for (let i = 0; i < 30; i++) await b.post('/api/ctf/s-ssh/flag', { flag: 'x' + i });
+    assert.equal((await b.post('/api/ctf/s-ssh/flag', { flag: 'y' })).status, 429, 'limitation des tentatives');
     const all = require('../ctf').CHALLENGES; assert.equal(all.filter(c => c.level === 'superieur').length, 12);
   } finally { ctx.close(); }
 });
@@ -470,19 +466,20 @@ test('devoirs : création, statuts automatiques, réponse écrite, droits enseig
   try {
     const { admin } = await school(ctx);
     const prof = (await admin.post('/api/users', { role: 'teacher', name: 'Prof', email: 'prof-d@test.fr', password: 'motdepasse1' })).data;
-    const cA = (await admin.post('/api/classes', { name: 'A', level: 'lycee', teacher_id: prof.id })).data;
+    const cA = (await admin.post('/api/classes', { name: 'BTS A', level: 'superieur', teacher_id: prof.id })).data;
     const cB = (await admin.post('/api/classes', { name: 'B' })).data;
     const st = (await admin.post('/api/users', { role: 'student', name: 'Inès', email: 'ines', class_id: cA.id })).data;
     const t = ctx.client(); await t.post('/api/login', { email: 'prof-d@test.fr', password: 'motdepasse1' });
     const s = ctx.client(); await s.post('/api/login', { email: 'ines', password: st.password });
-    const mod = ctx.db.prepare("SELECT id FROM modules WHERE level='lycee' ORDER BY position LIMIT 1").get().id;
-    const supMod = ctx.db.prepare("SELECT id FROM modules WHERE level='superieur' LIMIT 1").get().id;
+    const P = require('../programmes');
+    const mod = ctx.db.prepare('SELECT id FROM modules WHERE title=?').get(P.TRACKS.bts.cyber[0]).id;
+    const supMod = ctx.db.prepare('SELECT id FROM modules WHERE title=?').get(P.TRACKS.bts.iadata[0]).id;
     const future = new Date(Date.now() + 7 * 864e5).toISOString(), past = new Date(Date.now() - 864e5).toISOString();
     assert.equal((await t.post('/api/assignments', { class_id: cB.id, title: 'X', kind: 'exam', due_at: future })).status, 400, 'pas la classe de ce prof');
-    assert.equal((await t.post('/api/assignments', { class_id: cA.id, title: 'X', kind: 'module', ref: supMod, due_at: future })).status, 400, 'cours d\'un autre niveau');
+    assert.equal((await t.post('/api/assignments', { class_id: cA.id, title: 'X', kind: 'module', ref: supMod, due_at: future })).status, 400, 'cours d\'une autre formation');
     const a1 = (await t.post('/api/assignments', { class_id: cA.id, title: 'Cours 1', kind: 'module', ref: mod, due_at: future })).data;
     await t.post('/api/assignments', { class_id: cA.id, title: 'Rédaction', kind: 'text', instructions: 'Explique le phishing', due_at: future });
-    await t.post('/api/assignments', { class_id: cA.id, title: 'CTF César', kind: 'ctf', ref: 'l-cesar', due_at: past });
+    await t.post('/api/assignments', { class_id: cA.id, title: 'CTF César', kind: 'ctf', ref: 's-rot', due_at: past });
     let mine = (await s.get('/api/assignments')).data;
     assert.deepEqual(mine.map(a => a.status).sort(), ['late', 'todo', 'todo']);
     // faire le cours
@@ -491,7 +488,7 @@ test('devoirs : création, statuts automatiques, réponse écrite, droits enseig
     assert.equal((await s.post(`/api/assignments/${txt.id}/submit`, { text: '' })).status, 400);
     assert.equal((await s.post(`/api/assignments/${txt.id}/submit`, { text: 'Le phishing est…' })).data.status, 'done');
     assert.equal((await s.post(`/api/assignments/${a1.id}/submit`, { text: 'x' })).status, 400, 'pas de texte pour un cours');
-    await s.post('/api/ctf/l-cesar/flag', { flag: 'CS{veni_vidi_decode}' });
+    await s.post('/api/ctf/s-rot/flag', { flag: 'CS{force_brute_25_essais}' });
     mine = (await s.get('/api/assignments')).data;
     assert.deepEqual(mine.map(a => [a.kind, a.status]).sort(), [['ctf', 'late_done'], ['module', 'done'], ['text', 'done']]);
     const list = (await t.get('/api/assignments')).data; assert.equal(list.length, 3); assert.ok(list.every(a => a.done === 1 && a.students === 1));
@@ -507,11 +504,11 @@ test('notes, appréciation, signature et relevés PDF', async () => {
   const ctx = boot();
   try {
     const { admin } = await school(ctx);
-    const c = (await admin.post('/api/classes', { name: 'Terminale', level: 'lycee' })).data;
+    const c = (await admin.post('/api/classes', { name: 'Terminale', level: 'superieur' })).data;
     const st = (await admin.post('/api/users', { role: 'student', name: 'Hugo Blanc', email: 'hugo', class_id: c.id })).data;
     const other = (await admin.post('/api/users', { role: 'student', name: 'Autre', email: 'autre', class_id: c.id })).data;
     const s = ctx.client(); await s.post('/api/login', { email: 'hugo', password: st.password });
-    const mod = ctx.db.prepare("SELECT id FROM modules WHERE level='lycee' ORDER BY position LIMIT 1").get().id;
+    const mod = ctx.db.prepare("SELECT id FROM modules WHERE level='superieur' ORDER BY position LIMIT 1").get().id;
     const qs = ctx.db.prepare('SELECT id,answer FROM questions WHERE module_id=?').all(mod);
     const answers = {}; qs.forEach((q, i) => answers[q.id] = i < qs.length / 2 ? q.answer : 99);
     await s.post(`/api/modules/${mod}/submit`, { answers });
@@ -613,7 +610,7 @@ test('e-mails : bienvenue, mot de passe oublié, devis ; export des données', a
   const wait = () => new Promise(r => setTimeout(r, 30));
   const post = (u, b, ck) => fetch(base + u, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(ck ? { Cookie: ck } : {}) }, body: JSON.stringify(b) });
   try {
-    const r = await post('/api/register-school', { school: 'Lycée Mail', type: 'lycee', name: 'Mme Dir', email: 'dir@mail.test', password: 'motdepasse1' });
+    const r = await post('/api/register-school', { school: 'Lycée Mail', type: 'superieur', name: 'Mme Dir', email: 'dir@mail.test', password: 'motdepasse1' });
     const ck = r.headers.get('set-cookie').split(';')[0]; await wait();
     assert.equal(outbox.length, 1); assert.equal(outbox[0].to, 'dir@mail.test'); assert.match(outbox[0].subject, /Bienvenue/); assert.match(outbox[0].html, /https:\/\/ecoles\.test\//);
     // mot de passe oublié : même réponse pour un compte inconnu, aucun e-mail
@@ -641,7 +638,7 @@ test('e-mails : bienvenue, mot de passe oublié, devis ; export des données', a
     assert.equal(outbox.slice(n).find(m => m.to === 'moi@cybersafe.test').replyTo, 'x@rectorat.test');
     // export
     const ck2 = (await post('/api/login', { email: 'dir@mail.test', password: 'nouveau-mdp-1' })).headers.get('set-cookie').split(';')[0];
-    await post('/api/classes', { name: '2nde A' }, ck2);
+    await post('/api/classes', { name: 'BTS SIO 1', specialite: 'cyber' }, ck2);
     await post('/api/users', { role: 'student', name: 'Léo', email: 'leo', class_id: 1 }, ck2);
     const ex = await fetch(base + '/api/export', { headers: { Cookie: ck2 } });
     assert.match(ex.headers.get('content-disposition'), /attachment; filename="export-Lycee-Mail-/);
@@ -657,7 +654,7 @@ test('e-mails : sans SMTP, rien ne casse', async () => {
   const { createMailer } = require('../mailer');
   const m = createMailer({});
   const log = console.log; console.log = () => {};
-  try { assert.equal(m.configured, false); assert.deepEqual(await m.welcome('a@b.c', { name: 'A', school: 'S', type: 'lycee', url: 'http://x' }), { skipped: true }); }
+  try { assert.equal(m.configured, false); assert.deepEqual(await m.welcome('a@b.c', { name: 'A', school: 'S', type: 'superieur', url: 'http://x' }), { skipped: true }); }
   finally { console.log = log; }
   assert.equal(m.sent.length, 1);
 });
@@ -764,7 +761,7 @@ test('suppression d\'un établissement par sa direction : tout est effacé sauf 
   try {
     const A = await school(ctx, 'supp'), B = await school(ctx, 'garde');
     const fill = async adm => {
-      const c = (await adm.post('/api/classes', { name: 'C1', level: 'lycee' })).data;
+      const c = (await adm.post('/api/classes', { name: 'C1', level: 'superieur' })).data;
       const st = (await adm.post('/api/users', { role: 'student', name: 'Élève', email: 'e' + Math.random().toString(36).slice(2, 8), class_id: c.id })).data;
       await adm.post('/api/assignments', { class_id: c.id, title: 'Devoir', kind: 'text', due_at: new Date(Date.now() + 864e5).toISOString() });
       await adm.post('/api/courses', { title: 'Mon cours', summary: 's', category: 'X', duration: 10, published: true, pages: [{ title: 'P', text: 'Texte' }], questions: [{ text: 'Q ?', options: ['a', 'b'], answer: 0 }] });
@@ -800,7 +797,7 @@ test('suppression d\'un établissement par sa direction : tout est effacé sauf 
     // l'autre établissement est intact
     assert.ok(count('users', B.schoolId) >= 2); assert.equal(count('modules', B.schoolId), 1); assert.equal((await B.admin.get('/api/dashboard')).status, 200);
     // l'adresse peut resservir
-    assert.equal((await ctx.client().post('/api/register-school', { school: 'Nouveau', type: 'lycee', name: 'D', email: 'dir-supp@test.fr', password: 'motdepasse1' })).status, 200);
+    assert.equal((await ctx.client().post('/api/register-school', { school: 'Nouveau', type: 'superieur', name: 'D', email: 'dir-supp@test.fr', password: 'motdepasse1' })).status, 200);
     const owners = await (await own('GET', '/api/owner/schools')).json();
     assert.ok(!owners.some(x => x.id === A.schoolId), 'établissement supprimé absent de la liste');
   } finally { ctx.close(); }
@@ -872,7 +869,7 @@ test('propriétaire : pilotes (essai prolongé, limite d\'élèves), accès offe
     assert.equal(tb.state, 'trial'); assert.equal(tb.limit, 120);
     assert.ok(Math.abs(Date.parse(tb.ends_at) - Date.now() - 60 * 864e5) < 864e5);
     assert.equal((await admin.get('/api/dashboard')).status, 200, 'accès rétabli');
-    const c = (await admin.post('/api/classes', { name: 'Pilote', level: 'lycee' })).data;
+    const c = (await admin.post('/api/classes', { name: 'Pilote', level: 'superieur' })).data;
     const imp = await admin.post('/api/users/import', { class_id: c.id, rows: Array.from({ length: 60 }, (_, i) => ({ name: `Élève Pilote ${i}` })) });
     assert.equal(imp.status, 200, 'plus de 50 élèves autorisés pendant le pilote');
     // accès offert 3 mois
@@ -897,7 +894,7 @@ test('un compte supprimé perd sa session immédiatement', async () => {
   const ctx = boot();
   try {
     const { admin } = await school(ctx, 'sess');
-    const c = (await admin.post('/api/classes', { name: 'C', level: 'lycee' })).data;
+    const c = (await admin.post('/api/classes', { name: 'C', level: 'superieur' })).data;
     const st = (await admin.post('/api/users', { role: 'student', name: 'Léo', email: 'leo.sess', class_id: c.id })).data;
     const s = ctx.client(); await s.post('/api/login', { email: 'leo.sess', password: st.password });
     assert.equal((await s.get('/api/modules')).status, 200);
@@ -907,7 +904,7 @@ test('un compte supprimé perd sa session immédiatement', async () => {
 });
 
 /* ═════════ Itération « comme Moodle » ═════════ */
-async function classe(ctx, tag, type = 'lycee') {
+async function classe(ctx, tag, type = 'superieur') {
   const A = await school(ctx, tag, type);
   const tRes = (await A.admin.post('/api/users', { role: 'teacher', name: 'Prof ' + tag, email: 'prof.' + tag })).data;
   const c = (await A.admin.post('/api/classes', { name: 'Classe ' + tag, level: type, teacher_id: tRes.id })).data;
@@ -922,7 +919,7 @@ test('mot de passe : changement obligatoire à la première connexion, puis à t
   try {
     const { admin } = await school(ctx, 'mdp');
     assert.equal((await admin.get('/api/me')).data.must_change_password, false, 'la direction a choisi son mot de passe');
-    const c = (await admin.post('/api/classes', { name: 'C', level: 'lycee' })).data;
+    const c = (await admin.post('/api/classes', { name: 'C', level: 'superieur' })).data;
     const st = (await admin.post('/api/users', { role: 'student', name: 'Inès', email: 'ines.mdp', class_id: c.id })).data;
     const s = ctx.client({ keepFirstLogin: true });
     const lg = await s.post('/api/login', { email: 'ines.mdp', password: st.password });
@@ -954,7 +951,7 @@ test('visibilité des cours par classe (style Moodle) et séparation stricte des
     const L = await classe(ctx, 'vis');
     const other = await classe(ctx, 'vis2');   // autre établissement
     const mods = (await L.s.get('/api/modules')).data, m = mods[0];
-    assert.ok(mods.every(x => x.level === 'lycee'));
+    assert.ok(mods.every(x => x.level === 'superieur'));
     // l'enseignant masque le cours pour sa classe
     assert.equal((await L.t.patch(`/api/modules/${m.id}/visibility`, { visible: 'non', class_id: L.classId })).status, 400);
     assert.equal((await other.t.patch(`/api/modules/${m.id}/visibility`, { visible: false, class_id: L.classId })).status, 404, 'pas la classe d\'un autre établissement');
@@ -974,17 +971,13 @@ test('visibilité des cours par classe (style Moodle) et séparation stricte des
     const a = await L.admin.patch(`/api/modules/${m.id}/visibility`, { visible: true });
     assert.equal(a.status, 200); assert.ok(a.data.classes.includes(L.classId));
     assert.equal((await L.s.get('/api/modules/' + m.id)).status, 200);
-    // niveaux : un élève de lycée n'accède jamais à un cours du supérieur
-    const sup = ctx.db.prepare("SELECT id FROM modules WHERE level='superieur' AND school_id IS NULL LIMIT 1").get().id;
-    assert.equal((await L.s.get('/api/modules/' + sup)).status, 403);
-    assert.equal((await L.s.post(`/api/modules/${sup}/exercises/0`, { answer: '1' })).status, 403);
-    assert.equal((await L.s.post(`/api/modules/${sup}/submit`, { answers: {} })).status, 403);
-    assert.equal((await L.t.get('/api/modules/' + sup)).status, 404, 'le personnel d\'un lycée ne voit pas les cours du supérieur');
-    assert.equal((await L.t.patch(`/api/modules/${sup}/visibility`, { visible: false, class_id: L.classId })).status, 400);
-    assert.equal((await L.t.post('/api/assignments', { class_id: L.classId, title: 'D', kind: 'module', ref: sup, due_at: '2030-01-01' })).status, 400);
-    const S = await classe(ctx, 'visup', 'superieur');
-    assert.ok((await S.s.get('/api/modules')).data.every(x => x.level === 'superieur'));
-    assert.equal((await S.s.get('/api/modules/' + m.id)).status, 403, 'et inversement');
+    // formations : un étudiant en cybersécurité n'accède jamais à un cours d'une autre formation
+    const P = require('../programmes');
+    const autre = ctx.db.prepare('SELECT id FROM modules WHERE title=? AND school_id IS NULL').get(P.TRACKS.master.iadata[0]).id;
+    assert.equal((await L.s.get('/api/modules/' + autre)).status, 403);
+    assert.equal((await L.s.post(`/api/modules/${autre}/exercises/0`, { answer: '1' })).status, 403);
+    assert.equal((await L.s.post(`/api/modules/${autre}/submit`, { answers: {} })).status, 403);
+    assert.equal((await L.t.post('/api/assignments', { class_id: L.classId, title: 'D', kind: 'module', ref: autre, due_at: '2030-01-01' })).status, 400, 'devoir hors formation refusé');
   } finally { ctx.close(); }
 });
 
@@ -1052,8 +1045,9 @@ test('bulletins : appréciations par période (trimestres / semestres), PDF par 
   const ctx = boot();
   try {
     const L = await classe(ctx, 'bul'), S = await classe(ctx, 'bulsup', 'superieur'), X = await classe(ctx, 'bulx');
-    assert.deepEqual((await L.t.get('/api/reports/periods')).data.periods, ['Trimestre 1', 'Trimestre 2', 'Trimestre 3', 'Année']);
-    assert.deepEqual((await S.t.get('/api/reports/periods')).data.periods, ['Semestre 1', 'Semestre 2', 'Année']);
+    assert.deepEqual((await S.t.get('/api/reports/periods')).data.periods, ['Semestre 1', 'Semestre 2', 'Année'], 'semestres par défaut');
+    await L.admin.put('/api/school', { name: 'Établissement bul', period_scheme: 'trimestres' });
+    assert.deepEqual((await L.t.get('/api/reports/periods')).data.periods, ['Trimestre 1', 'Trimestre 2', 'Trimestre 3', 'Année'], 'trimestres au choix');
     assert.equal((await L.t.post('/api/reports', { student_id: L.studentId, period: 'Semestre 9', comment: 'x' })).status, 400);
     assert.equal((await X.t.post('/api/reports', { student_id: L.studentId, period: 'Trimestre 1', comment: 'x' })).status, 404, 'pas son élève');
     assert.equal((await L.s.post('/api/reports', { student_id: L.studentId, period: 'Trimestre 1', comment: 'x' })).status, 403);
@@ -1094,8 +1088,8 @@ test('classes : plusieurs enseignants, droits de chacun, compatibilité teacher_
     const { admin } = await school(ctx, 'multi');
     const mk = async n => { const r = (await admin.post('/api/users', { role: 'teacher', name: 'Prof ' + n, email: 'prof.' + n })).data; const c = ctx.client(); await c.post('/api/login', { email: 'prof.' + n, password: r.password }); return { id: r.id, c }; };
     const [A, B, C] = [await mk('a'), await mk('b'), await mk('c')];
-    assert.equal((await admin.post('/api/classes', { name: 'X', level: 'lycee', teacher_ids: [999] })).status, 400);
-    const cls = (await admin.post('/api/classes', { name: 'Terminale 1', level: 'lycee', teacher_ids: [A.id, B.id] })).data;
+    assert.equal((await admin.post('/api/classes', { name: 'X', level: 'superieur', teacher_ids: [999] })).status, 400);
+    const cls = (await admin.post('/api/classes', { name: 'Terminale 1', level: 'superieur', teacher_ids: [A.id, B.id] })).data;
     const list = (await admin.get('/api/classes')).data.find(x => x.id === cls.id);
     assert.deepEqual(list.teachers.map(t => t.id).sort(), [A.id, B.id].sort());
     for (const T of [A, B]) {
@@ -1111,7 +1105,7 @@ test('classes : plusieurs enseignants, droits de chacun, compatibilité teacher_
     assert.equal((await A.c.get('/api/classes')).data.length, 0, 'A retiré');
     assert.equal((await C.c.get('/api/dashboard')).data.length, 1, 'C ajouté');
     // ancien format : un seul enseignant
-    const old = (await admin.post('/api/classes', { name: 'Seconde 2', level: 'lycee', teacher_id: A.id })).data;
+    const old = (await admin.post('/api/classes', { name: 'Seconde 2', level: 'superieur', teacher_id: A.id })).data;
     assert.equal((await A.c.get('/api/classes')).data[0].id, old.id);
     // enseignant supprimé : retiré des classes
     await admin.del('/api/users/' + C.id);
@@ -1216,7 +1210,7 @@ test('TP : énoncé et données pour l\'élève, réponses et corrigé réservé
     const mine = subs.submissions.find(s => s.id === stu.id);
     assert.ok(mine.done && mine.score === 3 && mine.answers, 'copie de l\'élève visible pour l\'enseignant');
 
-    // un TP lycée n'apparaît pas au supérieur
+    // les anciens TP du lycée n'existent plus
     assert.equal((await sc.get('/api/labs/tp-l-motdepasse')).status, 404);
 
     // le TP compte dans le bulletin (catégorie Travaux pratiques)
@@ -1387,7 +1381,7 @@ test('TP : date limite (jour et heure) fixée puis modifiée par l\'enseignant, 
 test('connexion : un établissement derrière une seule IP n\'est pas bloqué par les fautes de frappe, un compte attaqué l\'est', async () => {
   const ctx = boot();
   try {
-    const { admin } = await school(ctx, 'ip', 'lycee');
+    const { admin } = await school(ctx, 'ip');
     const cls = (await admin.post('/api/classes', { name: '2nde A' })).data;
     const eleves = [];
     for (let i = 0; i < 3; i++) eleves.push((await admin.post('/api/users', { role: 'student', name: 'É' + i, email: 'nat' + i, class_id: cls.id })).data);
@@ -1593,15 +1587,15 @@ test('messagerie : fil de classe, messages privés, pièces jointes et règles d
   try {
     const { admin } = await school(ctx, 'chat');
     const teacher = (await admin.post('/api/users', { role: 'teacher', name: 'M. Koné', email: 'kone@test.fr', password: 'motdepasse1' })).data;
-    const cls = (await admin.post('/api/classes', { name: '1re A', level: 'lycee', teacher_id: teacher.id })).data;
-    const cls2 = (await admin.post('/api/classes', { name: '1re B', level: 'lycee' })).data;
+    const cls = (await admin.post('/api/classes', { name: '1re A', level: 'superieur', teacher_id: teacher.id })).data;
+    const cls2 = (await admin.post('/api/classes', { name: '1re B', level: 'superieur' })).data;
     const mk = async (login, cid) => { const u = (await admin.post('/api/users', { role: 'student', name: 'Élève ' + login, email: login, class_id: cid })).data; const c = ctx.client(); assert.equal((await c.post('/api/login', { email: login, password: u.password })).status, 200); return { ...u, c }; };
     const a = await mk('awa', cls.id), b = await mk('yao', cls.id), z = await mk('zoe', cls2.id);
     const t = ctx.client(); await t.post('/api/login', { email: 'kone@test.fr', password: 'motdepasse1' });
 
     // Fil de classe : l'élève voit le fil de sa classe uniquement.
     const la = (await a.c.get('/api/chat')).data;
-    assert.equal(la.conversations.length, 1); assert.equal(la.conversations[0].kind, 'class'); assert.equal(la.dm_students, false, 'lycée : pas de privé entre élèves');
+    assert.equal(la.conversations.length, 1); assert.equal(la.conversations[0].kind, 'class'); assert.equal(la.dm_students, true, 'supérieur : messages privés entre étudiants de la classe');
     const conv = la.conversations[0].id;
     assert.equal((await a.c.post(`/api/chat/${conv}/messages`, { body: 'Bonjour la classe' })).status, 200);
     assert.equal((await z.c.get(`/api/chat/${conv}/messages`)).status, 404, 'élève d\'une autre classe');
@@ -1611,10 +1605,10 @@ test('messagerie : fil de classe, messages privés, pièces jointes et règles d
     assert.equal((await t.get('/api/chat/unread')).data.unread, 0, 'lu après ouverture');
     assert.equal((await a.c.post(`/api/chat/${conv}/messages`, { body: '   ' })).status, 400);
 
-    // Contacts : au lycée, l'élève écrit à ses enseignants et à la direction, pas aux autres élèves.
+    // Contacts : ses enseignants, la direction et ses camarades de classe ; pas les étudiants d'une autre classe.
     const ca = (await a.c.get('/api/chat/contacts')).data.map(x => x.id);
-    assert.ok(ca.includes(teacher.id)); assert.ok(!ca.includes(b.id), 'pas de camarade en privé au lycée');
-    assert.equal((await a.c.post('/api/chat/direct', { user_id: b.id })).status, 403);
+    assert.ok(ca.includes(teacher.id)); assert.ok(ca.includes(b.id)); assert.ok(!ca.includes(z.id), 'pas d\'étudiant d\'une autre classe');
+    assert.equal((await a.c.post('/api/chat/direct', { user_id: z.id })).status, 403);
     const dm = (await a.c.post('/api/chat/direct', { user_id: teacher.id })).data;
     assert.equal((await a.c.post(`/api/chat/${dm.id}/messages`, { body: 'Question sur le devoir' })).status, 200);
     assert.equal((await a.c.post('/api/chat/direct', { user_id: teacher.id })).data.id, dm.id, 'une seule conversation par paire');
@@ -1680,11 +1674,11 @@ test('missions professionnelles : adaptées à la formation et données en devoi
     assert.ok(m.instructions.length < 4000 && m.instructions.includes('Grille de notation'));
     const r = await admin.post('/api/assignments', { class_id: cyber.id, kind: 'file', title: m.title, instructions: m.instructions, due_at: new Date(Date.now() + 864e5 * 14).toISOString(), max_score: 20 });
     assert.equal(r.status, 200);
-    // Toutes les grilles font 20 points, chaque formation a au moins deux missions, le lycée aussi.
+    // Toutes les grilles font 20 points, chaque formation a au moins deux missions.
     for (const x of M.MISSIONS) assert.equal(x.rubric.reduce((a, b) => a + b[1], 0), 20, x.id);
     const P = require('../programmes');
     for (const p of Object.keys(P.TRACKS)) for (const s of Object.keys(P.TRACKS[p])) assert.ok(M.forClass({ level: 'superieur', programme: p, specialite: s }).length >= 2, `${p} × ${s}`);
-    assert.ok(M.forClass({ level: 'lycee' }).length >= 3);
+    assert.equal(M.forClass({ level: 'superieur' }).length, 0, 'aucune mission sans formation');
   } finally { ctx.close(); }
 });
 
@@ -1697,7 +1691,7 @@ test('projets de soutenance : un par formation, lancés en jalons + soutenance',
     assert.ok(p.milestones.every((m, i) => PJ.jalonInstructions(p, m, i).length < 4000) && PJ.defenseInstructions(p).length < 4000);
     assert.ok(require('fs').existsSync(require('path').join(__dirname, '..', 'public', 'projets', p.id + '.pdf')), p.id + ' : cahier des charges PDF');
   }
-  assert.equal(PJ.forClass({ level: 'lycee' }).length, 0);
+  assert.equal(PJ.forClass({ level: 'superieur' }).length, 0);
   const ctx = boot();
   try {
     const { admin } = await school(ctx, 'pj', 'superieur');

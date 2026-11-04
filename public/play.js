@@ -168,7 +168,7 @@
 
   /* ═════════ Exercices sous le cours (entraînement, non notés) ═════════
      Types : num (nombre), text (réponse courte), choice (QCM), open (question ouverte), case (mini étude de cas).
-     Pour un élève, la correction vient du serveur (les réponses ne sont pas envoyées à l'avance) et la réponse est enregistrée.
+     Pour un étudiant, la correction vient du serveur (les réponses ne sont pas envoyées à l'avance) et la réponse est enregistrée.
      En aperçu (personnel, démo), les réponses sont présentes et la vérification se fait sur place. */
   const normTxt = v => String(v ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').replace(/[.;]+$/, '').trim();
   const OPEN = k => k === 'open' || k === 'case';
@@ -297,7 +297,7 @@
   }
   function dataView(c) {
     const pre = `<div class="ctf-data"><div class="ctf-data-h"><span>${c.kind === 'logs' ? 'Journal' : c.kind === 'code' ? 'Code' : c.kind === 'profile' ? 'Profil public' : 'Données'}</span><button class="mini-btn" id="cp">${icon('layers', 14)} Copier</button></div><pre id="raw">${esc(c.data)}</pre></div>`;
-    if (c.kind === 'source') return `<div class="fake-page"><div class="fp-bar"><i></i><i></i><i></i><span>theatre-lycee.exemple/membres</span></div>
+    if (c.kind === 'source') return `<div class="fake-page"><div class="fp-bar"><i></i><i></i><i></i><span>bde-campus.exemple/membres</span></div>
       <div class="fp-body"><h4>Espace membres</h4><input disabled placeholder="Identifiant"><input disabled placeholder="Mot de passe"><button disabled>Se connecter</button></div></div>
       <button class="btn sm secondary" id="src">${icon('scroll-text', 15)} Afficher le code source</button><div id="srcbox" hidden>${pre}</div>`;
     if (c.kind === 'profile') return `<div class="profile-card"><div class="pc-av">CM</div><div>${esc(c.data).replace(/\n/g, '<br>')}</div></div>`;

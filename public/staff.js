@@ -11,7 +11,7 @@
   const NO_CLASS = () => me.role === 'admin'
     ? `<div class="empty">Aucune classe pour l'instant. Créez vos classes dans l'onglet <b>Classes</b>.</div>`
     : `<div class="card gate"><span class="gate-ic">${icon('users', 26, 2)}</span><h2>Vous n'êtes associé à aucune classe</h2>
-      <p class="mute">Pour donner des devoirs, suivre des élèves et rédiger des appréciations, la direction de l'établissement doit vous ajouter comme enseignant d'une ou plusieurs classes (onglet <b>Classes</b>, bouton <b>Enseignants</b>).</p>
+      <p class="mute">Pour donner des devoirs, suivre des étudiants et rédiger des appréciations, la direction de l'établissement doit vous ajouter comme enseignant d'une ou plusieurs classes (onglet <b>Classes</b>, bouton <b>Enseignants</b>).</p>
       <p class="note">Vous pouvez dès maintenant préparer vos propres cours, y compris à partir d'un PDF, dans l'onglet <b>Mes cours</b>.</p></div>`;
 
   /* ═════════ Devoirs ═════════ */
@@ -46,7 +46,7 @@
     if (!classes.length) { pane.innerHTML = NO_CLASS(); return; }
     const due = new Date(Date.now() + 7 * DAY); due.setHours(18, 0, 0, 0);
     pane.innerHTML = `<section class="card pj-staff" id="pjs"></section><form class="card" id="hf"><h2>Nouveau devoir</h2><div class="grid2 tight">
-        ${UI().sel('hc', 'class_id', classes.map(c => `<option value="${c.id}" data-level="${c.level}">${esc(c.name)} (${LV[c.level] || ''})</option>`).join(''), 'Classe')}
+        ${UI().sel('hc', 'class_id', classes.map(c => `<option value="${c.id}" data-level="${c.level}">${esc(c.name)}</option>`).join(''), 'Classe')}
         ${UI().sel('hk', 'kind', `<option value="mission">Mission professionnelle (cas réel, fichier à rendre)</option>` + Object.entries(KIND).map(([k, v]) => `<option value="${k}">${v}</option>`).join(''), 'Type de devoir')}</div>
         <div class="field" id="hrefw"><label for="hr" id="hrl">Activité</label><select id="hr" name="ref"></select></div><div id="hmis" class="mis-card" hidden></div>
         ${UI().field('ht', 'Titre', 'name="title" required maxlength="120"')}
@@ -102,11 +102,11 @@
     };
     pane.querySelectorAll('[data-see]').forEach(b => b.onclick = () => detail(+b.dataset.see, () => homeworkPane(pane)));
     pane.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => {
-      if (!await UI().confirmBox('Supprimer le devoir', 'Le devoir et les réponses écrites des élèves seront supprimés.', 'Supprimer')) return;
+      if (!await UI().confirmBox('Supprimer le devoir', 'Le devoir et les réponses écrites des étudiants seront supprimés.', 'Supprimer')) return;
       await api('/api/assignments/' + b.dataset.del, 'DELETE'); homeworkPane(pane);
     });
   }
-  // Correction d'un devoir : statut de chaque élève, réponse écrite, note sur le barème et commentaire.
+  // Correction d'un devoir : statut de chaque étudiant, réponse écrite, note sur le barème et commentaire.
   async function detail(id, onDone) {
     const a = await api('/api/assignments/' + id);
     const d = document.createElement('dialog'); d.className = 'dlg dlg-wide';
@@ -118,9 +118,9 @@
           ${s.answer ? `<div class="answer">${esc(s.answer)}</div>` : ''}
           ${s.file ? `<a class="rendu-file" href="/api/assignments/${a.id}/file/${s.id}" download>${icon('file-text', 16, 2)} ${esc(s.file.name)} <small>à télécharger</small></a>` : (a.kind === 'text' && !s.answer ? '<p class="mute">Pas de réponse rendue.</p>' : a.kind === 'file' && !s.file ? '<p class="mute">Aucun fichier rendu.</p>' : '')}
           <div class="gr-f"><div class="field"><label for="gs${s.id}">Note / ${f20(a.max_score)}</label><input id="gs${s.id}" name="score" inputmode="decimal" value="${s.grade ? f20(s.grade.score) : ''}" required></div>
-            <div class="field grow"><label for="gf${s.id}">Commentaire <span class="mute">(visible par l'élève)</span></label><textarea id="gf${s.id}" name="feedback" rows="2" maxlength="4000">${esc(s.grade?.feedback || '')}</textarea></div></div>
-          <div class="gr-a"><span class="err" role="alert"></span>${s.grade ? `<button type="button" class="mini-btn" data-reopen="${s.id}">Rouvrir (retirer la note)</button>` : ''}<button class="btn sm">${s.grade ? 'Mettre à jour' : 'Noter'}</button></div></form>`).join('') || '<p class="mute">Aucun élève dans cette classe.</p>'}</div>
-        <p class="note">Une seule tentative : un travail rendu est définitif pour l'élève. « Rouvrir » retire seulement la note, pour la corriger à nouveau.</p>
+            <div class="field grow"><label for="gf${s.id}">Commentaire <span class="mute">(visible par l'étudiant)</span></label><textarea id="gf${s.id}" name="feedback" rows="2" maxlength="4000">${esc(s.grade?.feedback || '')}</textarea></div></div>
+          <div class="gr-a"><span class="err" role="alert"></span>${s.grade ? `<button type="button" class="mini-btn" data-reopen="${s.id}">Rouvrir (retirer la note)</button>` : ''}<button class="btn sm">${s.grade ? 'Mettre à jour' : 'Noter'}</button></div></form>`).join('') || '<p class="mute">Aucun étudiant dans cette classe.</p>'}</div>
+        <p class="note">Une seule tentative : un travail rendu est définitif pour l'étudiant. « Rouvrir » retire seulement la note, pour la corriger à nouveau.</p>
         <div class="dlg-act"><button type="button" class="btn sm" id="gclose">Fermer</button></div></div>`;
       d.querySelector('#gclose').onclick = () => { d.close(); d.remove(); onDone?.(); };
       d.querySelectorAll('.grade-row').forEach(f => f.onsubmit = async e => {
@@ -157,19 +157,19 @@
             ${school.signature ? '<button type="button" class="mini-btn" id="sigdel">Retirer la signature enregistrée</button>' : ''}</div>
           ${school.signature ? `<div class="sig-cur"><span class="note">Signature actuelle :</span><img src="${school.signature}" alt="Signature enregistrée"></div>` : ''}</div>
         <div class="err" id="serr" role="alert"></div><button class="btn">Enregistrer</button></form>` : ''}
-      <section class="card"><div class="toolbar"><div><h2>Bulletins</h2><p class="mute">Rédigez les appréciations de chaque période, puis téléchargez le bulletin d'un élève ou de toute la classe (un élève par page).</p></div>
+      <section class="card"><div class="toolbar"><div><h2>Bulletins</h2><p class="mute">Rédigez les appréciations de chaque période, puis téléchargez le bulletin d'un étudiant ou de toute la classe (un étudiant par page).</p></div>
           <div class="field" style="margin:0;min-width:180px">${UI().sel('rp', 'period', periods.map(p => `<option ${p === curPeriod ? 'selected' : ''}>${esc(p)}</option>`).join(''), 'Période')}</div></div>
-        ${dash.length ? dash.map(c => `<div class="rep-class"><div class="toolbar"><h3>${esc(c.name)} <span class="tag">${LV[c.level] || ''}</span></h3>
+        ${dash.length ? dash.map(c => `<div class="rep-class"><div class="toolbar"><h3>${esc(c.name)}</h3>
           <a class="btn sm" data-pdf href="/api/report/class/${c.id}.pdf${q()}" download>${icon('download', 15)} Toute la classe (PDF)</a></div>
-          <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Élève</th><th>Cours</th><th>Devoirs /20</th><th>Quiz final</th><th>Moyenne /20</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>
+          <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Étudiant</th><th>Cours</th><th>Devoirs /20</th><th>Quiz final</th><th>Moyenne /20</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>
           ${c.students.map(s => `<tr><td>${esc(s.name)}</td><td>${s.avgScore == null ? '–' : s.avgScore + '%'}</td><td>${f20(s.homework)}</td><td>${s.exam == null ? '–' : s.exam + '%'}</td><td><b>${f20(s.average)}</b></td>
-            <td class="right nowrap"><button class="btn secondary sm" data-appr="${s.id}" data-name="${esc(s.name)}">Appréciation</button> <a class="btn secondary sm" data-pdf href="/api/report/student/${s.id}.pdf${q()}" download aria-label="Bulletin PDF de ${esc(s.name)}">${icon('download', 15)} PDF</a></td></tr>`).join('') || '<tr><td colspan="6" class="mute">Aucun élève</td></tr>'}</tbody></table></div></div>`).join('') : '<div class="empty">Aucune classe.</div>'}</section>`;
+            <td class="right nowrap"><button class="btn secondary sm" data-appr="${s.id}" data-name="${esc(s.name)}">Appréciation</button> <a class="btn secondary sm" data-pdf href="/api/report/student/${s.id}.pdf${q()}" download aria-label="Bulletin PDF de ${esc(s.name)}">${icon('download', 15)} PDF</a></td></tr>`).join('') || '<tr><td colspan="6" class="mute">Aucun étudiant</td></tr>'}</tbody></table></div></div>`).join('') : '<div class="empty">Aucune classe.</div>'}</section>`;
     pane.querySelector('#rp').onchange = e => { curPeriod = e.target.value; pane.querySelectorAll('[data-pdf]').forEach(a => a.href = a.href.replace(/\?period=.*$/, '') + q()); };
     pane.querySelectorAll('[data-appr]').forEach(b => b.onclick = () => appreciation(+b.dataset.appr, b.dataset.name));
     if (isAdmin) wireSignature(pane, school);
   }
 
-  // Appréciation d'un élève pour une période ; les autres périodes restent visibles pour mémoire.
+  // Appréciation d'un étudiant pour une période ; les autres périodes restent visibles pour mémoire.
   let curPeriod = '';
   async function appreciation(id, name) {
     const [g, P] = await Promise.all([api('/api/reports/student/' + id), api('/api/reports/periods')]);
@@ -258,7 +258,7 @@
   });
   const titleFrom = name => name.replace(/\.pdf$/i, '').replace(/[_-]+/g, ' ').trim().slice(0, 120) || 'Document';
 
-  // Visibilité des cours par classe (comme dans Moodle) : un cours masqué disparaît pour les élèves de la classe.
+  // Visibilité des cours par classe (comme dans Moodle) : un cours masqué disparaît pour les étudiants de la classe.
   let visClass = null;
   async function visibilityCard(box) {
     const classes = await api('/api/classes');
@@ -267,7 +267,7 @@
     const mods = await api('/api/modules?class_id=' + visClass);
     const hidden = mods.filter(m => !m.visible).length;
     const cats = [...new Set(mods.map(m => m.category))];
-    box.innerHTML = `<section class="card"><div class="toolbar"><div><h2>Visibilité des cours</h2><p class="mute">Masquez un cours pour qu'il disparaisse chez les élèves de la classe (liste, quiz final, devoirs). Les résultats déjà obtenus sont conservés.</p></div>
+    box.innerHTML = `<section class="card"><div class="toolbar"><div><h2>Visibilité des cours</h2><p class="mute">Masquez un cours pour qu'il disparaisse chez les étudiants de la classe (liste, quiz final, devoirs). Les résultats déjà obtenus sont conservés.</p></div>
         <div class="field" style="margin:0;min-width:200px">${UI().sel('vc', 'class', classes.map(c => `<option value="${c.id}" ${c.id === visClass ? 'selected' : ''}>${esc(c.name)}</option>`).join(''), 'Classe')}</div></div>
       <p class="note">${mods.length - hidden} cours visible${mods.length - hidden > 1 ? 's' : ''} · ${hidden} masqué${hidden > 1 ? 's' : ''}</p>
       ${cats.map(cat => `<h3 class="sec-t">${esc(cat)}</h3><ul class="vis-list">${mods.filter(m => m.category === cat).map(m => `<li class="${m.visible ? '' : 'off'}">
@@ -288,21 +288,21 @@
     const lv = platform[0].level;
     const h = Math.round(platform.reduce((a, m) => a + (m.duration || 0), 0) / 60);
     return `<section class="card catalog"><div class="cat-head"><p class="lv-count"><b>${platform.length}</b><span>cours</span></p>
-        <div><h2>Parcours ${esc(LV[lv] || lv)}</h2><p class="mute">${platform.length} cours fournis par la plateforme, environ ${h} h de contenu${own ? `, + ${own} cours créé${own > 1 ? 's' : ''} par l'établissement` : ''}. ${lv === 'lycee' ? 'Le parcours Université / Supérieur en compte davantage, de niveau licence.' : 'Le parcours Lycée en compte moins, de niveau culture informatique.'}</p></div></div>
+        <div><h2>Catalogue de la plateforme</h2><p class="mute">${platform.length} cours fournis par la plateforme, environ ${h} h de contenu${own ? `, + ${own} cours créé${own > 1 ? 's' : ''} par l'établissement` : ''}. Chaque classe ne voit que les cours de sa formation.</p></div></div>
       <details class="lv-all"><summary>Voir les ${platform.length} cours du parcours</summary>
         <ol class="cat-list">${platform.map(m => `<li><span class="cat-t">${esc(m.title)}</span><span class="cat-m"><span class="tag">${esc(m.category)}</span> <small class="mute">${m.duration} min</small></span></li>`).join('')}</ol></details></section>`;
   }
 
   async function coursesPane(pane) {
     const [list, all] = await Promise.all([api('/api/courses'), api('/api/modules').catch(() => [])]);
-    pane.innerHTML = `${catalogCard(all)}<div id="visbox"></div><div class="toolbar"><div><h2>Cours de l'établissement</h2><p class="mute">Créez vos propres cours : ils s'ajoutent au parcours de vos élèves, avec suivi, notes et devoirs.</p></div>
+    pane.innerHTML = `${catalogCard(all)}<div id="visbox"></div><div class="toolbar"><div><h2>Cours de l'établissement</h2><p class="mute">Créez vos propres cours : ils s'ajoutent au parcours de vos étudiants, avec suivi, notes et devoirs.</p></div>
         <div class="row-act"><button class="btn secondary" id="newpdf">${icon('file-text', 16, 2)} Cours à partir d'un PDF</button><button class="btn" id="newc">${icon('plus', 16, 2.2)} Nouveau cours</button></div></div>
       <div class="err" id="pdferr" role="alert"></div>
       ${list.length ? `<section class="card"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Cours</th><th>Auteur</th><th>Questions</th><th>Terminé par</th><th>État</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>
-        ${list.map(c => `<tr><td><b>${esc(c.title)}</b><br><small class="mute">${esc(c.category)} · ${c.duration} min</small></td><td>${esc(c.author || '–')}</td><td>${c.questions}</td><td>${c.done} élève${c.done > 1 ? 's' : ''}</td>
+        ${list.map(c => `<tr><td><b>${esc(c.title)}</b><br><small class="mute">${esc(c.category)} · ${c.duration} min</small></td><td>${esc(c.author || '–')}</td><td>${c.questions}</td><td>${c.done} étudiant${c.done > 1 ? 's' : ''}</td>
           <td><span class="badge ${c.published ? 'done' : ''}">${c.published ? 'Publié' : 'Brouillon'}</span></td>
           <td class="right nowrap">${c.editable ? `<button class="btn secondary sm" data-edit="${c.id}">Modifier</button> <button class="btn secondary sm" data-delc="${c.id}" aria-label="Supprimer ${esc(c.title)}">${icon('trash-2', 15)}</button>` : '<span class="mute">Lecture seule</span>'}</td></tr>`).join('')}</tbody></table></div></section>`
-        : '<div class="empty">Aucun cours pour le moment. Les cours que vous créez apparaissent ici, puis chez vos élèves une fois publiés.</div>'}`;
+        : '<div class="empty">Aucun cours pour le moment. Les cours que vous créez apparaissent ici, puis chez vos étudiants une fois publiés.</div>'}`;
     visibilityCard(pane.querySelector('#visbox')).catch(() => {});
     pane.querySelector('#newc').onclick = () => editor(pane, null);
     pane.querySelector('#newpdf').onclick = async () => {
@@ -315,7 +315,7 @@
     };
     pane.querySelectorAll('[data-edit]').forEach(b => b.onclick = async () => editor(pane, await api('/api/courses/' + b.dataset.edit)));
     pane.querySelectorAll('[data-delc]').forEach(b => b.onclick = async () => {
-      if (!await UI().confirmBox('Supprimer le cours', 'Le cours, ses questions, les résultats des élèves et les devoirs associés seront supprimés.', 'Supprimer')) return;
+      if (!await UI().confirmBox('Supprimer le cours', 'Le cours, ses questions, les résultats des étudiants et les devoirs associés seront supprimés.', 'Supprimer')) return;
       await api('/api/courses/' + b.dataset.delc, 'DELETE'); UI().toast('Cours supprimé.'); coursesPane(pane);
     });
   }
@@ -326,7 +326,7 @@
     const pageHTML = (pg, i) => pg.kind === 'pdf' ? `<div class="ed-block ed-pdf" data-p="${i}"><div class="ed-bh"><b>${icon('file-text', 16, 2)} Page ${i + 1} · Document PDF</b><span>
         <button type="button" class="mini-btn" data-pu="${i}" ${i ? '' : 'disabled'} aria-label="Monter">↑</button><button type="button" class="mini-btn" data-pd="${i}" ${i < pages.length - 1 ? '' : 'disabled'} aria-label="Descendre">↓</button>
         <a class="mini-btn" href="/api/files/${pg.file_id}" target="_blank" rel="noopener">Voir le PDF</a><button type="button" class="mini-btn" data-px="${i}" ${pages.length > 1 ? '' : 'disabled'}>Retirer</button></span></div>
-      <p class="note">${esc(pg.name || 'document.pdf')} · les élèves le lisent directement dans le cours, et peuvent le télécharger.</p>
+      <p class="note">${esc(pg.name || 'document.pdf')} · les étudiants le lisent directement dans le cours, et peuvent le télécharger.</p>
       <div class="field"><label>Titre de la page</label><input data-k="title" aria-label="Titre de la page ${i + 1}" value="${esc(pg.title)}" maxlength="120"></div>
       <div class="field"><label>Consigne de lecture <span class="mute">(facultatif)</span></label><textarea data-k="text" aria-label="Consigne de lecture, page ${i + 1}" rows="2" maxlength="2000" placeholder="Ex : Lisez les pages 1 à 6, puis répondez au quiz.">${esc(pg.text || '')}</textarea></div></div>`
     : `<div class="ed-block" data-p="${i}"><div class="ed-bh"><b>Page ${i + 1}</b><span>
@@ -358,9 +358,9 @@
           ${UI().field('cs', 'Résumé (une phrase)', `value="${esc(c.summary)}" maxlength="300"`)}${UI().field('cd', 'Durée estimée (minutes)', `type="number" min="5" max="600" value="${c.duration}"`)}</section>
         <section class="card"><h3>Pages du cours <span class="mute">(${pages.length})</span></h3><div class="ed-list">${pages.map(pageHTML).join('')}</div>
           <div class="row-act" style="justify-content:flex-start"><button type="button" class="btn secondary sm" id="addp">${icon('plus', 15, 2.2)} Ajouter une page</button><button type="button" class="btn secondary sm" id="addpdf">${icon('file-text', 15, 2)} Ajouter un PDF</button><span class="err" id="pderr" role="alert"></span></div></section>
-        <section class="card"><h3>Quiz <span class="mute">(${questions.length} question${questions.length > 1 ? 's' : ''})</span></h3><p class="mute">Facultatif. Le quiz est noté : le résultat apparaît dans le suivi et sur le bulletin. Sans quiz, l'élève marque simplement le cours comme terminé.</p>
+        <section class="card"><h3>Quiz <span class="mute">(${questions.length} question${questions.length > 1 ? 's' : ''})</span></h3><p class="mute">Facultatif. Le quiz est noté : le résultat apparaît dans le suivi et sur le bulletin. Sans quiz, l'étudiant marque simplement le cours comme terminé.</p>
           <div class="ed-list">${questions.map(qHTML).join('')}</div><button type="button" class="btn secondary sm" id="addq">${icon('plus', 15, 2.2)} Ajouter une question</button></section>
-        <section class="card ed-save"><label class="ed-pub"><input type="checkbox" id="cpub" ${c.published ? 'checked' : ''}> <span><b>Publier</b> : visible par les élèves de l'établissement</span></label>
+        <section class="card ed-save"><label class="ed-pub"><input type="checkbox" id="cpub" ${c.published ? 'checked' : ''}> <span><b>Publier</b> : visible par les étudiants de l'établissement</span></label>
           <div class="err" id="cerr" role="alert"></div><button class="btn">Enregistrer le cours</button></section></form>`;
       const $ = s => pane.querySelector(s);
       $('#cback').onclick = () => coursesPane(pane);

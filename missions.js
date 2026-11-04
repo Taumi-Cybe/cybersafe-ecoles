@@ -1,29 +1,10 @@
 'use strict';
 // Missions professionnelles : de vrais sujets de travail, comme en entreprise, à donner en devoir en un clic.
 // Chaque mission : un client et son contexte, des tâches, des livrables et une grille de notation sur 20.
-// Rattachées à un niveau (lycée) ou à une formation précise (filière × spécialité) du supérieur.
+// Rattachées à une formation précise (filière × spécialité) du supérieur.
 // Cybersécurité : uniquement des missions défensives, sur des systèmes que l'on possède ou en laboratoire.
 const M = [];
 const add = (track, list) => list.forEach(m => M.push({ ...track, ...m }));
-
-/* ── Lycée ── */
-add({ level: 'lycee', programme: null, specialite: null }, [
-  { id: 'ly-audit-comptes', title: 'Audit des comptes de ma famille', duration: '1 semaine', tools: ['Have I Been Pwned', 'gestionnaire de mots de passe (Bitwarden)', 'paramètres de sécurité des comptes'],
-    client: 'Ta famille te demande de vérifier si ses comptes en ligne (messagerie, réseaux sociaux, Mobile Money) sont bien protégés.',
-    tasks: ['Lister 5 comptes importants (avec l\'accord de chaque personne, sans jamais noter de mot de passe)', 'Vérifier pour chaque adresse e-mail si elle apparaît dans une fuite connue (haveibeenpwned.com)', 'Vérifier si la double authentification est activée et l\'activer avec la personne si possible', 'Proposer une méthode de phrase de passe et un gestionnaire de mots de passe'],
-    deliverables: ['Un tableau : compte, fuite oui/non, double authentification avant/après', 'Une fiche conseil d\'une page, rédigée pour un adulte non spécialiste'],
-    rubric: [['Tableau complet et sans aucun mot de passe écrit', 6], ['Actions réellement menées (2FA activée, fuite traitée)', 6], ['Fiche claire, juste et utile pour un adulte', 6], ['Orthographe et présentation', 2]] },
-  { id: 'ly-infox', title: 'Enquête : vrai ou faux sur une information virale', duration: '1 semaine', tools: ['recherche d\'image inversée (Google Lens, TinEye)', 'sites de vérification (AFP Factuel)', 'métadonnées d\'une image'],
-    client: 'Le CDI du lycée prépare une exposition sur les infox et te charge d\'une enquête complète sur une information qui a circulé sur WhatsApp ou TikTok.',
-    tasks: ['Choisir une information virale récente (image, vidéo ou message)', 'Retrouver la source d\'origine et la date de première publication', 'Utiliser au moins deux méthodes de vérification (recherche inversée, recoupement de médias, analyse des détails)', 'Conclure : vrai, faux, trompeur ou impossible à établir, en justifiant'],
-    deliverables: ['Une affiche A4 pour l\'exposition (capture de l\'info + verdict + 3 indices)', 'Un carnet d\'enquête : étapes suivies, liens consultés, captures'],
-    rubric: [['Source d\'origine retrouvée et datée', 5], ['Deux méthodes de vérification correctement utilisées', 6], ['Verdict justifié par des preuves', 5], ['Affiche lisible et percutante', 4]] },
-  { id: 'ly-donnees-cantine', title: 'Analyser les données de la cantine', duration: '2 semaines', tools: ['tableur (LibreOffice Calc ou Excel)', 'Python avec pandas (facultatif)', 'graphiques'],
-    client: 'L\'intendance veut réduire le gaspillage à la cantine et te confie un fichier des repas servis et des restes pesés sur un mois.',
-    tasks: ['Construire un fichier CSV de 20 jours minimum (relevés réels ou fournis par l\'enseignant)', 'Calculer le gaspillage moyen par repas et par jour de la semaine', 'Produire deux graphiques qui répondent chacun à une question précise', 'Proposer deux actions concrètes appuyées sur les chiffres'],
-    deliverables: ['Le fichier de données et le fichier de calculs', 'Une note d\'une page à l\'intendance avec les deux graphiques'],
-    rubric: [['Données propres et bien organisées', 5], ['Calculs justes (moyennes, comparaisons)', 5], ['Graphiques adaptés, titrés et lisibles', 5], ['Propositions argumentées par les chiffres', 5]] }
-]);
 
 /* ── BTS ── */
 add({ level: 'superieur', programme: 'bts', specialite: 'cyber' }, [
@@ -225,7 +206,6 @@ const pub = m => ({ id: m.id, title: m.title, duration: m.duration, client: m.cl
 // Missions d'une classe : lycée → missions lycée ; supérieur → missions de sa filière et de sa spécialité.
 function forClass(c) {
   if (!c) return [];
-  if (c.level === 'lycee') return M.filter(m => m.level === 'lycee').map(pub);
   return M.filter(m => m.level === 'superieur' && m.specialite === c.specialite && (!c.programme || m.programme === c.programme)).map(pub);
 }
 module.exports = { MISSIONS: M, forClass, instructions, byId: new Map(M.map(m => [m.id, m])) };

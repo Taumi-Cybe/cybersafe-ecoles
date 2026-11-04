@@ -136,7 +136,7 @@ const MIGRATIONS = [
   ['schools', 'period_end', 'TEXT'], ['schools', 'cancel_at_period_end', 'INTEGER NOT NULL DEFAULT 0'],
   ['schools', 'stripe_customer_id', 'TEXT'], ['schools', 'stripe_subscription_id', 'TEXT'], ['schools', 'billing_event_at', 'INTEGER'],
   ['schools', 'created_at', 'TEXT'], ['modules', 'category', "TEXT NOT NULL DEFAULT 'Sensibilisation'"], ['modules', 'duration', 'INTEGER NOT NULL DEFAULT 15'],
-  ['schools', 'type', "TEXT NOT NULL DEFAULT 'lycee'"], ['modules', 'school_id', 'INTEGER'], ['modules', 'author_id', 'INTEGER'], ['modules', 'published', 'INTEGER NOT NULL DEFAULT 1'], ['modules', 'updated_at', 'TEXT'], ['schools', 'director_name', 'TEXT'], ['schools', 'director_title', 'TEXT'], ['schools', 'signature', 'TEXT'], ['schools', 'city', 'TEXT'], ['schools', 'school_year', 'TEXT'], ['orders', 'service_code', 'TEXT'], ['classes', 'programme', 'TEXT'], ['classes', 'specialite', 'TEXT'], ['modules', 'programmes', 'TEXT'],
+  ['schools', 'type', "TEXT NOT NULL DEFAULT 'superieur'"], ['modules', 'school_id', 'INTEGER'], ['modules', 'author_id', 'INTEGER'], ['modules', 'published', 'INTEGER NOT NULL DEFAULT 1'], ['modules', 'updated_at', 'TEXT'], ['schools', 'director_name', 'TEXT'], ['schools', 'director_title', 'TEXT'], ['schools', 'signature', 'TEXT'], ['schools', 'city', 'TEXT'], ['schools', 'school_year', 'TEXT'], ['orders', 'service_code', 'TEXT'], ['classes', 'programme', 'TEXT'], ['classes', 'specialite', 'TEXT'], ['modules', 'programmes', 'TEXT'],
   ['schools', 'trial_limit', 'INTEGER'], ['schools', 'owner_note', 'TEXT'], ['schools', 'deleted_at', 'TEXT'], ['schools', 'purge_warned_for', 'TEXT'],
   ['users', 'must_change_password', 'INTEGER NOT NULL DEFAULT 0'], ['assignments', 'max_score', 'REAL NOT NULL DEFAULT 20'], ['schools', 'period_scheme', 'TEXT'],
   ['submissions', 'file_id', 'INTEGER'], ['submissions', 'text', "TEXT NOT NULL DEFAULT ''"], ['users', 'recovery_email', 'TEXT'],
@@ -157,8 +157,8 @@ CREATE TABLE IF NOT EXISTS project_runs (
   }
   // Un établissement créé avant l'arrivée de l'abonnement reçoit un essai complet à partir d'aujourd'hui.
   raw.prepare("UPDATE schools SET trial_ends_at=? WHERE status='trial' AND trial_ends_at IS NULL").run(new Date(Date.now() + require('./plans').TRIAL_DAYS * 864e5).toISOString());
-  // Les niveaux « primaire » et « collège » n'existent plus : les anciennes classes passent en lycée.
-  raw.prepare("UPDATE classes SET level='lycee' WHERE level NOT IN ('lycee','superieur')").run();
+  // Seul le niveau « supérieur » existe : toute autre valeur héritée y est ramenée.
+  raw.prepare("UPDATE classes SET level='superieur' WHERE level<>'superieur'").run();
   // Établissements créés avant le choix du type : on déduit le type de leurs classes (majoritairement supérieur → supérieur).
   // Enseignant référent historique (classes.teacher_id) → liste des enseignants de la classe.
   raw.exec('INSERT OR IGNORE INTO class_teachers (class_id,user_id) SELECT id, teacher_id FROM classes WHERE teacher_id IS NOT NULL AND teacher_id IN (SELECT id FROM users)');
@@ -166,6 +166,12 @@ CREATE TABLE IF NOT EXISTS project_runs (
   if (!raw.prepare("SELECT 1 FROM meta WHERE key='report_comments_v1'").get()) {
     raw.exec(`INSERT OR IGNORE INTO report_comments (user_id,period,text,author_id,updated_at) SELECT user_id,'Année',text,author_id,COALESCE(updated_at,CURRENT_TIMESTAMP) FROM appreciations`);
     raw.exec("INSERT INTO meta (key,value) VALUES ('report_comments_v1','1')");
+  }
+  // Plateforme 100 % supérieur : les anciens lycées et leurs classes passent dans le supérieur (formation à choisir).
+  if (!raw.prepare("SELECT 1 FROM meta WHERE key='superieur_only_v1'").get()) {
+    raw.exec("UPDATE schools SET type='superieur' WHERE type<>'superieur'");
+    raw.exec("UPDATE classes SET level='superieur' WHERE level<>'superieur'");
+    raw.exec("INSERT INTO meta (key,value) VALUES ('superieur_only_v1','1')");
   }
   if (!raw.prepare("SELECT 1 FROM meta WHERE key='types_v1'").get()) {
     raw.exec(`UPDATE schools SET type='superieur' WHERE id IN (SELECT school_id FROM classes GROUP BY school_id HAVING SUM(level='superieur') > SUM(level='lycee'))`);

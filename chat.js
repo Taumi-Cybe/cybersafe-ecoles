@@ -1,9 +1,9 @@
 'use strict';
 // Messagerie de l'établissement (simple, façon Teams) :
-// - un fil par classe : les élèves de la classe, ses enseignants et la direction ;
+// - un fil par classe : les étudiants de la classe, ses enseignants et la direction ;
 // - des conversations privées à deux, entre personnes autorisées à se contacter ;
 // - texte et pièces jointes (PDF, images, archives, documents bureautiques).
-// Lycée (mineurs) : pas de messages privés entre élèves ; ils échangent dans le fil de classe, visible des enseignants.
+// Lycée (mineurs) : pas de messages privés entre étudiants ; ils échangent dans le fil de classe, visible des enseignants.
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
 
 const SCHEMA = `
@@ -31,7 +31,7 @@ function mount({ app, db, auth, gate, text, uploadDir, quotaOf, UPLOAD_MAX, expr
   const now = () => new Date().toISOString();
   const me = req => db.prepare('SELECT u.id,u.name,u.role,u.school_id,u.class_id,s.type FROM users u JOIN schools s ON s.id=u.school_id WHERE u.id=?').get(req.user.id);
 
-  // Classes dont l'utilisateur fait partie (élève : sa classe ; enseignant : ses classes ; direction : toutes).
+  // Classes dont l'utilisateur fait partie (étudiant : sa classe ; enseignant : ses classes ; direction : toutes).
   function classesOf(u) {
     if (u.role === 'student') return u.class_id ? db.prepare('SELECT id,name FROM classes WHERE id=? AND school_id=?').all(u.class_id, u.school_id) : [];
     if (u.role === 'teacher') return db.prepare('SELECT c.id,c.name FROM classes c JOIN class_teachers t ON t.class_id=c.id WHERE t.user_id=? AND c.school_id=?').all(u.id, u.school_id);
@@ -65,7 +65,7 @@ function mount({ app, db, auth, gate, text, uploadDir, quotaOf, UPLOAD_MAX, expr
   function summary(u, c) {
     let title, sub, other = null;
     if (c.kind === 'class') { const cl = db.prepare('SELECT name FROM classes WHERE id=?').get(c.class_id); title = cl ? cl.name : 'Classe'; sub = 'Fil de la classe'; }
-    else { other = db.prepare('SELECT id,name,role FROM users WHERE id=?').get(c.user_a === u.id ? c.user_b : c.user_a); title = other ? other.name : 'Utilisateur supprimé'; sub = other ? { admin: 'Direction', teacher: 'Enseignant', student: 'Élève' }[other.role] : ''; }
+    else { other = db.prepare('SELECT id,name,role FROM users WHERE id=?').get(c.user_a === u.id ? c.user_b : c.user_a); title = other ? other.name : 'Utilisateur supprimé'; sub = other ? { admin: 'Direction', teacher: 'Enseignant', student: 'Étudiant' }[other.role] : ''; }
     const last = db.prepare('SELECT m.body,m.file_id,m.created_at,m.deleted_at,u.name FROM chat_messages m JOIN users u ON u.id=m.user_id WHERE m.conversation_id=? ORDER BY m.id DESC LIMIT 1').get(c.id);
     const read = db.prepare('SELECT last_read FROM chat_reads WHERE conversation_id=? AND user_id=?').get(c.id, u.id)?.last_read || 0;
     const unread = db.prepare('SELECT COUNT(*) n FROM chat_messages WHERE conversation_id=? AND id>? AND user_id<>? AND deleted_at IS NULL').get(c.id, read, u.id).n;
@@ -87,7 +87,7 @@ function mount({ app, db, auth, gate, text, uploadDir, quotaOf, UPLOAD_MAX, expr
   });
   app.get('/api/chat/unread', auth(), gate, (req, res) => { const u = me(req); res.json({ unread: listFor(u).reduce((n, c) => n + c.unread, 0) }); });
   app.get('/api/chat/contacts', auth(), gate, (req, res) => {
-    const u = me(req), R = { admin: 'Direction', teacher: 'Enseignant', student: 'Élève' };
+    const u = me(req), R = { admin: 'Direction', teacher: 'Enseignant', student: 'Étudiant' };
     res.json(contactsOf(u).map(x => ({ id: x.id, name: x.name, role: x.role, role_label: R[x.role], class_name: x.class_name || null }))
       .sort((a, b) => ({ admin: 0, teacher: 1, student: 2 }[a.role] - { admin: 0, teacher: 1, student: 2 }[b.role]) || a.name.localeCompare(b.name, 'fr')));
   });

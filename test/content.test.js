@@ -16,64 +16,54 @@ const SCHEMA = {
 };
 const KINDS = ['num', 'text', 'choice', 'open', 'case'];
 
-test('niveaux : aucun cours partagé entre lycée et supérieur', () => {
-  const by = l => new Set(content.filter(m => m.level === l).map(m => m.title));
-  const L = by('lycee'), S = by('superieur');
-  assert.ok(L.size >= 10 && S.size >= 15);
-  assert.deepEqual([...L].filter(t => S.has(t)), []);
-  assert.ok(content.every(m => ['lycee', 'superieur'].includes(m.level)));
-});
-
-test('12 cours au lycée, 126 au supérieur', () => {
-  const n = l => content.filter(m => m.level === l).length;
-  assert.equal(n('lycee'), 12);
-  assert.equal(n('superieur'), 126);
+test('plateforme 100 % supérieur : 126 cours, aucun cours de lycée', () => {
+  assert.ok(content.every(m => m.level === 'superieur'));
+  assert.equal(content.length, 126);
+  assert.equal(new Set(content.map(m => m.title)).size, content.length, 'titres uniques');
 });
 
 test('la page d\'accueil affiche la liste de cours à jour (node scripts/gen-sample.js)', () => {
   global.window = {}; new Function(require('fs').readFileSync(require('path').join(__dirname, '..', 'public', 'sample.js'), 'utf8'))();
-  for (const l of ['lycee', 'superieur']) {
-    const mods = content.filter(m => m.level === l);
-    assert.deepEqual(window.LEVEL_MODULES[l], mods.map(m => m.title));
-    assert.equal(window.LEVEL_STATS[l].courses, mods.length);
-    assert.equal(window.LEVEL_STATS[l].pages, mods.reduce((a, m) => a + m.steps.filter(x => !x.kind).length, 0));
-  }
+  assert.deepEqual(Object.keys(window.LEVEL_MODULES), ['superieur']);
+  assert.deepEqual(window.LEVEL_MODULES.superieur, content.map(m => m.title));
+  assert.equal(window.LEVEL_STATS.superieur.courses, content.length);
+  assert.equal(window.LEVEL_STATS.superieur.pages, content.reduce((a, m) => a + m.steps.filter(x => !x.kind).length, 0));
+  assert.deepEqual(Object.keys(window.SAMPLE), ['superieur']);
 });
 
 test('regroupement de cours : progrès, devoirs, PDF et visibilité passent au cours regroupé', () => {
   const { open, syncContent } = require('../db');
   const db = open(':memory:');
-  // Ancien catalogue : chaque cours regroupé existait séparément, dans un autre ordre.
-  const stub = (level, title) => ({ level, title, summary: '', icon: '', category: 'x', duration: 15, steps: [], questions: [['q', ['a', 'b'], 0, '']] });
-  const old = content.flatMap(m => m.formerly ? m.formerly.map(t => stub(m.level, t)) : [stub(m.level, m.title)]).reverse();
-  syncContent(db, old);
+  const mod = (title, extra = {}) => ({ level: 'superieur', title, summary: '', icon: '', category: 'Réseaux', duration: 15, steps: [], questions: [['q', ['a', 'b'], 0, '']], ...extra });
+  // Ancien catalogue : trois cours séparés + un autre ; nouveau catalogue : les trois sont regroupés en un seul.
+  syncContent(db, [mod('Partie C'), mod('Partie B'), mod('Partie A'), mod('Autre')]);
   const id = t => db.prepare('SELECT id FROM modules WHERE title=?').get(t)?.id;
-  const merged = content.find(m => m.title === 'Protéger ses comptes et ses appareils');
-  const [a, b, c] = merged.formerly.map(id), web = id('Le Web : pages, liens et moteurs de recherche');
-  db.exec(`INSERT INTO schools (id,name) VALUES (1,'L'); INSERT INTO classes (id,school_id,name,level) VALUES (1,1,'2nde','lycee');
+  const [a, b, c] = ['Partie A', 'Partie B', 'Partie C'].map(id), other = id('Autre');
+  db.exec(`INSERT INTO schools (id,name) VALUES (1,'U'); INSERT INTO classes (id,school_id,name,level) VALUES (1,1,'L1','superieur');
     INSERT INTO users (id,school_id,role,name,email,password_hash,class_id) VALUES (1,1,'student','E','e',' ',1),(2,1,'student','F','f',' ',1);
     INSERT INTO files (id,school_id,name,size,sha256,storage,created_at) VALUES (1,1,'cours.pdf',1,'x','1/x.pdf','2026-01-01')`);
   const ins = db.prepare('INSERT INTO progress (user_id,module_id,score,total) VALUES (?,?,?,?)');
-  ins.run(1, a, 2, 6); ins.run(1, b, 6, 6); ins.run(2, c, 3, 6); ins.run(1, web, 5, 6);
+  ins.run(1, a, 2, 6); ins.run(1, b, 6, 6); ins.run(2, c, 3, 6); ins.run(1, other, 5, 6);
   db.prepare("INSERT INTO assignments (school_id,class_id,title,kind,ref,due_at) VALUES (1,1,'Devoir','module',?,'2026-12-01')").run(String(c));
   db.prepare('INSERT INTO class_modules (class_id,module_id,visible) VALUES (1,?,0)').run(b);
   db.prepare('INSERT INTO course_files (module_id,file_id) VALUES (?,1)').run(c);
-
-  syncContent(db, content);
-  const rows = db.prepare('SELECT level, title, position FROM modules ORDER BY level, position').all();
-  assert.deepEqual(rows.map(r => r.title), [...content.filter(m => m.level === 'lycee'), ...content.filter(m => m.level === 'superieur')].map(m => m.title));
-  const m = id(merged.title);
+  const merged = mod('Cours regroupé', { formerly: ['Partie A', 'Partie B', 'Partie C'], questions: [['q1', ['a', 'b'], 0, ''], ['q2', ['a', 'b'], 1, '']] });
+  const next = [merged, mod('Autre')];
+  syncContent(db, next);
+  assert.deepEqual(db.prepare('SELECT title FROM modules ORDER BY position').all().map(r => r.title), ['Cours regroupé', 'Autre']);
+  const m = id('Cours regroupé');
   assert.equal(m, a, 'le cours regroupé garde l\'identifiant de sa première partie');
   for (const t of merged.formerly) assert.equal(id(t), undefined);
   const p = db.prepare('SELECT user_id, score, total FROM progress WHERE module_id=? ORDER BY user_id').all(m).map(r => ({ ...r }));
   assert.deepEqual(p, [{ user_id: 1, score: 6, total: 6 }, { user_id: 2, score: 3, total: 6 }], 'meilleur résultat conservé');
-  assert.equal(db.prepare('SELECT score FROM progress WHERE user_id=1 AND module_id=?').get(id('Le Web : pages, liens et moteurs de recherche')).score, 5, 'les autres cours gardent leurs résultats');
+  assert.equal(db.prepare('SELECT score FROM progress WHERE user_id=1 AND module_id=?').get(other).score, 5, 'les autres cours gardent leurs résultats');
   assert.equal(db.prepare('SELECT ref FROM assignments').get().ref, String(m));
   assert.equal(db.prepare('SELECT visible FROM class_modules WHERE module_id=?').get(m).visible, 0);
   assert.equal(db.prepare('SELECT COUNT(*) n FROM course_files WHERE module_id=?').get(m).n, 1);
-  assert.equal(db.prepare('SELECT COUNT(*) n FROM questions WHERE module_id=?').get(m).n, merged.questions.length);
-  assert.equal(syncContent(db, content), false, 'rien à refaire au démarrage suivant');
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM questions WHERE module_id=?').get(m).n, 2);
+  assert.equal(syncContent(db, next), false, 'rien à refaire au démarrage suivant');
 });
+
 
 test('trois grands modules : chaque cours est rangé dans Cybersécurité, IA & Data ou Développement', () => {
   const mm = require('../public/modmap.js');
@@ -156,7 +146,7 @@ test('TP (labs) : définis, défensifs, corrigés non vides, questions auto-corr
   const labs = require('../labs');
   assert.ok(labs.LABS.length >= 6);
   for (const l of labs.LABS) {
-    assert.ok(['lycee', 'superieur'].includes(l.level));
+    assert.equal(l.level, 'superieur');
     assert.ok(l.title && l.intro && l.tool && l.steps.length >= 3, l.id + ' : TP incomplet');
     assert.ok(l.correction && l.correction.length > 40, l.id + ' : corrigé manquant');
     for (const q of l.questions) {

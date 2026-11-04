@@ -138,8 +138,6 @@ const MAP = {
   'Deep learning et IA générative appliqués (BUT)': ['mlp', 'tfidf'],
   'Statistiques et machine learning pour les décisions métier (Bachelor)': ['stats', 'kmeans'],
   'Gouvernance des données et conformité RGPD en entreprise (Bachelor)': ['jupyter'],
-  'Les données et leur traitement': ['pandas', 'plot'],
-  'Protéger ses comptes et ses appareils': ['bcrypt'],
   'Git, DevOps et intégration continue': ['git'],
   'Tests, Git et documentation d\'une application (BTS)': ['git', 'pytest'],
   'Qualité de développement : tests et revue de code (BUT)': ['pytest', 'bandit'],

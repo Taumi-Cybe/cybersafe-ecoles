@@ -1,7 +1,7 @@
 // Messagerie de l'établissement : liste des conversations à gauche, fil à droite (une seule colonne sur téléphone).
 // Fil de classe + conversations privées, texte et pièces jointes. Utilise les globales de index.html : esc, api, icon, me.
 (function () {
-  const ROLE = { admin: 'Direction', teacher: 'Enseignant', student: 'Élève' };
+  const ROLE = { admin: 'Direction', teacher: 'Enseignant', student: 'Étudiant' };
   const initials = n => String(n || '?').split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase();
   const hue = s => { let h = 0; for (const c of String(s)) h = (h * 31 + c.charCodeAt(0)) >>> 0; return 'm' + (h % 5 + 1); };
   const size = b => b < 1048576 ? Math.max(1, Math.round(b / 1024)) + ' Ko' : (b / 1048576).toFixed(1).replace('.', ',') + ' Mo';
@@ -73,7 +73,7 @@
     cur = r.conversation; msgs = r.messages; pending = null;
     const c = data.conversations.find(x => x.id === id); if (c) c.unread = 0; else data.conversations.unshift(cur);
     drawList(); setBadges(data.conversations.reduce((n, x) => n + x.unread, 0));
-    const sub = cur.kind === 'class' ? 'Élèves de la classe, leurs enseignants et la direction' : cur.subtitle;
+    const sub = cur.kind === 'class' ? 'Étudiants de la classe, leurs enseignants et la direction' : cur.subtitle;
     main.innerHTML = `<header class="ch-head"><button class="icon-btn ch-back" id="chback" aria-label="Retour aux conversations">${icon('arrow-left', 20, 2)}</button>
         ${cur.kind === 'class' ? `<span class="ch-av grp" aria-hidden="true">${icon('users', 18, 2)}</span>` : avatar(cur.title)}
         <div><h3>${esc(cur.title)}</h3><small>${esc(sub)}</small></div></header>
@@ -177,7 +177,7 @@
   async function newMessage() {
     const people = await api('/api/chat/contacts');
     const d = document.createElement('dialog'); d.className = 'dlg ch-dlg';
-    const note = data.dm_students ? '' : '<p class="mute sm">Entre élèves, on échange dans le fil de la classe, visible par les enseignants.</p>';
+    const note = data.dm_students ? '' : '<p class="mute sm">Entre étudiants, on échange dans le fil de la classe, visible par les enseignants.</p>';
     d.innerHTML = `<div class="dlg-in"><h2>Nouveau message</h2>${note}
       <label class="ch-search">${icon('search', 16, 2)}<input id="cpq" type="search" placeholder="Nom, rôle ou classe" aria-label="Rechercher une personne"></label>
       <ul class="ch-people" id="cpl"></ul><div class="dlg-act"><button type="button" class="btn secondary sm" id="cpx">Fermer</button></div></div>`;
@@ -198,7 +198,7 @@
     d.querySelector('#cpq').oninput = draw; draw(); d.querySelector('#cpq').focus();
   }
 
-  // Pastille « non lus » sur l'onglet Messages (élève, enseignant ou direction).
+  // Pastille « non lus » sur l'onglet Messages (étudiant, enseignant ou direction).
   function setBadges(n) {
     document.querySelectorAll('[data-chat-tab]').forEach(b => { b.querySelector('.tab-n')?.remove(); if (n) b.insertAdjacentHTML('beforeend', ` <span class="tab-n">${n > 99 ? '99+' : n}</span>`); });
   }

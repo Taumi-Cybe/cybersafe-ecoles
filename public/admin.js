@@ -70,22 +70,22 @@
     const students = d.reduce((a, c) => a + c.students.length, 0), scored = d.filter(c => c.avgScore !== null);
     const avg = scored.length ? Math.round(scored.reduce((a, c) => a + c.avgScore, 0) / scored.length) : null;
     const comp = d.length ? Math.round(d.reduce((a, c) => a + c.completion, 0) / d.length) : 0;
-    return `<div class="metrics"><div class="metric"><b>${d.length}</b><span>Classes</span></div><div class="metric"><b>${students}</b><span>Élèves</span></div><div class="metric"><b>${comp}%</b><span>Avancement moyen</span></div><div class="metric"><b>${avg === null ? '–' : avg + '%'}</b><span>Score moyen</span></div></div>`;
+    return `<div class="metrics"><div class="metric"><b>${d.length}</b><span>Classes</span></div><div class="metric"><b>${students}</b><span>Étudiants</span></div><div class="metric"><b>${comp}%</b><span>Avancement moyen</span></div><div class="metric"><b>${avg === null ? '–' : avg + '%'}</b><span>Score moyen</span></div></div>`;
   }
   function dashHTML(d) {
     if (!d.length) return '<div class="empty">Aucune classe pour le moment.</div>';
     const open = d.length === 1;
-    return d.map(c => `<details class="card dash-cls"${open ? ' open' : ''}><summary class="class-head"><h3>${icon('chevron-right', 18, 2)}${esc(c.name)} <span class="tag">${LV[c.level] || ''}</span></h3>
-        <span class="dash-mini"><span>${c.students.length} élève${c.students.length > 1 ? 's' : ''}</span><span>Avancement <b>${c.completion}%</b></span><span>Score <b>${c.avgScore == null ? '–' : c.avgScore + '%'}</b></span><span>Moyenne <b>${c.average == null ? '–' : String(c.average).replace('.', ',')}</b></span></span></summary>
+    return d.map(c => `<details class="card dash-cls"${open ? ' open' : ''}><summary class="class-head"><h3>${icon('chevron-right', 18, 2)}${esc(c.name)}</h3>
+        <span class="dash-mini"><span>${c.students.length} étudiant${c.students.length > 1 ? 's' : ''}</span><span>Avancement <b>${c.completion}%</b></span><span>Score <b>${c.avgScore == null ? '–' : c.avgScore + '%'}</b></span><span>Moyenne <b>${c.average == null ? '–' : String(c.average).replace('.', ',')}</b></span></span></summary>
         <div class="right"><a class="btn secondary sm" href="/api/report/class/${c.id}.pdf" download>${icon('download', 15)} Relevés de la classe (PDF)</a></div>
-      <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Élève</th><th>Cours terminés</th><th>Score cours</th><th>Quiz final</th><th>CTF</th><th>Devoirs /20</th><th>Moyenne /20</th><th><span class="sr-only">Mot de passe</span></th></tr></thead><tbody>${c.students.map(s => `<tr><td>${esc(s.name)}</td>
+      <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Étudiant</th><th>Cours terminés</th><th>Score cours</th><th>Quiz final</th><th>CTF</th><th>Devoirs /20</th><th>Moyenne /20</th><th><span class="sr-only">Mot de passe</span></th></tr></thead><tbody>${c.students.map(s => `<tr><td>${esc(s.name)}</td>
         <td><div class="prog-cell"><div class="meter"><i style="width:${s.modulesTotal ? 100 * s.modulesDone / s.modulesTotal : 0}%"></i></div><span>${s.modulesDone}/${s.modulesTotal}</span></div></td>
         <td><span class="pill ${scoreClass(s.avgScore)}">${s.avgScore === null ? '–' : s.avgScore + '%'}</span></td>
         <td><span class="pill ${scoreClass(s.exam ?? null)}">${s.exam == null ? '–' : s.exam + '%'}</span></td><td>${s.ctf ? `<b>${s.ctf}</b> pts` : '<span class="mute">–</span>'}</td>
         <td>${s.homework == null ? '<span class="mute">–</span>' : String(s.homework).replace('.', ',')}</td><td><b>${s.average == null ? '–' : String(s.average).replace('.', ',')}</b></td>
-        <td class="right nowrap"><button class="mini-btn" data-rsx="${s.id}" data-name="${esc(s.name)}" title="Réinitialiser le mot de passe de ${esc(s.name)}">${icon('key-round', 14, 2)} Mot de passe</button></td></tr>`).join('') || '<tr><td colspan="8" class="mute">Aucun élève dans cette classe</td></tr>'}</tbody></table></div></details>`).join('');
+        <td class="right nowrap"><button class="mini-btn" data-rsx="${s.id}" data-name="${esc(s.name)}" title="Réinitialiser le mot de passe de ${esc(s.name)}">${icon('key-round', 14, 2)} Mot de passe</button></td></tr>`).join('') || '<tr><td colspan="8" class="mute">Aucun étudiant dans cette classe</td></tr>'}</tbody></table></div></details>`).join('');
   }
-  // Réinitialise le mot de passe d'un élève (direction ou enseignant de la classe) et affiche l'identifiant provisoire.
+  // Réinitialise le mot de passe d'un étudiant (direction ou enseignant de la classe) et affiche l'identifiant provisoire.
   function wireDashReset(pane) {
     pane.querySelectorAll('[data-rsx]').forEach(b => b.onclick = async () => {
       if (!await confirmBox('Réinitialiser le mot de passe', `Un nouveau mot de passe provisoire sera créé pour ${b.dataset.name}. L'ancien ne fonctionnera plus. ${b.dataset.name} devra en choisir un nouveau à la prochaine connexion.`, 'Réinitialiser')) return;
@@ -93,8 +93,8 @@
       catch (x) { if (!x.handled) toast(x.message); }
     });
   }
-  const exportResults = d => download('resultats-cybersafe.csv', [['Classe', 'Niveau', 'Élève', 'Cours terminés', 'Cours au total', 'Score cours (%)', 'Quiz final (%)', 'Points CTF', 'Devoirs (/20)', 'Moyenne générale (/20)'],
-    ...d.flatMap(c => c.students.map(s => [c.name, LV[c.level] || c.level, s.name, s.modulesDone, s.modulesTotal, s.avgScore ?? '', s.exam ?? '', s.ctf || 0, s.homework ?? '', s.average ?? '']))]);
+  const exportResults = d => download('resultats-cybersafe.csv', [['Classe', 'Filière', 'Étudiant', 'Cours terminés', 'Cours au total', 'Score cours (%)', 'Quiz final (%)', 'Points CTF', 'Devoirs (/20)', 'Moyenne générale (/20)'],
+    ...d.flatMap(c => c.students.map(s => [c.name, c.programme || '', s.name, s.modulesDone, s.modulesTotal, s.avgScore ?? '', s.exam ?? '', s.ctf || 0, s.homework ?? '', s.average ?? '']))]);
 
   /* ── Accès suspendu / expiré ── */
   function gateScreen(info) {
@@ -147,7 +147,7 @@
   }
 
   function banner(b) {
-    if (b.state === 'trial') { const n = daysLeft(b.ends_at); return `<div class="notice">Essai gratuit : <b>${n} jour${n > 1 ? 's' : ''}</b> restant${n > 1 ? 's' : ''} (${b.students}/${b.limit} élèves). <a href="#" onclick="adminGo('billing');return false">Voir les formules</a></div>`; }
+    if (b.state === 'trial') { const n = daysLeft(b.ends_at); return `<div class="notice">Essai gratuit : <b>${n} jour${n > 1 ? 's' : ''}</b> restant${n > 1 ? 's' : ''} (${b.students}/${b.limit} étudiants). <a href="#" onclick="adminGo('billing');return false">Voir les formules</a></div>`; }
     if (b.state === 'past_due') return `<div class="notice warn">Le dernier paiement n'a pas abouti. Mettez à jour votre moyen de paiement dans l'onglet Facturation pour éviter la suspension.</div>`;
     if (b.cancel_at_period_end && b.allowed) return `<div class="notice">Votre abonnement prend fin le ${fmtDate(b.ends_at)}.</div>`;
     return '';
@@ -164,10 +164,10 @@
     const acts = [
       todo && ['rendus', 'inbox', `${todo} rendu${todo > 1 ? 's' : ''} à corriger`, 'm4'],
       unread && ['messages', 'message-circle', `${unread} message${unread > 1 ? 's' : ''} non lu${unread > 1 ? 's' : ''}`, 'm1'],
-      noClass && ['accounts', 'users', `${noClass} élève${noClass > 1 ? 's' : ''} sans classe : ${noClass > 1 ? 'ils ne voient' : 'il ne voit'} aucun cours`, 'm5'],
+      noClass && ['accounts', 'users', `${noClass} étudiant${noClass > 1 ? 's' : ''} sans classe : ${noClass > 1 ? 'ils ne voient' : 'il ne voit'} aucun cours`, 'm5'],
       noSpec && ['classes', 'compass', `${noSpec} classe${noSpec > 1 ? 's' : ''} sans formation choisie`, 'm5'],
       noTeacher && ['classes', 'graduation-cap', `${noTeacher} classe${noTeacher > 1 ? 's' : ''} sans enseignant`, 'm2']].filter(Boolean);
-    const quick = isAdmin ? [['accounts', 'user-plus', 'Ajouter des élèves'], ['homework', 'clock', 'Donner un devoir'], ['reports', 'file-text', 'Préparer les bulletins']]
+    const quick = isAdmin ? [['accounts', 'user-plus', 'Ajouter des étudiants'], ['homework', 'clock', 'Donner un devoir'], ['reports', 'file-text', 'Préparer les bulletins']]
       : [['homework', 'clock', 'Donner un devoir'], ['rendus', 'inbox', 'Corriger les rendus'], ['messages', 'message-circle', 'Écrire à une classe']];
     pane.innerHTML = `<section class="todo-row">${acts.length ? acts.map(([pg, ic, t, h]) => `<button class="todo" data-go="${pg}" style="--h:var(--${h});--h-soft:var(--${h}-soft);--h-ink:var(--${h}-ink)">${icon(ic, 18, 2)}<span>${esc(t)}</span>${icon('arrow-right', 16, 2)}</button>`).join('')
         : `<div class="todo ok">${icon('check', 18, 2)}<span>Rien d'urgent : tout est à jour.</span></div>`}</section>
@@ -200,15 +200,14 @@
     const teachers = users.filter(u => u.role === 'teacher');
     const without = teachers.filter(t => !classes.some(c => c.teacher_ids.includes(t.id)));
     pane.innerHTML = `<div class="grid2"><form class="card" id="cf"><h2>Nouvelle classe</h2>
-      ${field('cn', 'Nom de la classe', `name="name" placeholder="${me.school_type === 'superieur' ? 'Ex : Licence 2 Informatique' : 'Ex : Seconde 3'}" required maxlength="80"`)}
-      <p class="note">Parcours : <span class="tag">${LV[me.school_type] || ''}</span></p>
+      ${field('cn', 'Nom de la classe', `name="name" placeholder="${'Ex : Licence 2 Cybersécurité'}" required maxlength="80"`)}
       ${sup ? `<div class="field"><label for="cprog">Filière <span class="mute">— définit le catalogue de cours</span></label>${progSelect('cprog', '__auto', 'id="cprog"')}</div>` : ''}
       <div class="field"><label for="cspec">${sup ? 'Formation <span class="mute">— les étudiants ne verront que ses cours</span>' : 'Spécialité <span class="mute">— restreint à un domaine</span>'}</label>${specSelect('', 'id="cspec"', sup)}</div>${teacherChecks(teachers, [], 'nt')}
       <div class="err" id="cerr" role="alert"></div><button class="btn">Ajouter la classe</button></form>
-      <div class="card hint"><h2>Comment ça marche</h2><p class="mute">Votre établissement suit le parcours <b>${LV[me.school_type] || ''}</b>.${me.school_type === 'superieur' ? ' Chaque classe suit <b>une seule formation</b> : <b>Cybersécurité</b>, <b>IA & Data</b> ou <b>Développement & vibe coding</b>. Ses étudiants ne voient <b>que</b> les cours de cette formation. La <b>filière</b> (BTS, Licence, BUT, Bachelor, Master) fixe le niveau : de 5 cours en BTS à 10 en Master. Les deux sont devinés du nom de la classe (« BTS SIO SISR » → BTS · Cybersécurité) et restent modifiables ci-dessous.' : ' Chaque classe reçoit les cours du parcours, son quiz final et ses défis.'} Une classe peut avoir <b>plusieurs enseignants</b> : chacun suit la classe, donne des devoirs, masque ou affiche des cours et rédige les appréciations.</p></div></div>
-      ${without.length ? `<p class="notice warn" role="status">${without.length === 1 ? `<b>${esc(without[0].name)}</b> n'est associé à aucune classe` : `${without.length} enseignants ne sont associés à aucune classe (${without.map(t => esc(t.name)).join(', ')})`} : sans classe, un enseignant ne peut ni donner de devoirs ni suivre d'élèves. Cliquez sur <b>Enseignants</b> à côté d'une classe pour l'y ajouter.</p>` : ''}
-      <section class="card"><h2>Vos classes</h2>${classes.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Classe</th><th>Niveau</th>${sup ? '<th>Filière</th>' : ''}<th>${sup ? 'Formation' : 'Spécialité'}</th>${sup ? '<th>Parcours</th>' : ''}<th>Enseignants</th><th>Élèves</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>
-      ${classes.map(c => `<tr><td><span class="cls-dot" style="--mc:var(--${classHue(c)})"></span>${esc(c.name)}</td><td><span class="tag">${LV[c.level] || ''}</span></td>
+      <div class="card hint"><h2>Comment ça marche</h2><p class="mute">${me.school_type === 'superieur' ? ' Chaque classe suit <b>une seule formation</b> : <b>Cybersécurité</b>, <b>IA & Data</b> ou <b>Développement & vibe coding</b>. Ses étudiants ne voient <b>que</b> les cours de cette formation. La <b>filière</b> (BTS, Licence, BUT, Bachelor, Master) fixe le niveau : de 5 cours en BTS à 10 en Master. Les deux sont devinés du nom de la classe (« BTS SIO SISR » → BTS · Cybersécurité) et restent modifiables ci-dessous.' : ' Chaque classe reçoit les cours du parcours, son quiz final et ses défis.'} Une classe peut avoir <b>plusieurs enseignants</b> : chacun suit la classe, donne des devoirs, masque ou affiche des cours et rédige les appréciations.</p></div></div>
+      ${without.length ? `<p class="notice warn" role="status">${without.length === 1 ? `<b>${esc(without[0].name)}</b> n'est associé à aucune classe` : `${without.length} enseignants ne sont associés à aucune classe (${without.map(t => esc(t.name)).join(', ')})`} : sans classe, un enseignant ne peut ni donner de devoirs ni suivre d'étudiants. Cliquez sur <b>Enseignants</b> à côté d'une classe pour l'y ajouter.</p>` : ''}
+      <section class="card"><h2>Vos classes</h2>${classes.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Classe</th>${sup ? '<th>Filière</th>' : ''}<th>${sup ? 'Formation' : 'Spécialité'}</th>${sup ? '<th>Parcours</th>' : ''}<th>Enseignants</th><th>Étudiants</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>
+      ${classes.map(c => `<tr><td><span class="cls-dot" style="--mc:var(--${classHue(c)})"></span>${esc(c.name)}</td>
         ${sup ? `<td>${progSelect('p' + c.id, c.programme || '', `class="mini" data-pf="${c.id}" aria-label="Filière de ${esc(c.name)}"`).replace('<option value="__auto">Automatique (d\'après le nom)</option>', '')}</td>` : ''}
         <td>${specSelect(c.specialite || '', `class="mini${sup && !c.specialite ? ' need' : ''}" data-sf="${c.id}" aria-label="Formation de ${esc(c.name)}"`)}</td>${sup ? parcoursCell(c) : ''}
         <td>${c.teachers.length ? c.teachers.map(t => esc(t.name)).join(', ') : '<span class="mute">Aucun</span>'}</td><td>${c.students}</td>
@@ -249,13 +248,13 @@
       try { await api('/api/classes/' + sel.dataset.sf, 'PATCH', { specialite: sel.value }); refreshParcours(+sel.dataset.sf, { specialite: sel.value || null }); } catch (x) { if (!x.handled) toast(x.message); }
     });
     pane.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => {
-      if (!await confirmBox('Supprimer la classe', `La classe <b>${esc(b.dataset.name)}</b> sera supprimée. Les élèves restent dans l'établissement, sans classe.`, 'Supprimer')) return;
+      if (!await confirmBox('Supprimer la classe', `La classe <b>${esc(b.dataset.name)}</b> sera supprimée. Les étudiants restent dans l'établissement, sans classe.`, 'Supprimer')) return;
       try { await api('/api/classes/' + b.dataset.del, 'DELETE'); adminView('classes'); } catch (x) { if (!x.handled) toast(x.message); }
     });
   }
 
   const IMPORT_MAX = 1000;
-  // Couleur d'une classe : par niveau au lycée (Seconde, Première, Terminale), par formation dans le supérieur.
+  // Couleur d'une classe : par formation.
   const classHue = c => {
     if (c.year_rank < 30) return ['m1', 'm2', 'm5', 'm4', 'm3'][(c.year_rank % 10) % 5];
     let h = 0; for (const ch of c.formation_key || c.name) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return 'm' + (h % 5 + 1);
@@ -263,21 +262,21 @@
 
   async function accountsPane(pane) {
     const [classes, users] = await Promise.all([api('/api/classes'), api('/api/users')]);
-    const cOpts = (cur, none = 'Aucune') => `<option value="">${none}</option>` + classes.map(c => `<option value="${c.id}" ${c.id === cur ? 'selected' : ''}>${esc(c.name)} (${LV[c.level] || ''})</option>`).join('');
+    const cOpts = (cur, none = 'Aucune') => `<option value="">${none}</option>` + classes.map(c => `<option value="${c.id}" ${c.id === cur ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
     pane.innerHTML = `<div class="grid2">
-      <form class="card" id="uf"><h2>Nouveau compte</h2>${sel('ur', 'role', '<option value="student">Élève</option><option value="teacher">Enseignant</option>', 'Rôle')}
+      <form class="card" id="uf"><h2>Nouveau compte</h2>${sel('ur', 'role', '<option value="student">Étudiant</option><option value="teacher">Enseignant</option>', 'Rôle')}
         ${field('un', 'Nom complet', 'name="name" required maxlength="100"')}${field('ue', 'Identifiant de connexion (e-mail ou pseudo)', 'name="email" required minlength="3" autocapitalize="none" autocomplete="off"')}
-        ${sel('uc', 'class_id', cOpts(0), 'Classe (pour un élève)')}
+        ${sel('uc', 'class_id', cOpts(0), 'Classe (pour un étudiant)')}
         <p class="note">Un mot de passe provisoire est généré et affiché une seule fois.</p>
         <div class="err" id="uerr" role="alert"></div><button class="btn">Créer le compte</button></form>
       <form class="card" id="imp"><h2>Importer une liste de classe</h2>
-        <p class="mute">Déposez le fichier exporté du logiciel de scolarité ou du tableur : les élèves sont enregistrés et répartis automatiquement dans leurs classes, par formation et par niveau.</p>
+        <p class="mute">Déposez le fichier exporté du logiciel de scolarité ou du tableur : les étudiants sont enregistrés et répartis automatiquement dans leurs classes, par formation et par niveau.</p>
         <label class="roster-drop" id="rdrop"><input type="file" id="rfile" accept=".xlsx,.csv,.txt,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" class="sr-only">
           <span class="roster-ic">${icon('file-spreadsheet', 26)}</span><span><b id="rname">Choisir un fichier Excel ou CSV</b><small>ou le glisser ici · plusieurs onglets acceptés (un par classe)</small></span></label>
         <details class="roster-paste"><summary>Ou coller la liste</summary>
           <div class="field"><label for="itx" class="sr-only">Liste collée</label><textarea id="itx" rows="5" placeholder="Copiez les colonnes depuis Excel, en-têtes compris&#10;Nom	Prénoms	Formation	Niveau&#10;KOUASSI	Aya	Informatique	Licence 1"></textarea></div></details>
         ${sel('ic', 'class_id', cOpts(0, 'Aucune : ligne ignorée'), 'Classe à utiliser si le fichier n\'en indique pas')}
-        <p class="note">Colonnes reconnues : Nom, Prénom(s), Classe, Formation ou Filière, Niveau, Matricule ou e-mail (devient l'identifiant). ${IMPORT_MAX} élèves maximum par import. <a href="#" id="rmodel">Télécharger un modèle</a></p>
+        <p class="note">Colonnes reconnues : Nom, Prénom(s), Classe, Formation ou Filière, Niveau, Matricule ou e-mail (devient l'identifiant). ${IMPORT_MAX} étudiants maximum par import. <a href="#" id="rmodel">Télécharger un modèle</a></p>
         <div class="err" id="ierr" role="alert"></div><button class="btn">Analyser la liste</button></form></div>
       <section class="card"><div class="toolbar"><h2>Comptes</h2><input id="q" type="search" placeholder="Rechercher…" aria-label="Rechercher" class="search"></div>
       <div class="tbl-wrap"><table class="tbl" id="ut"><thead><tr><th>Nom</th><th>Rôle</th><th>Identifiant</th><th>Classe</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>
@@ -310,7 +309,7 @@
         else return err.textContent = 'Choisissez un fichier ou collez la liste.';
       } catch (x) { return err.textContent = x.message; }
       const R = Roster.extract(sheets);
-      if (!R.rows.length) return err.textContent = 'Aucun élève trouvé dans ce fichier. Vérifiez qu\'il contient une colonne « Nom ».';
+      if (!R.rows.length) return err.textContent = 'Aucun étudiant trouvé dans ce fichier. Vérifiez qu\'il contient une colonne « Nom ».';
       const class_id = Number($('#ic').value) || undefined;
       try {
         const dry = await api('/api/users/import', 'POST', { rows: R.rows, class_id, dry: true });
@@ -341,12 +340,12 @@
   const plural = (n, w) => `${n} ${w}${n > 1 ? 's' : ''}`;
   function rosterPreview(d, R) {
     const fresh = d.classes.filter(c => !c.exists).length;
-    const body = `<p>${plural(d.total, 'élève')} réparti${d.total > 1 ? 's' : ''} dans ${plural(d.classes.length, 'classe')}${fresh ? `, dont ${fresh} à créer` : ''}. Les classes sont rangées par formation et par niveau.</p>
+    const body = `<p>${plural(d.total, 'étudiant')} réparti${d.total > 1 ? 's' : ''} dans ${plural(d.classes.length, 'classe')}${fresh ? `, dont ${fresh} à créer` : ''}. Les classes sont rangées par formation et par niveau.</p>
       <ol class="roster-cls">${d.classes.map(c => `<li><div><b>${esc(c.name)}</b> <span class="pill ${c.exists ? '' : 'good'}">${c.exists ? 'Existante' : 'Nouvelle'}</span><small>${c.sample.map(esc).join(', ')}${c.count > c.sample.length ? '…' : ''}</small></div><span class="roster-n">${c.count}</span></li>`).join('')}</ol>
       ${R.cols.length ? `<p class="note">Colonnes lues : ${R.cols.map(esc).join(', ')}.</p>` : ''}${R.notes.map(n => `<p class="note">${esc(n)}</p>`).join('')}
       ${d.homonyms.length ? `<p class="notice">${plural(d.homonyms.length, 'homonyme')} dans la même classe (${d.homonyms.slice(0, 3).map(h => esc(h.name)).join(', ')}) : ${d.homonyms.length > 1 ? 'ils recevront' : 'il recevra'} un identifiant distinct.</p>` : ''}
       ${d.skipped.length ? `<p class="notice warn">${plural(d.skipped.length, 'ligne')} ignorée${d.skipped.length > 1 ? 's' : ''} : ${d.skipped.slice(0, 6).map(s => `ligne ${s.line}${s.name ? ' (' + esc(s.name) + ')' : ''} : ${esc(s.reason.toLowerCase())}`).join(' ; ')}${d.skipped.length > 6 ? '…' : ''}.</p>` : ''}`;
-    return modal('Vérifier avant l\'import', body, [{ label: 'Annuler', value: 'no' }, { label: `Importer ${plural(d.total, 'élève')}`, value: 'yes', cls: '' }]).then(v => v === 'yes');
+    return modal('Vérifier avant l\'import', body, [{ label: 'Annuler', value: 'no' }, { label: `Importer ${plural(d.total, 'étudiant')}`, value: 'yes', cls: '' }]).then(v => v === 'yes');
   }
 
   async function showImport(r) {
@@ -354,7 +353,7 @@
     const skipped = r.skipped.length ? `<p class="notice warn">${r.skipped.length} ligne(s) ignorée(s) : ${r.skipped.slice(0, 10).map(s => `ligne ${s.line} (${esc(s.reason)})`).join(', ')}${r.skipped.length > 10 ? '…' : ''}.</p>` : '';
     const byClass = []; r.created.forEach(c => { const g = byClass.at(-1); if (g && g.name === c.class) g.list.push(c); else byClass.push({ name: c.class, list: [c] }); });
     const head = r.new_classes ? `<p>${plural(r.new_classes, 'classe')} créée${r.new_classes > 1 ? 's' : ''} automatiquement.</p>` : '';
-    const p = modal(`${plural(r.created.length, 'compte')} créé${r.created.length > 1 ? 's' : ''}`, `${head}${skipped}<p class="mute">Téléchargez la liste maintenant : les mots de passe ne seront plus affichés. Ce sont des mots de passe provisoires : chaque élève choisira le sien à sa première connexion.</p>
+    const p = modal(`${plural(r.created.length, 'compte')} créé${r.created.length > 1 ? 's' : ''}`, `${head}${skipped}<p class="mute">Téléchargez la liste maintenant : les mots de passe ne seront plus affichés. Ce sont des mots de passe provisoires : chaque étudiant choisira le sien à sa première connexion.</p>
       <div class="tbl-wrap short"><table class="tbl"><tbody>${byClass.map(g => `<tr class="grp"><th colspan="3">${esc(g.name)} · ${g.list.length}</th></tr>` + g.list.map(c => `<tr><td>${esc(c.name)}</td><td><code>${esc(c.login)}</code></td><td><code>${esc(c.password)}</code></td></tr>`).join('')).join('')}</tbody></table></div>`,
       [{ label: 'Télécharger (CSV)', value: 'dl', cls: '' }, { label: 'Fermer', value: 'ok' }]);
     const v = await p; if (v === 'dl') download('identifiants-eleves.csv', rows);
@@ -369,10 +368,10 @@
     const P = await api('/api/plans');
     const live = bill.state === 'active' || bill.state === 'past_due';
     const status = `<section class="card"><div class="toolbar"><h2>${STATE[bill.state] || 'Abonnement'}</h2>${bill.can_manage ? `<button class="btn secondary sm" id="portal">Gérer l'abonnement et les factures</button>` : ''}</div>
-      <p class="mute">${bill.state === 'trial' ? `Votre essai se termine le <b>${fmtDate(bill.ends_at)}</b> (${daysLeft(bill.ends_at)} jours). Pendant l'essai : ${bill.limit} élèves maximum.`
+      <p class="mute">${bill.state === 'trial' ? `Votre essai se termine le <b>${fmtDate(bill.ends_at)}</b> (${daysLeft(bill.ends_at)} jours). Pendant l'essai : ${bill.limit} étudiants maximum.`
         : live ? `Formule <b>${esc(bill.plan_name || '')}</b>, valable jusqu'au <b>${fmtDate(bill.ends_at)}</b>${bill.cancel_at_period_end ? ' (non renouvelée).' : bill.auto_renew ? ', renouvelée automatiquement.' : '. Pas de renouvellement automatique : demandez un nouveau devis avant l\'échéance.'}`
         : 'L\'accès est suspendu. Choisissez une formule pour retrouver immédiatement vos classes et vos résultats.'}</p>
-      ${bill.limit ? `<div class="seats"><div class="meter"><i style="width:${Math.min(100, 100 * bill.students / bill.limit)}%"></i></div><span>${bill.students} / ${bill.limit} élèves</span></div>` : `<p class="note">${bill.students} élève${bill.students > 1 ? 's' : ''} enregistré${bill.students > 1 ? 's' : ''}.</p>`}</section>`;
+      ${bill.limit ? `<div class="seats"><div class="meter"><i style="width:${Math.min(100, 100 * bill.students / bill.limit)}%"></i></div><span>${bill.students} / ${bill.limit} étudiants</span></div>` : `<p class="note">${bill.students} étudiant${bill.students > 1 ? 's' : ''} enregistré${bill.students > 1 ? 's' : ''}.</p>`}</section>`;
     const showPlans = !live || bill.cancel_at_period_end || (!bill.auto_renew && daysLeft(bill.ends_at) <= 60);
     const cardOk = bill.can_pay && (!live || bill.cancel_at_period_end);
     const purgeNote = bill.purge_at ? `<p class="notice warn" role="status">Sans nouvelle formule, toutes les données de l'établissement seront <b>définitivement supprimées le ${fmtDate(bill.purge_at)}</b>. Exportez-les ci-dessous si vous souhaitez les garder.</p>` : '';
@@ -413,7 +412,7 @@
   function deleteSchoolDialog(bill) {
     const d = document.createElement('dialog'); d.className = 'dlg';
     d.innerHTML = `<form id="dsf"><h2>Supprimer définitivement l'établissement ?</h2>
-      <p>Toutes les données de <b>${esc(me.school || '')}</b> seront effacées <b>immédiatement et sans retour possible</b> : classes, comptes des élèves, des enseignants et de la direction, résultats, devoirs, appréciations, cours créés.</p>
+      <p>Toutes les données de <b>${esc(me.school || '')}</b> seront effacées <b>immédiatement et sans retour possible</b> : classes, comptes des étudiants, des enseignants et de la direction, résultats, devoirs, appréciations, cours créés.</p>
       <p class="mute">Pensez à <a href="/api/export" download>exporter vos données</a> avant. ${bill.auto_renew ? 'Résiliez d\'abord votre abonnement par carte.' : ''}</p>
       ${field('ds1', `Recopiez le nom de l'établissement : <b>${esc(me.school || '')}</b>`, 'required autocomplete="off"')}
       ${field('ds2', 'Votre mot de passe', 'type="password" required autocomplete="current-password"')}

@@ -72,7 +72,7 @@ async function stillPaying(s, stripe) {
 async function runMaintenance({ db, env = process.env, mailer, stripe, appUrl = '', uploadDir, now = Date.now() }) {
   const out = { warned: [], deleted: [], skipped: [], quotes: 0, resets: 0, files: 0 };
     // Seuls les fichiers réellement orphelins : PDF de cours rattachés à aucun cours, dépôts de devoir jamais validés,
-  // comptes rendus de TP sans élève. Les rendus validés des élèves ne sont JAMAIS effacés ici.
+  // comptes rendus de TP sans étudiant. Les rendus validés des étudiants ne sont JAMAIS effacés ici.
   const orphans = db.prepare(`SELECT id, storage FROM files WHERE created_at < ? AND (
       (kind='course' AND id NOT IN (SELECT file_id FROM course_files))
       OR (kind='submission' AND id NOT IN (SELECT file_id FROM submissions WHERE file_id IS NOT NULL))

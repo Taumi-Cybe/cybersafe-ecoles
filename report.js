@@ -6,12 +6,12 @@ const ctf = require('./ctf');
 const labs = require('./labs');
 const modmap = require('./public/modmap.js');
 
-const LEVEL_NAME = { lycee: 'Lycée', superieur: 'Université / Supérieur' };
+const LEVEL_NAME = { superieur: 'Enseignement supérieur' };
 const on20 = (s, t) => t ? Math.round(200 * s / t) / 10 : null;
 const mean = xs => { const v = xs.filter(x => x != null); return v.length ? Math.round(10 * v.reduce((a, b) => a + b, 0) / v.length) / 10 : null; };
 const schoolYear = (d = new Date()) => { const y = d.getFullYear(); return d.getMonth() >= 7 ? `${y}-${y + 1}` : `${y - 1}-${y}`; };
 
-// Périodes du bulletin : trimestres (lycée) ou semestres (supérieur) par défaut, réglable par l'établissement.
+// Périodes du bulletin : semestres par défaut, réglable par l'établissement.
 const SCHEMES = { trimestres: ['Trimestre 1', 'Trimestre 2', 'Trimestre 3'], semestres: ['Semestre 1', 'Semestre 2'] };
 const periodsFor = school => [...(SCHEMES[school?.period_scheme] || (school?.type === 'superieur' ? SCHEMES.semestres : SCHEMES.trimestres)), 'Année'];
 
@@ -26,7 +26,7 @@ function assignmentGrade(db, a, uid) {
   return { score: g.score, max_score: max, on20: Math.round(200 * g.score / max) / 10, feedback: g.feedback || '', graded_at: g.graded_at };
 }
 
-// Statut d'un devoir pour un élève : fait (et quand), à faire, en retard.
+// Statut d'un devoir pour un étudiant : fait (et quand), à faire, en retard.
 function assignmentStatus(db, a, uid) {
   let doneAt = null;
   if (a.kind === 'module') doneAt = db.prepare('SELECT updated_at d FROM progress WHERE user_id=? AND module_id=?').get(uid, Number(a.ref))?.d;
@@ -42,21 +42,21 @@ function assignmentStatus(db, a, uid) {
   return { done: !!doneAt, done_at: doneAt || null, status };
 }
 
-// Toutes les données du relevé d'un élève.
+// Toutes les données du relevé d'un étudiant.
 function grades(db, uid) {
   const u = db.prepare(`SELECT u.id,u.name,u.email,u.school_id,u.class_id,c.name class_name,c.level,c.programme,c.specialite FROM users u LEFT JOIN classes c ON c.id=u.class_id WHERE u.id=? AND u.role='student'`).get(uid);
   if (!u) return null;
   const school = db.prepare('SELECT name,city,director_name,director_title,signature,school_year FROM schools WHERE id=?').get(u.school_id);
   const hidden = hiddenFor(db, u.class_id);
-  // Filière (BTS, Licence…) ET spécialité (domaine : Cybersécurité, IA & Data, Développement) : l'élève ne voit que les cours correspondants.
+  // Filière (BTS, Licence…) ET spécialité (domaine : Cybersécurité, IA & Data, Développement) : l'étudiant ne voit que les cours correspondants.
   const DOMAINS = { cyber: 'Cybersécurité', iadata: 'IA & Data', dev: 'Développement' };
   const inProg = p => !u.programme || !p || p.split(',').includes(u.programme);
   // Supérieur : uniquement la formation (spécialité) de la classe ; sans spécialité, aucun cours attendu.
   const inDomain = cat => u.level === 'superieur' ? !!DOMAINS[u.specialite] && modmap.groupOf(u.level, cat) === DOMAINS[u.specialite]
     : (!u.specialite || !DOMAINS[u.specialite] || modmap.groupOf(u.level, cat) === DOMAINS[u.specialite]);
-  const mods = u.level ? db.prepare(`SELECT m.id,m.title,m.category,m.programmes,p.score,p.total,p.updated_at FROM modules m LEFT JOIN progress p ON p.module_id=m.id AND p.user_id=?
+  const mods = u.level ? db.prepare(`SELECT m.id,m.title,m.category,m.programmes,m.school_id,p.score,p.total,p.updated_at FROM modules m LEFT JOIN progress p ON p.module_id=m.id AND p.user_id=?
     WHERE m.level=? AND (m.school_id IS NULL OR (m.school_id=? AND m.published=1)) ORDER BY m.position`).all(uid, u.level, u.school_id)
-    .filter(m => (inProg(m.programmes) && inDomain(m.category)) || m.total != null)
+    .filter(m => (m.school_id ? !!DOMAINS[u.specialite] : inProg(m.programmes) && inDomain(m.category)) || m.total != null)
     .filter(m => !hidden.has(m.id) || m.total != null) : [];   // un cours masqué (ou hors filière/domaine) n'apparaît que s'il a déjà été fait
   const exr = new Map(db.prepare('SELECT module_id, COUNT(*) n, SUM(correct=1) ok FROM exercise_responses WHERE user_id=? GROUP BY module_id').all(uid).map(r => [r.module_id, r]));
   const courses = mods.map(m => ({ id: m.id, title: m.title, category: m.category, score: m.score ?? null, total: m.total ?? null, note: m.total ? on20(m.score, m.total) : null,
@@ -134,10 +134,10 @@ function page(doc, g) {
   doc.font('R').fontSize(8).fillColor(MUTE).text('Cybersécurité et numérique', L, 48, { width: W, align: 'right' });
   let y = 92;
   doc.font('B').fontSize(19).fillColor(INK).text('Relevé de notes', L, y); y = doc.y + 6;
-  // Bloc élève
+  // Bloc étudiant
   doc.roundedRect(L, y, W, 54, 8).fill('#f5f5f5');
   const col = (lab, val, x) => { doc.font('R').fontSize(8).fillColor(MUTE).text(lab, x, y + 11); doc.font('B').fontSize(11).fillColor(INK).text(val || '–', x, y + 24, { width: W / 3 - 14 }); };
-  col('Élève', g.student.name, L + 14); col('Classe', g.student.class_name, L + 14 + W / 3); col('Niveau', g.student.level_name, L + 14 + 2 * W / 3);
+  col('Étudiant', g.student.name, L + 14); col('Classe', g.student.class_name, L + 14 + W / 3); col('Niveau', g.student.level_name, L + 14 + 2 * W / 3);
   y += 72;
   // Tableau des cours
   const cx = [L, L + W * 0.55, L + W * 0.78, L + W * 0.9];
@@ -202,7 +202,7 @@ function page(doc, g) {
   doc.page.margins.bottom = mb;
 }
 
-// Génère un PDF (un élève par page) et l'envoie dans la réponse HTTP.
+// Génère un PDF (un étudiant par page) et l'envoie dans la réponse HTTP.
 // period : période dont l'appréciation figure sur le bulletin (par défaut, la dernière renseignée).
 function withPeriod(g, period) {
   if (!period || !g) return g;
@@ -217,7 +217,7 @@ function sendPdf(res, list, filename) {
   res.setHeader('Content-Disposition', `attachment; filename="${filename}"; filename*=UTF-8''${encodeURIComponent(filename)}`);
   doc.pipe(res);
   list.forEach((g, i) => { if (i) doc.addPage(); page(doc, g); });
-  if (!list.length) doc.font('R').fontSize(12).text('Aucun élève.');
+  if (!list.length) doc.font('R').fontSize(12).text('Aucun étudiant.');
   doc.end();
 }
 const fileSlug = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'eleve';

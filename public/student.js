@@ -1,11 +1,11 @@
-// Espace élève : parcours, leçons en étapes, quiz avec retour immédiat, lecture à voix haute.
+// Espace étudiant : parcours, leçons en étapes, quiz avec retour immédiat, lecture à voix haute.
 (function () {
   const TONE = {
     lycee:     { hello: n => `Bonjour ${n}`, sub: 'Voici où tu en es de ton parcours.', ok: ['Correct.', 'Exact.', 'Bien raisonné.', 'Juste.'], ko: 'Incorrect :', done: ['Relis les points clés puis recommence.', 'Des bases solides, à consolider.', 'Très bon résultat.', 'Maîtrise complète.'] },
     superieur: { hello: n => `Bonjour ${n}`, sub: 'Reprenez là où vous en étiez.', ok: ['Correct.', 'Exact.', 'Bonne analyse.', 'Juste.'], ko: 'Réponse inexacte :', done: ['À revoir : consultez les étapes puis réessayez.', 'Bases acquises.', 'Très bon niveau.', 'Parfait.'] }
   };
   const LETTERS = ['A', 'B', 'C', 'D', 'E'];
-  const LVN = { lycee: 'Lycée', superieur: 'Université / Supérieur' };
+  const LVN = { superieur: 'Enseignement supérieur' };
   // Mise en forme légère des cours : **gras**, `code`, listes « - » / « 1. », blocs ``` ```, paragraphes.
   function md(src) {
     const blocks = [];
@@ -69,7 +69,7 @@
   async function home() {
     stopSpeak(); scrollTo(0, 0); document.getElementById('confetti')?.remove();
     mods = await api('/api/modules');
-    setLevel(mods[0]?.level || 'lycee');
+    setLevel(mods[0]?.level || 'superieur');
     const T = TONE[level], first = (me.name || '').split(' ')[0];
     const total = mods.length, done = mods.filter(m => m.progress).length;
     const earned = mods.reduce((a, m) => a + (m.progress ? stars(m.progress.score, m.progress.total) : 0), 0);

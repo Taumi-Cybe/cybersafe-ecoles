@@ -28,27 +28,6 @@ function pcap(f) {
 }
 function dnsQName(buf) { const parts = []; let o = 12; while (buf[o]) { parts.push(buf.subarray(o + 1, o + 1 + buf[o]).toString()); o += buf[o] + 1; } return parts.join('.'); }
 
-test('TP lycée Wireshark DNS/HTTP : réponses cohérentes avec la capture', () => {
-  const P = pcap('tp-l-dns-web.pcap');
-  const q = P.find(p => p.proto === 17 && p.dport === 53), r = P.find(p => p.proto === 17 && p.sport === 53);
-  ok('tp-l-wireshark-dns', 0, dnsQName(q.payload));
-  ok('tp-l-wireshark-dns', 1, [...r.payload.subarray(r.payload.length - 4)].join('.'));
-  ok('tp-l-wireshark-dns', 3, q.dport);
-  const resp = P.find(p => p.proto === 6 && /^HTTP\/1\.1 /.test(p.payload || ''));
-  ok('tp-l-wireshark-dns', 4, Number(resp.payload.split(' ')[1]));
-});
-
-test('TP lycée Linux et hameçonnage : réponses présentes dans les fichiers', () => {
-  const t = txt('tp-l-linux-terminal.txt');
-  ok('tp-l-linux', 0, t.match(/\$ pwd\n(.+)/)[1]);
-  ok('tp-l-linux', 1, t.match(/-rwx\S+ .* (\S+)\n/)[1]);
-  ok('tp-l-linux', 2, t.match(/-rw-rw-rw- .* (\S+)\n/)[1]);
-  const e = txt('tp-l-courriel-suspect.eml');
-  ok('tp-l-phishing', 0, e.match(/Return-Path: <[^@]+@([^>]+)>/)[1]);
-  ok('tp-l-phishing', 1, e.match(/spf=(\w+)/)[1]);
-  ok('tp-l-phishing', 2, e.match(/href="https?:\/\/([^/"]+)/)[1]);
-});
-
 test('TP Nmap, journal Nginx et dig : réponses recalculées', () => {
   const n = txt('tp-nmap-labo.txt');
   ok('tp-s-nmap', 0, Number(n.match(/\((\d+) hosts up\)/)[1]));
@@ -149,8 +128,8 @@ test('TP investigation : chronologie recalculée depuis les pièces', () => {
   assert.ok(/deploy\.txt HTTP\/1\.1" 200/.test(txt('tp-incident-access.log')) && /Compte de déploiement : deploy/.test(txt('tp-incident-deploy.txt')));
 });
 
-test('TP : trois niveaux, au moins 15 TP ajoutés, aucun fichier manquant', () => {
-  assert.ok(labs.LABS.length >= 30);
+test('TP : trois niveaux, au moins 25 TP du supérieur, aucun fichier manquant', () => {
+  assert.ok(labs.LABS.length >= 25 && labs.LABS.every(l => l.level === 'superieur'));
   for (const l of labs.LABS) {
     assert.ok([1, 2, 3].includes(l.niveau), l.id + ' : niveau invalide');
     for (const f of l.files || []) assert.ok(fs.existsSync(path.join(__dirname, '..', 'public', f.src)), l.id + ' : fichier manquant ' + f.src);
