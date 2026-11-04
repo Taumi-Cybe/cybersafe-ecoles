@@ -1,17 +1,15 @@
 # CyberSafe Écoles
 
-Plateforme de sensibilisation à la cybersécurité pour les **lycées** et l'**enseignement supérieur** (universités, écoles, centres de formation). L'établissement s'abonne (essai gratuit de 30 jours, puis abonnement annuel par carte via Stripe, ou par virement / mandat administratif sur devis) ; enseignants et élèves se connectent avec leurs propres comptes.
+Plateforme de formation à la cybersécurité, à l'IA & Data et au développement **réservée à l'enseignement supérieur** (BTS, Licence, BUT, Bachelor, Master : universités, grandes écoles, instituts et centres de formation). L'établissement s'abonne (essai gratuit de 30 jours, puis abonnement annuel par carte via Stripe, ou par virement / mandat administratif sur devis) ; enseignants et étudiants se connectent avec leurs propres comptes.
 
-- **Deux parcours distincts** : à l'inscription, l'établissement choisit **Lycée** ou **Université / Supérieur**. Ce choix fixe le parcours de toutes ses classes : cours, devoirs, quiz final et défis CTF ne se mélangent pas.
+- **15 formations** : filière (BTS, Licence, BUT, Bachelor, Master) × spécialité (Cybersécurité, IA & Data, Développement & vibe coding). Chaque classe suit une seule formation et ne voit que ses cours (de 6 à 10 selon le niveau) ; voir `docs/socle-des-formations.md`.
 - **Cours structurés** : introduction (objectifs, prérequis, plan), pages d'explication illustrées de **schémas** (couches, échanges client-serveur, zones de sécurité, tableaux, arbres, cycles), **exercices corrigés**, puis quiz noté.
-  - Supérieur (niveau licence / BUT / BTS SIO) : Réseaux 1 (adressage, sous-réseaux, routage), Réseaux 2 (TCP, DNS, HTTP, TLS), architecture et sécurité des infrastructures, Linux, virtualisation et cloud, cryptographie appliquée, sécurité web (OWASP), réponse aux incidents, gouvernance et RGPD, Python pour l'automatisation, bases de données et SQL, développement web, Windows Server et Active Directory, Git et DevOps, intelligence artificielle et données, gestion de projet (Agile, ITIL), backend (API REST Node.js), frontend moderne, conteneurs et CI/CD, vibe coding, analyse de données (pandas), machine learning, IA générative (LLM, RAG, agents), + 6 modules de sensibilisation : **29 cours** (contre 12 au lycée), rangés en **3 grands modules** : Cybersécurité, IA & Data, Développement.
-  - Lycée (culture informatique, programme SNT) : **12 cours**, dans les mêmes 3 grands modules (dont *L'intelligence artificielle : comment ça marche ?* et *Créer sa première page web*). Internet et les réseaux (du câble au cloud), le Web, programmation (langages et Python), données, réseaux sociaux, localisation, photographie numérique, objets connectés, et deux cours de cybersécurité : *Protéger ses comptes et ses appareils*, *Vie privée et comportement en ligne*.
 - **Défis interactifs** dans les cours : repérer les pièges d'un message, classer des cartes, remettre des étapes dans l'ordre, labo de mots de passe.
 - **Quiz final** par niveau (10 questions tirées au sort, jeton signé anti-triche, meilleur score conservé).
 - **Mini-CTF** : 6 énigmes par niveau (crypto, encodage, web, OSINT, logs, injection SQL, hachage), indices payants, points et rang dans la classe, boîte à outils intégrée (Base64, hexadécimal, César, SHA-256).
-- **Espace élève** : accueil, cours (filtres par domaine), devoirs, notes, défis, documentation (fiches mémo + glossaire).
+- **Espace étudiant** : accueil, cours (filtres par domaine), devoirs, notes, défis, documentation (fiches mémo + glossaire).
 - **Devoirs** : l'enseignant donne un cours à terminer, le quiz final, un défi CTF ou une réponse écrite, avec date limite et barème ; statut automatique, note et commentaire de l'enseignant.
-- **Bulletins PDF** : notes sur 20, moyennes (cours, devoirs, quiz final, CTF), appréciation de la période, signature de la direction ; par élève ou par classe entière.
+- **Bulletins PDF** : notes sur 20, moyennes (cours, devoirs, quiz final, CTF), appréciation de la période, signature de la direction ; par étudiant ou par classe entière.
 - **Cours de l'établissement** : enseignants et direction créent leurs propres cours (pages, quiz noté), en brouillon puis publiés ; ils s'intègrent au suivi, aux devoirs et aux relevés.
 - **Demandes de devis** : formulaire depuis les tarifs, consultation et suivi sur `/owner.html` (jeton `OWNER_TOKEN`).
 - **Virement / mandat administratif** : la direction obtient un devis PDF (pro forma avec RIB, SIRET, bon de commande) ; le propriétaire marque le paiement reçu, l'accès est activé pour un an et une facture numérotée sans trou (`F-AAAA-NNNN`) est émise.
@@ -19,7 +17,7 @@ Plateforme de sensibilisation à la cybersécurité pour les **lycées** et l'**
 - **Export des données** : la direction télécharge toutes les données de l'établissement en JSON.
 - **Pages légales** : mentions légales, CGV, confidentialité, contrat de sous-traitance RGPD (art. 28) et cookies, remplis automatiquement à partir des variables `COMPANY_*` (`public/legal.html`).
 - **Conservation des données** : suppression automatique d'un établissement 30 jours après la fin de son accès (e-mail d'avertissement 7 jours avant, jamais tant qu'un abonnement Stripe est actif), suppression à la demande par la direction, purge des devis sans suite après 3 ans. Les factures sont conservées.
-- **Pilotes** : depuis `/owner.html`, prolonger un essai, augmenter le nombre d'élèves pendant l'essai, offrir une formule pour quelques mois, noter le suivi.
+- **Pilotes** : depuis `/owner.html`, prolonger un essai, augmenter le nombre d'étudiants pendant l'essai, offrir une formule pour quelques mois, noter le suivi.
 - **Accessibilité** : 26 vues auditées avec axe-core (WCAG 2.1 AA), 0 erreur.
 - **Espace établissement** : suivi, classes, comptes (import CSV), devoirs, bulletins, facturation. **Espace enseignant** : suivi, devoirs, bulletins.
 - Tout est auto-hébergé : aucune police, image ou script externe.
@@ -30,9 +28,9 @@ Stack : Node 22 (SQLite intégré `node:sqlite`), Express 5, PDFKit (relevés), 
 
 | Fonction | Où | Détail |
 |---|---|---|
-| **Visibilité des cours par classe** | Enseignant / direction → onglet Cours | Bouton *Visible / Masqué* par cours et par classe. Un cours masqué disparaît pour les élèves de la classe : liste, page du cours, quiz, exercices, quiz final, documentation, devoirs. Route `PATCH /api/modules/:id/visibility` `{ visible, class_id? }`. |
-| **Devoirs notés** | Onglet Devoirs | Barème (*Noté sur*, 1 à 100), bouton *Corriger* : note + commentaire par élève. Une réponse notée est verrouillée ; *Rouvrir* retire la note. Routes `POST /api/assignments/:id/grade`, `DELETE /api/assignments/:id/grade/:studentId`, `GET /api/assignments/:id` (aussi pour l'élève). |
-| **Appréciations par période** | Onglet Bulletins | Trimestres (lycée) ou semestres (supérieur) + *Année*, réglable par la direction. Bulletin PDF par période (`?period=`). Routes `POST /api/reports`, `GET /api/reports/student/:id`, `GET /api/reports/me`, `GET /api/reports/periods`. Les anciennes appréciations sont reprises dans la période *Année*. |
+| **Visibilité des cours par classe** | Enseignant / direction → onglet Cours | Bouton *Visible / Masqué* par cours et par classe. Un cours masqué disparaît pour les étudiants de la classe : liste, page du cours, quiz, exercices, quiz final, documentation, devoirs. Route `PATCH /api/modules/:id/visibility` `{ visible, class_id? }`. |
+| **Devoirs notés** | Onglet Devoirs | Barème (*Noté sur*, 1 à 100), bouton *Corriger* : note + commentaire par étudiant. Une réponse notée est verrouillée ; *Rouvrir* retire la note. Routes `POST /api/assignments/:id/grade`, `DELETE /api/assignments/:id/grade/:studentId`, `GET /api/assignments/:id` (aussi pour l'étudiant). |
+| **Appréciations par période** | Onglet Bulletins | Semestres + *Année*, réglable par la direction. Bulletin PDF par période (`?period=`). Routes `POST /api/reports`, `GET /api/reports/student/:id`, `GET /api/reports/me`, `GET /api/reports/periods`. Les anciennes appréciations sont reprises dans la période *Année*. |
 | **Exercices sous chaque cours** | Élève → cours → page *Exercices* | Types : nombre, réponse courte, QCM, **question ouverte**, **étude de cas**. Corrigés côté serveur (les réponses ne sont plus envoyées à l'avance), réponses enregistrées. Route `POST /api/modules/:id/exercises/:idx`. |
 | **Moyennes et évolution** | Élève → onglet *Bulletin* ; tableaux de bord | Moyennes cours / devoirs / quiz final / CTF / générale, courbe d'évolution (un point par jour), colonnes *Devoirs* et *Moyenne* côté enseignant, export CSV. |
 | **Mot de passe à la première connexion** | Tous les comptes créés par la direction | Mot de passe provisoire → changement obligatoire avant tout accès (`must_change_password`). Changement à tout moment via *Mot de passe* (`POST /api/change-password` avec confirmation). |
@@ -45,10 +43,10 @@ Nouvelles tables : `class_teachers`, `files`, `course_files`, `class_modules`, `
 
 ### Tester ces nouveautés en 10 minutes
 
-1. `npm start`, inscrivez un **lycée**, créez un enseignant, une classe (avec cet enseignant) et un élève dans l'onglet Comptes. Notez les mots de passe provisoires.
+1. `npm start`, inscrivez un **lycée**, créez un enseignant, une classe (avec cet enseignant) et un étudiant dans l'onglet Comptes. Notez les mots de passe provisoires.
 2. Connectez-vous comme **enseignant** (fenêtre privée) : l'écran *Bienvenue* impose un nouveau mot de passe.
 3. Onglet **Cours** : masquez un cours pour la classe. Onglet **Devoirs** : donnez une *Réponse écrite* notée sur 10.
-4. Connectez-vous comme **élève** : changez le mot de passe, vérifiez que le cours masqué a disparu, ouvrez un autre cours jusqu'à la page *Exercices* et répondez, puis rendez le devoir.
+4. Connectez-vous comme **étudiant** : changez le mot de passe, vérifiez que le cours masqué a disparu, ouvrez un autre cours jusqu'à la page *Exercices* et répondez, puis rendez le devoir.
 5. Enseignant : **Devoirs → Corriger**, mettez une note et un commentaire. **Bulletins → Appréciation**, choisissez *Trimestre 1*.
 6. Élève : onglet **Devoirs** (note, commentaire, réponse verrouillée) et onglet **Bulletin** (moyennes, appréciation, PDF).
 7. Inscrivez un établissement du **supérieur** pour parcourir les cours de 15 pages et les études de cas.
@@ -73,11 +71,11 @@ npm test           # lance toute la suite (≈ 10 s)
 npm run test:watch # relance à chaque modification
 ```
 
-Les tests utilisent le lanceur intégré à Node (`node:test`) et de vrais appels HTTP : aucune dépendance de test à installer, aucun accès réseau. Ils couvrent : inscription et compte admin, création de classes (niveaux lycée et supérieur uniquement, refus du reste), parcours élève et accès aux modules selon le niveau, quiz et progression, tableaux de bord enseignant et admin, authentification (cookies JWT, rôles, limitation des tentatives), isolation entre établissements, import CSV, abonnement (essai, Stripe avec webhooks signés, période de grâce), virement (devis, encaissement, numérotation des factures), pages légales, vérification de la configuration, sécurité et sauvegardes.
+Les tests utilisent le lanceur intégré à Node (`node:test`) et de vrais appels HTTP : aucune dépendance de test à installer, aucun accès réseau. Ils couvrent : inscription et compte admin, création de classes (niveaux lycée et supérieur uniquement, refus du reste), parcours étudiant et accès aux modules selon le niveau, quiz et progression, tableaux de bord enseignant et admin, authentification (cookies JWT, rôles, limitation des tentatives), isolation entre établissements, import CSV, abonnement (essai, Stripe avec webhooks signés, période de grâce), virement (devis, encaissement, numérotation des factures), pages légales, vérification de la configuration, sécurité et sauvegardes.
 
 ## Modifier les cours
 
-Les cours sont dans `content.js` (sensibilisation), `courses-lycee.js` et `courses-superieur.js` (format commenté en tête de fichier ; mise en forme : **gras**, `code`, listes, blocs de code ; champs `intro`, `objectives`, `prerequisites`, `exercises` et `schema` par page). Au prochain démarrage, la base est mise à jour automatiquement **sans effacer les résultats des élèves** (la mise à jour se fait seulement si le contenu a changé). Ajouter un module en fin de niveau est sans risque ; supprimer ou réordonner un module efface les résultats associés.
+Les cours sont dans `content.js` (sensibilisation), `courses-lycee.js` et `courses-superieur.js` (format commenté en tête de fichier ; mise en forme : **gras**, `code`, listes, blocs de code ; champs `intro`, `objectives`, `prerequisites`, `exercises` et `schema` par page). Au prochain démarrage, la base est mise à jour automatiquement **sans effacer les résultats des étudiants** (la mise à jour se fait seulement si le contenu a changé). Ajouter un module en fin de niveau est sans risque ; supprimer ou réordonner un module efface les résultats associés.
 
 ## Modifier les prix
 
@@ -108,7 +106,7 @@ Lancement commercial (statut, Stripe en test, pilote, prospection) : **[LANCEMEN
 | `ctf.js` | énigmes CTF (drapeaux côté serveur uniquement) |
 | `report.js` | notes, moyennes, évolution, statut des devoirs, bulletins PDF |
 | `content-extra/` | compléments de cours (pages et exercices), fusionnés par titre de module |
-| `public/` | site ; `campus.js` (espace élève), `play.js` (défis, quiz final, CTF), `admin.js` + `staff.js` (établissement, enseignants) |
+| `public/` | site ; `campus.js` (espace étudiant), `play.js` (défis, quiz final, CTF), `admin.js` + `staff.js` (établissement, enseignants) |
 | `test/` | tests automatisés |
 
 ## Droits d'auteur et licence
@@ -116,5 +114,5 @@ Lancement commercial (statut, Stripe en test, pilote, prospection) : **[LANCEMEN
 CyberSafe Écoles est un logiciel **propriétaire** : © 2026, tous droits réservés (voir [LICENSE](LICENSE)). Le dépôt est privé et aucune licence n'est accordée par sa simple consultation.
 
 - La mention « © 2026 … Tous droits réservés » apparaît en pied de page du site, de l'espace connecté et des pages légales. Le titulaire affiché est `COPYRIGHT_HOLDER` (à défaut `COMPANY_NAME`) dans `.env` ; l'année s'étend automatiquement (« 2026-2027 »…).
-- Les droits accordés aux établissements abonnés sont définis à l'**article 6 des CGV** (« Licence d'utilisation et propriété intellectuelle ») : droit d'usage non exclusif et non cessible, pendant l'abonnement, pour leurs élèves et personnels ; les cours et PDF créés par un établissement restent sa propriété.
+- Les droits accordés aux établissements abonnés sont définis à l'**article 6 des CGV** (« Licence d'utilisation et propriété intellectuelle ») : droit d'usage non exclusif et non cessible, pendant l'abonnement, pour leurs étudiants et personnels ; les cours et PDF créés par un établissement restent sa propriété.
 - Pour une preuve de date de création, une **enveloppe e-Soleau** (INPI) est possible ; pour protéger le nom « CyberSafe Écoles », un **dépôt de marque** à l'INPI.

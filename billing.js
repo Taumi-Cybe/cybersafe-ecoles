@@ -5,7 +5,7 @@ const DAY = 86400000;
 const planById = id => plans.PLANS.find(p => p.id === id) || null;
 const httpError = (status, message, extra = {}) => Object.assign(new Error(message), { status, expose: true, ...extra });
 
-// L'établissement a-t-il le droit d'utiliser la plateforme en ce moment, et pour combien d'élèves ?
+// L'établissement a-t-il le droit d'utiliser la plateforme en ce moment, et pour combien d'étudiants ?
 function access(school, now = Date.now()) {
   const trialEnd = school.trial_ends_at ? Date.parse(school.trial_ends_at) : 0;
   const periodEnd = school.period_end ? Date.parse(school.period_end) : 0;
@@ -47,7 +47,7 @@ function createBilling({ db, stripe, appUrl }) {
       throw httpError(409, 'Un abonnement est déjà actif. Utilisez « Gérer l\'abonnement ».');
     const n = studentCount(s.id);
     if (plan.students != null && n > plan.students)
-      throw httpError(409, `Votre établissement compte ${n} élèves : la formule ${plan.name} en autorise ${plan.students}.`);
+      throw httpError(409, `Votre établissement compte ${n} étudiants : la formule ${plan.name} en autorise ${plan.students}.`);
     const meta = { school_id: String(s.id), plan: plan.id };
     const params = {
       mode: 'subscription', locale: 'fr', allow_promotion_codes: true, billing_address_collection: 'required',

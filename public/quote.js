@@ -5,13 +5,13 @@
     const d = document.createElement('dialog'); d.className = 'dlg quote-dlg';
     const f = (id, label, attrs) => `<div class="field"><label for="${id}">${label}</label><input id="${id}" ${attrs}></div>`;
     d.innerHTML = `<form id="qf" novalidate><h2>Demander un devis</h2>
-      <p class="mute">Pour un réseau d'établissements, une collectivité ou plus de 1 000 élèves. Réponse sous 2 jours ouvrés.</p>
+      <p class="mute">Pour un réseau d'établissements, une collectivité ou plus de 1 000 étudiants. Réponse sous 2 jours ouvrés.</p>
       <div class="q-grid">${f('qo', 'Organisation', `name="org" required maxlength="150" value="${E(pre.org || '')}" placeholder="Ex : Région, rectorat, groupe scolaire"`)}
         ${f('qn', 'Votre nom', `name="name" required maxlength="100" autocomplete="name" value="${E(pre.name || '')}"`)}
         ${f('qe', 'Adresse e-mail', `type="email" name="email" required autocomplete="email" value="${E(pre.email || '')}"`)}
         ${f('qp', 'Téléphone (facultatif)', 'type="tel" name="phone" maxlength="40" autocomplete="tel"')}
-        <div class="field"><label for="qt">Établissements concernés</label><select id="qt" name="type"><option value="lycee">Lycées</option><option value="superieur">Enseignement supérieur</option><option value="mixte">Les deux</option></select></div>
-        ${f('qs', 'Nombre d\'élèves ou d\'étudiants (environ)', 'type="number" name="students" min="0" step="50" inputmode="numeric"')}</div>
+        <input type="hidden" name="type" value="superieur">
+        ${f('qs', 'Nombre d\'étudiants (environ)', 'type="number" name="students" min="0" step="50" inputmode="numeric"')}</div>
       <div class="field"><label for="qm">Votre besoin</label><textarea id="qm" name="message" rows="4" maxlength="3000" placeholder="Nombre d'établissements, calendrier, besoins particuliers…"></textarea></div>
       <div class="err" id="qerr" role="alert"></div>
       <div class="dlg-act"><button type="button" class="btn secondary sm" id="qx">Annuler</button><button class="btn sm">Envoyer la demande</button></div></form>`;

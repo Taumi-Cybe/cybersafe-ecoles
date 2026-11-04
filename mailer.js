@@ -44,8 +44,8 @@ ${cta ? `<p style="margin:26px 0 8px"><a href="${esc(cta.url)}" style="backgroun
     welcome: (to, { name, school, type, url }) => send({
       to, subject: 'Bienvenue sur CyberSafe Écoles', title: `Bienvenue, ${name} !`,
       html: `<p>L'espace de <b>${esc(school)}</b> est prêt (parcours <b>${type === 'superieur' ? 'Université / Supérieur' : 'Lycée'}</b>). Votre essai gratuit de 30 jours commence aujourd'hui.</p>
-        <p>Pour démarrer :</p><ol><li>Créez vos classes.</li><li>Importez la liste de vos élèves : les identifiants sont générés pour vous.</li><li>Ajoutez vos enseignants, puis donnez les premiers devoirs.</li></ol>`,
-      text: `Bienvenue ${name} ! L'espace de ${school} est prêt. Votre essai gratuit de 30 jours commence aujourd'hui.\n1. Créez vos classes.\n2. Importez la liste de vos élèves.\n3. Ajoutez vos enseignants et donnez les premiers devoirs.`,
+        <p>Pour démarrer :</p><ol><li>Créez vos classes.</li><li>Importez la liste de vos étudiants : les identifiants sont générés pour vous.</li><li>Ajoutez vos enseignants, puis donnez les premiers devoirs.</li></ol>`,
+      text: `Bienvenue ${name} ! L'espace de ${school} est prêt. Votre essai gratuit de 30 jours commence aujourd'hui.\n1. Créez vos classes.\n2. Importez la liste de vos étudiants.\n3. Ajoutez vos enseignants et donnez les premiers devoirs.`,
       cta: { label: 'Ouvrir mon espace', url } }),
     reset: (to, { name, url }) => send({
       to, subject: 'Réinitialisation de votre mot de passe', title: 'Choisir un nouveau mot de passe',
@@ -56,7 +56,7 @@ ${cta ? `<p style="margin:26px 0 8px"><a href="${esc(cta.url)}" style="backgroun
     quoteAlert: (to, q, url) => send({
       to, replyTo: q.email, subject: `Nouvelle demande de devis : ${q.org}`, title: 'Nouvelle demande de devis',
       html: `<p><b>${esc(q.org)}</b><br>${esc(q.name)} · <a href="mailto:${esc(q.email)}">${esc(q.email)}</a>${q.phone ? ' · ' + esc(q.phone) : ''}</p>
-        <p>Public : ${esc({ lycee: 'lycées', superieur: 'supérieur', mixte: 'les deux' }[q.type] || 'non précisé')}${q.students ? ` · environ ${Number(q.students).toLocaleString('fr-FR')} élèves` : ''}</p>
+        <p>Public : ${esc({ lycee: 'lycées', superieur: 'supérieur', mixte: 'les deux' }[q.type] || 'non précisé')}${q.students ? ` · environ ${Number(q.students).toLocaleString('fr-FR')} étudiants` : ''}</p>
         ${q.message ? `<p style="white-space:pre-wrap;background:#f5f5f5;border-radius:8px;padding:12px">${esc(q.message)}</p>` : ''}`,
       text: `${q.org}\n${q.name} · ${q.email}${q.phone ? ' · ' + q.phone : ''}\n${q.message || ''}`,
       cta: { label: 'Voir les demandes', url } }),

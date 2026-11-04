@@ -175,6 +175,8 @@ const CHALLENGES = [
     lesson: 'Retirer un secret dans un nouveau commit ne l\'efface pas : il reste dans l\'historique, clonable par tous. Il faut le révoquer immédiatement, puis nettoyer l\'historique (git filter-repo, BFG).' }
 ];
 
+// Plateforme 100 % supérieur : seuls les défis du supérieur sont proposés.
+for (let i = CHALLENGES.length - 1; i >= 0; i--) if (CHALLENGES[i].level !== 'superieur') CHALLENGES.splice(i, 1);
 const byId = new Map(CHALLENGES.map(c => [c.id, c]));
 const HINT_COST = 0.2;   // chaque indice retire 20 % des points (minimum 40 %)
 const worth = (c, hints) => Math.max(Math.round(c.points * 0.4), Math.round(c.points * (1 - HINT_COST * hints)));

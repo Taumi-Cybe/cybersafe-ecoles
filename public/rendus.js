@@ -1,5 +1,5 @@
 // Espace « Rendus » de l'enseignant et de la direction : tous les comptes rendus PDF de TP et devoirs rendus de leurs classes,
-// rangés par jour de dépôt, avec l'identité complète de l'élève (nom, identifiant, classe) et l'heure exacte d'envoi,
+// rangés par jour de dépôt, avec l'identité complète de l'étudiant (nom, identifiant, classe) et l'heure exacte d'envoi,
 // pour corriger sans confondre deux copies. Utilise les globales de index.html : $, esc, api, icon.
 (function () {
   const UI = () => Admin.ui;
@@ -48,14 +48,14 @@
     if (badge) { badge.querySelector('.tab-n')?.remove(); if (todo) badge.insertAdjacentHTML('beforeend', ` <span class="tab-n">${todo}</span>`); }
     const chip = (k, v, label, n) => `<button class="chip-btn" data-f="${k}" data-v="${v}" aria-pressed="${state[k] === v}">${label}${n != null ? ` <small>${n}</small>` : ''}</button>`;
     const groups = []; list.forEach(it => { const k = dayKey(it.submitted_at), g = groups.at(-1); if (g && g.k === k) g.items.push(it); else groups.push({ k, items: [it] }); });
-    el.innerHTML = `<section class="rd-head"><div><h2>Rendus à corriger</h2><p class="mute">Comptes rendus de TP et devoirs déposés par les élèves de vos classes, du plus récent au plus ancien.</p></div>
+    el.innerHTML = `<section class="rd-head"><div><h2>Rendus à corriger</h2><p class="mute">Comptes rendus de TP et devoirs déposés par les étudiants de vos classes, du plus récent au plus ancien.</p></div>
         <div class="rd-kpis"><span style="${hs('m4')}"><b>${todo}</b>à corriger</span><span style="${hs('m5')}"><b>${late}</b>en retard</span><span style="${hs('m3')}"><b>${all.length - todo}</b>corrigés</span></div></section>
       <div class="rd-filters">
         <div class="rd-chips">${chip('st', 'todo', 'À corriger', todo)}${chip('st', 'done', 'Corrigés', all.length - todo)}${chip('st', 'all', 'Tous', all.length)}</div>
         <div class="rd-chips">${chip('type', 'all', 'TP et devoirs')}${chip('type', 'lab', 'Comptes rendus de TP')}${chip('type', 'hw', 'Devoirs')}</div>
         <select id="rdc" class="mini" aria-label="Classe"><option value="">Toutes mes classes</option>${data.classes.map(c => `<option value="${c.id}" ${String(c.id) === state.cls ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
-        <label class="rd-search">${icon('search', 16, 2)}<input id="rdq" type="search" placeholder="Nom, identifiant ou titre" value="${esc(state.q)}" aria-label="Rechercher un élève"></label></div>
-      ${!all.length ? `<div class="empty">${icon('inbox', 28, 1.6)}<p>Aucun rendu pour l'instant. Les comptes rendus PDF déposés dans les TP et les devoirs rendus apparaîtront ici, avec le nom de l'élève, le jour et l'heure d'envoi.</p></div>`
+        <label class="rd-search">${icon('search', 16, 2)}<input id="rdq" type="search" placeholder="Nom, identifiant ou titre" value="${esc(state.q)}" aria-label="Rechercher un étudiant"></label></div>
+      ${!all.length ? `<div class="empty">${icon('inbox', 28, 1.6)}<p>Aucun rendu pour l'instant. Les comptes rendus PDF déposés dans les TP et les devoirs rendus apparaîtront ici, avec le nom de l'étudiant, le jour et l'heure d'envoi.</p></div>`
         : !list.length ? `<div class="empty">Aucun rendu ne correspond à ces filtres.</div>`
         : groups.map(g => `<section class="rd-day"><h3>${dayLabel(g.k)} <small>${g.items.length} rendu${g.items.length > 1 ? 's' : ''}</small></h3><ul class="rd-list">${g.items.map(row).join('')}</ul></section>`).join('')}`;
     el.querySelectorAll('[data-f]').forEach(b => b.onclick = () => { state[b.dataset.f] = b.dataset.v; draw(el); });
@@ -76,7 +76,7 @@
     </button></li>`;
   }
 
-  // Vue de correction : le PDF à gauche, l'identité de l'élève et la note à droite.
+  // Vue de correction : le PDF à gauche, l'identité de l'étudiant et la note à droite.
   async function open(el, key) {
     const list = filtered(); let idx = list.findIndex(i => i.key === key); if (idx < 0) return;
     const d = document.createElement('dialog'); d.className = 'rd-dlg'; document.body.appendChild(d);
@@ -107,7 +107,7 @@
             <form class="rd-grade-f" id="rdg"><h3>Correction</h3>
               <div class="rd-score"><label for="rds">Note</label><input id="rds" name="score" inputmode="decimal" required value="${it.grade ? fmtNote(it.grade.score) : ''}" autocomplete="off"><span>/ ${fmtNote(it.max_score)}</span></div>
               <div class="field"><label for="rdf">Commentaire pour ${esc(it.student.name)}</label><textarea id="rdf" name="feedback" rows="4" maxlength="4000">${esc(it.grade ? it.grade.feedback : '')}</textarea></div>
-              <p class="note">La note et le commentaire sont visibles par l'élève et la note compte dans son bulletin. Vous pourrez la modifier ici ou dans le carnet de notes.</p>
+              <p class="note">La note et le commentaire sont visibles par l'étudiant et la note compte dans son bulletin. Vous pourrez la modifier ici ou dans le carnet de notes.</p>
               <div class="err" id="rderr" role="alert"></div>
               <div class="rd-act"><button class="btn" name="go" value="next">${idx < list.length - 1 ? 'Enregistrer et suivant' : 'Enregistrer'}</button>${idx < list.length - 1 ? '<button class="btn secondary" name="go" value="stay">Enregistrer</button>' : ''}
                 ${it.grade ? '<button type="button" class="btn ghost sm" id="rdun">Retirer la note</button>' : ''}</div>
@@ -141,7 +141,7 @@
           const a = d.querySelector('#rdauthor'); a.hidden = false;
           const norm = s => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
           const match = norm(it.student.name).split(/\s+/).some(w => w.length > 2 && norm(i.author).includes(w));
-          a.querySelector('dd').innerHTML = `${esc(i.author)}${match ? '' : ` <span class="rd-t late">ne correspond pas au nom de l'élève</span>`}`;
+          a.querySelector('dd').innerHTML = `${esc(i.author)}${match ? '' : ` <span class="rd-t late">ne correspond pas au nom de l'étudiant</span>`}`;
         }
       }).catch(() => {});
       if (!it.file.pdf) { box.innerHTML = `<div class="rd-text"><p>Ce fichier (${esc(it.file.name)}) ne s'affiche pas dans le navigateur.</p><a class="btn" href="/api/rendus/file?key=${encodeURIComponent(it.key)}" download>${icon('download', 16)} Télécharger</a></div>`; return; }

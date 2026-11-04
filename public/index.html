@@ -32,8 +32,8 @@
 <script>
 const $=s=>document.querySelector(s), app=$('#app');
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const LV={lycee:'Lycée',superieur:'Université / Supérieur'};
-const ROLE={admin:'Établissement',teacher:'Enseignant',student:'Élève'};
+const LV={superieur:'Enseignement supérieur'};
+const ROLE={admin:'Établissement',teacher:'Enseignant',student:'Étudiant'};
 let me=null, globeCtl=null;
 
 // Appel à l'API. 401 : session expirée. 402 : abonnement inactif (traité ici, l'erreur est marquée « handled »).

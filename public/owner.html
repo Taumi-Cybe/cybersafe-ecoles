@@ -34,7 +34,7 @@ const call = async (url, opts = {}) => {
   const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || 'Erreur'); return d;
 };
 const eur = c => (c / 100).toLocaleString('fr-FR', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
-const TYPE = { lycee: 'Lycées', superieur: 'Supérieur', mixte: 'Les deux' };
+const TYPE = { lycee: 'Lycées (ancien)', superieur: 'Supérieur', mixte: 'Les deux (ancien)' };
 async function load() {
   $('#err').textContent = '';
   try {
@@ -43,15 +43,14 @@ async function load() {
     try { sessionStorage.setItem('cs_owner', token); } catch {}
     const n = (arr, f) => arr.filter(f).reduce((a, x) => a + x.n, 0);
     $('#out').innerHTML = `<div class="kpis">
-      <div class="tile"><span>Établissements (lycées)</span><b>${n(st.schools, s => s.type === 'lycee')}</b></div>
       <div class="tile"><span>Établissements (supérieur)</span><b>${n(st.schools, s => s.type === 'superieur')}</b></div>
       <div class="tile"><span>Abonnements actifs</span><b>${n(st.schools, s => s.status === 'active')}</b></div>
-      <div class="tile"><span>Élèves inscrits</span><b>${n(st.users, u => u.role === 'student')}</b></div>
+      <div class="tile"><span>Étudiants inscrits</span><b>${n(st.users, u => u.role === 'student')}</b></div>
       <div class="tile"><span>Devis à traiter</span><b>${n(st.quotes, x => x.status === 'nouveau')}</b></div>
       <div class="tile"><span>Virements attendus</span><b>${n(st.orders || [], x => x.status === 'pending')}</b></div>
       <div class="tile"><span>Encaissé (HT)</span><b>${eur((st.orders || []).filter(x => x.status === 'paid').reduce((a, x) => a + x.cents, 0))}</b></div></div>
-      <section class="card"><h2>Établissements</h2><p class="mute">Pilotes et gestes commerciaux : prolongez un essai, augmentez le nombre d'élèves pendant l'essai ou offrez une formule pour quelques mois. La note n'est visible que par vous.</p>
-      ${sch.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Établissement</th><th>Accès</th><th>Élèves</th><th>Note</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>
+      <section class="card"><h2>Établissements</h2><p class="mute">Pilotes et gestes commerciaux : prolongez un essai, augmentez le nombre d'étudiants pendant l'essai ou offrez une formule pour quelques mois. La note n'est visible que par vous.</p>
+      ${sch.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Établissement</th><th>Accès</th><th>Étudiants</th><th>Note</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>
       ${sch.map(x => `<tr><td><b>${esc(x.name)}</b><br><small class="mute">${esc(TYPE[x.type] || '')} · ${esc(x.admin_email || '')}</small></td>
         <td>${accessLabel(x)}</td><td class="nowrap">${x.students}${x.limit ? ' / ' + x.limit : ''}<br><small class="mute">${x.teachers} enseignant(s)</small></td>
         <td><div class="msg">${esc(x.note)}</div></td>
@@ -67,7 +66,7 @@ async function load() {
       <section class="card"><h2>Demandes de devis</h2>${q.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Date</th><th>Organisation</th><th>Contact</th><th>Public</th><th>Besoin</th><th>Statut</th></tr></thead><tbody>
       ${q.map(x => `<tr><td class="nowrap">${new Date(x.created_at.replace(' ', 'T') + 'Z').toLocaleDateString('fr-FR')}</td><td><b>${esc(x.org)}</b></td>
         <td>${esc(x.name)}<br><a href="mailto:${esc(x.email)}">${esc(x.email)}</a>${x.phone ? '<br>' + esc(x.phone) : ''}</td>
-        <td>${esc(TYPE[x.type] || '–')}${x.students ? `<br><small class="mute">${x.students.toLocaleString('fr-FR')} élèves</small>` : ''}</td>
+        <td>${esc(TYPE[x.type] || '–')}${x.students ? `<br><small class="mute">${x.students.toLocaleString('fr-FR')} étudiants</small>` : ''}</td>
         <td><div class="msg">${esc(x.message || '')}</div></td>
         <td><select class="mini" data-id="${x.id}">${['nouveau', 'contacté', 'gagné', 'perdu'].map(s => `<option ${s === x.status ? 'selected' : ''}>${s}</option>`).join('')}</select></td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">Aucune demande pour le moment.</div>'}</section>`;
     document.querySelectorAll('[data-id]').forEach(s => s.onchange = () => call('/api/owner/quotes/' + s.dataset.id, { method: 'PATCH', body: JSON.stringify({ status: s.value }) }).catch(e => $('#err').textContent = e.message));
@@ -103,10 +102,10 @@ function manage(x) {
   d.innerHTML = `<form method="dialog"><h2>${esc(x.name)}</h2><p class="mute">${accessLabel(x)}</p>
     <h3 style="margin:14px 0 8px">Essai / pilote</h3>
     <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:end"><div class="field" style="margin:0;flex:1;min-width:140px"><label for="md">Jours d'essai à ajouter</label><input id="md" type="number" min="0" max="365" value="30"></div>
-    <div class="field" style="margin:0;flex:1;min-width:140px"><label for="ml">Élèves pendant l'essai</label><input id="ml" type="number" min="1" max="100000" value="${x.trial_limit || ''}" placeholder="50 par défaut"></div>
+    <div class="field" style="margin:0;flex:1;min-width:140px"><label for="ml">Étudiants pendant l'essai</label><input id="ml" type="number" min="1" max="100000" value="${x.trial_limit || ''}" placeholder="50 par défaut"></div>
     <button type="button" class="btn sm" id="mt">Appliquer</button></div>
     <h3 style="margin:18px 0 8px">Accès offert</h3>
-    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:end"><div class="field" style="margin:0;flex:1;min-width:140px"><label for="mp">Formule</label><select id="mp"><option value="ecole">École (300 élèves)</option><option value="etablissement">Établissement (1 000 élèves)</option></select></div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:end"><div class="field" style="margin:0;flex:1;min-width:140px"><label for="mp">Formule</label><select id="mp"><option value="ecole">École (300 étudiants)</option><option value="etablissement">Établissement (1 000 étudiants)</option></select></div>
     <div class="field" style="margin:0;flex:1;min-width:140px"><label for="mm">Durée (mois)</label><input id="mm" type="number" min="1" max="36" value="3"></div>
     <button type="button" class="btn sm" id="mg">Offrir</button></div>
     <h3 style="margin:18px 0 8px">Note interne</h3>

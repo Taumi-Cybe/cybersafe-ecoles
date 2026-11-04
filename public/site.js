@@ -6,7 +6,6 @@
 
   const PROGS = [['bts', 'BTS', 'Bac+2'], ['licence', 'Licence', 'Bac+3'], ['but', 'BUT', 'Bac+3'], ['bachelor', 'Bachelor', 'Bac+3'], ['master', 'Master', 'Bac+5']];
   const SPECS = [['cyber', 'Cybersécurité', 'Cyber'], ['iadata', 'IA & Data', 'Data'], ['dev', 'Développement & vibe coding', 'Dev']];
-  const LEVELS = [{ key: 'lycee', name: 'Lycée' }, { key: 'superieur', name: 'Supérieur' }];
 
   const field = (id, label, attrs = '') => `<div class="field"><label for="${id}">${label}</label><input id="${id}" ${attrs}></div>`;
 
@@ -26,9 +25,7 @@
       <form id="rf" role="tabpanel" aria-labelledby="tabR" novalidate hidden>
         <h2 class="auth-t">Inscrire l'établissement</h2>
         <p class="auth-s">30 jours gratuits, sans carte bancaire.</p>
-        <fieldset class="lp-type"><legend>Type</legend>
-          <label><input type="radio" name="type" value="lycee"><span><b>Lycée</b></span></label>
-          <label><input type="radio" name="type" value="superieur"><span><b>Supérieur</b></span></label></fieldset>
+        <input type="hidden" name="type" value="superieur">
         ${field('rs', 'Établissement', 'name="school" required')}
         ${field('rn', 'Votre nom', 'name="name" autocomplete="name" required')}
         ${field('re', 'E-mail', 'type="email" name="email" autocomplete="email" required')}
@@ -69,8 +66,7 @@
 
     <section class="sec" id="demo">
       <h2 class="big rv">Essayez.</h2>
-      <div class="tabs" role="tablist" aria-label="Niveau">${LEVELS.map((l, i) => `<button role="tab" data-lv="${l.key}" aria-selected="${i === 0}">${l.name}</button>`).join('')}</div>
-      <div class="try-card" id="try" data-lv="lycee"></div>
+      <div class="try-card" id="try" data-lv="superieur"></div>
     </section>
 
     <section class="sec mist" id="tarifs">
@@ -128,7 +124,7 @@
     }).catch(() => { $('#tarifs')?.remove(); $$('.gnav-links a[href="#tarifs"]').forEach(a => a.remove()); });
 
     /* démo de quiz */
-    let lv = 'lycee', qi = 0, done = false; const card = $('#try');
+    let lv = 'superieur', qi = 0, done = false; const card = $('#try');
     function renderTry() {
       const S = window.SAMPLE && SAMPLE[lv]; if (!S) return; const q = S[qi]; done = false; card.dataset.lv = lv;
       card.innerHTML = `<h3>${E(q.q)}</h3><div class="opts" role="radiogroup">${q.o.map((o, i) => `<button class="opt" role="radio" aria-checked="false" data-i="${i}"><span class="k">${'ABCDE'[i]}</span><span>${E(o)}</span></button>`).join('')}</div><div class="try-fb" aria-live="polite"></div>
@@ -141,7 +137,6 @@
       });
       card.querySelector('#tnext').onclick = () => { qi = (qi + 1) % S.length; renderTry(); };
     }
-    $$('.tabs button').forEach(b => b.onclick = () => { $$('.tabs button').forEach(x => x.setAttribute('aria-selected', x === b)); lv = b.dataset.lv; qi = 0; renderTry(); });
     renderTry();
 
     /* connexion / inscription */
@@ -167,7 +162,6 @@
     if (window.Account && Account.pendingReset()) setTimeout(() => Account.reset(Account.pendingReset()), 300);
     $('#rf').onsubmit = async e => {
       e.preventDefault(); $('#rerr').textContent = ''; const d = Object.fromEntries(new FormData(e.target));
-      if (!d.type) { $('#rerr').textContent = 'Choisissez : lycée ou supérieur.'; return; }
       try { await handlers.register(d); } catch (x) { $('#rerr').textContent = x.message; }
     };
 

@@ -1,5 +1,5 @@
-// Travaux pratiques (TP) : affichage côté élève (énoncé, données, questions) et côté enseignant (corrigé, copies).
-// Les réponses attendues et le corrigé ne sont JAMAIS dans la réponse de l'API pour un élève (voir server.js / labs.js).
+// Travaux pratiques (TP) : affichage côté étudiant (énoncé, données, questions) et côté enseignant (corrigé, copies).
+// Les réponses attendues et le corrigé ne sont JAMAIS dans la réponse de l'API pour un étudiant (voir server.js / labs.js).
 (function () {
   const U = () => (window.Student && Student.ui) || (window.Admin && Admin.ui);
   const md = s => (U() && U().md ? U().md(s) : esc(String(s || '')));
@@ -22,7 +22,7 @@
       ${l.deliverable && !o.noDeliv ? `<div class="tp-box tp-deliv"><b>${icon('flag', 15)} À rendre</b><div>${md(l.deliverable)}</div></div>` : ''}`;
   }
 
-  /* ═══════════ Élève ═══════════ */
+  /* ═══════════ Étudiant ═══════════ */
   let filt = 0;   // 0 = tous les niveaux
   let modf = '';  // '' = tous les modules
   const MG = l => (window.MODMAP ? window.MODMAP.groupOf(l.level, l.category) : 'Cybersécurité');
@@ -152,7 +152,7 @@
   async function teacherPane(pane, classesLoader) {
     const [{ labs }, classes] = await Promise.all([api('/api/labs'), (classesLoader ? classesLoader() : api('/api/classes'))]);
     if (!labs || !labs.length) { pane.innerHTML = '<div class="empty">Aucun TP pour ce niveau.</div>'; return; }
-    pane.innerHTML = `<p class="pane-intro">Les travaux pratiques proposés aux élèves, avec le <b>corrigé</b> et les <b>réponses attendues</b> (visibles ici uniquement). Vous pouvez donner un TP en devoir depuis l'onglet Devoirs, et suivre les copies de chaque classe.</p>
+    pane.innerHTML = `<p class="pane-intro">Les travaux pratiques proposés aux étudiants, avec le <b>corrigé</b> et les <b>réponses attendues</b> (visibles ici uniquement). Vous pouvez donner un TP en devoir depuis l'onglet Devoirs, et suivre les copies de chaque classe.</p>
       ${[1, 2, 3].filter(n => labs.some(l => (l.niveau || 1) === n)).map(n => `<h3 class="tp-th">Niveau ${n} · ${NIV[n][0]} <small class="mute">${labs.filter(l => (l.niveau || 1) === n).length} TP — ${NIV[n][1]}</small></h3>
       <div class="tp-tlist">${labs.filter(l => (l.niveau || 1) === n).map(l => `<details class="tp-tcard"><summary>${lv(l.niveau || 1)}<span class="tp-tool">${icon('wrench', 14)} ${esc(l.tool)}</span><b>${esc(l.title)}</b><span class="tag">${esc(l.category)}</span></summary>
         <div class="tp-tbody">
@@ -160,7 +160,7 @@
           ${statement(l)}
           <div class="tp-corr"><h4>${icon('scroll-text', 15)} Réponses attendues</h4><ol>${l.questions.map(q => `<li><b>${esc(q.q)}</b><br>${answerLine(q)}${q.solution ? `<div class="tp-sol">${md(q.solution)}</div>` : ''}</li>`).join('')}</ol></div>
           ${l.correction ? `<div class="tp-corr tp-global"><h4>${icon('scroll-text', 15)} Corrigé</h4><div>${md(l.correction)}</div></div>` : ''}
-          <div class="tp-subs"><h4>${icon('users', 15)} Copies des élèves</h4>
+          <div class="tp-subs"><h4>${icon('users', 15)} Copies des étudiants</h4>
             <div class="tp-subctrl">${classes && classes.length ? `<select data-cls="${l.id}">${classes.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select>` : ''}<button class="btn secondary sm" data-subs="${l.id}">Afficher les copies</button></div>
             <div class="tp-subres" id="subs-${l.id}"></div></div>
         </div></details>`).join('')}</div>`).join('')}`;
@@ -172,11 +172,11 @@
       const def = new Date(Date.now() + 7 * 864e5); def.setHours(18, 0, 0, 0);
       box.innerHTML = `<h4>${icon('clock', 15)} Date limite de rendu</h4>
         ${mine.length ? `<ul class="tp-dl-list">${mine.map(a => { const over = Date.parse(a.due_at) < Date.now();
-          return `<li><b>${esc(a.class_name)}</b><span>jusqu'au ${fmtWhen(a.due_at)}</span><span class="badge ${over ? 'late' : 'ok'}">${over ? 'Fermé' : 'Ouvert'}</span><button type="button" class="mini-btn" data-edit="${a.id}">Modifier</button></li>`; }).join('')}</ul>` : '<p class="mute">Aucune date limite : les élèves peuvent rendre ce TP quand ils veulent.</p>'}
+          return `<li><b>${esc(a.class_name)}</b><span>jusqu'au ${fmtWhen(a.due_at)}</span><span class="badge ${over ? 'late' : 'ok'}">${over ? 'Fermé' : 'Ouvert'}</span><button type="button" class="mini-btn" data-edit="${a.id}">Modifier</button></li>`; }).join('')}</ul>` : '<p class="mute">Aucune date limite : les étudiants peuvent rendre ce TP quand ils veulent.</p>'}
         ${cls.length ? `<form class="tp-dl-form"><select name="class_id" aria-label="Classe">${cls.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select>
           <input name="due" type="datetime-local" required value="${localInput(def)}" aria-label="Jour et heure limites">
           <button class="btn sm">${icon('check', 15)} Fixer la date limite</button><span class="err" role="alert"></span></form>` : '<p class="mute">Aucune classe de ce niveau.</p>'}
-        <p class="note">${icon('lock', 13)} Passé ce jour et cette heure, les élèves ne peuvent plus répondre aux questions ni déposer leur compte rendu. Repousser la date rouvre le rendu.</p>`;
+        <p class="note">${icon('lock', 13)} Passé ce jour et cette heure, les étudiants ne peuvent plus répondre aux questions ni déposer leur compte rendu. Repousser la date rouvre le rendu.</p>`;
       const f = box.querySelector('form'); if (!f) return;
       box.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => { const a = mine.find(x => x.id === +b.dataset.edit); f.class_id.value = a.class_id; f.due.value = localInput(new Date(a.due_at)); f.due.focus(); });
       f.onsubmit = async e => {
@@ -197,9 +197,9 @@
       const box = pane.querySelector('#subs-' + id); box.innerHTML = '<div class="loading" aria-busy="true"></div>';
       try {
         const { submissions } = await api('/api/labs/' + id + '/submissions' + (cid ? '?class_id=' + cid : ''));
-        box.innerHTML = submissions.length ? `<table class="tbl"><thead><tr><th>Élève</th><th>Questions</th><th>Score</th><th>Rendu le</th><th>Compte rendu (PDF)</th></tr></thead><tbody>${submissions.map(s =>
+        box.innerHTML = submissions.length ? `<table class="tbl"><thead><tr><th>Étudiant</th><th>Questions</th><th>Score</th><th>Rendu le</th><th>Compte rendu (PDF)</th></tr></thead><tbody>${submissions.map(s =>
           `<tr><td>${esc(s.name)}</td><td>${s.done ? `<span class="done-pill sm">${icon('check', 13)} Fait</span>` : '<span class="mute">—</span>'}</td><td>${s.done ? `${s.score}/${s.total}` : '–'}</td><td class="mute">${s.submitted_at ? new Date(s.submitted_at).toLocaleDateString('fr-FR') : '–'}</td><td>${s.report ? `<a class="rendu-file sm" href="/api/labs/${id}/report/${s.id}" download>${icon('download', 14)} ${esc(s.report.name)}</a> <small class="mute">${new Date(s.report.submitted_at).toLocaleDateString('fr-FR')}</small>` : '<span class="mute">Non déposé</span>'}</td></tr>`).join('')}</tbody></table>`
-          : '<div class="empty">Aucun élève dans cette classe.</div>';
+          : '<div class="empty">Aucun étudiant dans cette classe.</div>';
       } catch (x) { if (!x.handled) box.innerHTML = `<div class="empty">${esc(x.message)}</div>`; }
     });
   }

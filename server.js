@@ -24,7 +24,7 @@ const { company, publicInfo } = require('./company');
 const invoice = require('./invoice');
 const purge = require('./purge');
 
-const LEVELS = ['lycee', 'superieur'];   // niveaux proposés (voir content.js)
+const LEVELS = ['superieur'];   // plateforme réservée à l'enseignement supérieur (BTS, Licence, BUT, Bachelor, Master)
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const LOGIN = /^[^\s]{3,80}$/;
 const DAY = 86400000;
@@ -41,7 +41,7 @@ function createApp(opts = {}) {
   // Fichiers déposés (PDF des cours) : sur le même disque persistant que la base, sauf réglage contraire.
   const uploadDir = env.UPLOAD_DIR || path.join(path.dirname(dbFile), 'uploads');
   const UPLOAD_MAX = Math.max(1, Number(env.UPLOAD_MAX_MB || 20)) * 1048576;
-  // Espace de stockage d'un établissement : fixe si UPLOAD_QUOTA_MB est défini, sinon 1 Go + 100 Mo par élève
+  // Espace de stockage d'un établissement : fixe si UPLOAD_QUOTA_MB est défini, sinon 1 Go + 100 Mo par étudiant
   // (cours en PDF, rendus de devoirs et comptes rendus de TP avec captures d'écran).
   const quotaOf = schoolId => env.UPLOAD_QUOTA_MB ? Math.max(10, Number(env.UPLOAD_QUOTA_MB)) * 1048576
     : (1024 + 100 * db.prepare("SELECT COUNT(*) n FROM users WHERE school_id=? AND role='student'").get(schoolId).n) * 1048576;
@@ -138,7 +138,7 @@ function createApp(opts = {}) {
   const seatCheck = (req, adding) => {
     const limit = req.access.limit; if (limit == null) return null;
     const n = billing.studentCount(req.school.id);
-    if (n + adding > limit) return { status: 402, body: { code: 'seat_limit', error: `Limite de ${limit} élèves atteinte (${n} actuellement). Passez à une formule supérieure dans l'onglet Facturation.` } };
+    if (n + adding > limit) return { status: 402, body: { code: 'seat_limit', error: `Limite de ${limit} étudiants atteinte (${n} actuellement). Passez à une formule supérieure dans l'onglet Facturation.` } };
     return null;
   };
 
@@ -146,7 +146,7 @@ function createApp(opts = {}) {
     if (rate('reg:' + req.ip, Number(env.REGISTER_LIMIT || 5), 3600000)) return res.status(429).json({ error: 'Trop d\'inscriptions depuis cette adresse. Réessayez plus tard.' });
     const b = req.body || {}, school = text(b.school, 150), name = text(b.name, 100), email = norm(b.email), password = String(b.password ?? '');
     if (!school || !name || !EMAIL.test(email)) return res.status(400).json({ error: 'Nom de l\'établissement, nom et adresse e-mail valides requis.' });
-    const type = b.type; if (!LEVELS.includes(type)) return res.status(400).json({ error: 'Précisez le type d\'établissement : lycée ou université / enseignement supérieur.' });
+    const type = b.type || 'superieur'; if (!LEVELS.includes(type)) return res.status(400).json({ error: 'CyberSafe Écoles est réservé aux établissements d\'enseignement supérieur (BTS, Licence, BUT, Bachelor, Master).' });
     if (password.length < 8 || password.length > 200) return res.status(400).json({ error: 'Mot de passe : 8 caractères minimum.' });
     if (db.prepare('SELECT 1 FROM users WHERE email=?').get(email)) return res.status(409).json({ error: 'Cette adresse est déjà utilisée.' });
     const hash = await hashPassword(password);
@@ -165,7 +165,7 @@ function createApp(opts = {}) {
   app.post('/api/password/forgot', wrap(async (req, res) => {
     const email = norm(req.body?.email).slice(0, 120);
     if (rate('forgot:' + req.ip, Number(env.FORGOT_IP_LIMIT || 200), 3600000) || rate('forgot-u:' + email, 3, 3600000)) return res.status(429).json({ error: 'Trop de demandes. Réessayez dans une heure.' });
-    // On accepte l'identifiant-e-mail du compte OU l'adresse de récupération que l'élève a renseignée.
+    // On accepte l'identifiant-e-mail du compte OU l'adresse de récupération que l'étudiant a renseignée.
     const u = EMAIL.test(email) ? db.prepare('SELECT id,name,email,recovery_email FROM users WHERE email=? OR recovery_email=?').get(email, email) : null;
     if (u) {
       const dest = EMAIL.test(u.email) ? u.email : (u.recovery_email || email);
@@ -195,7 +195,7 @@ function createApp(opts = {}) {
 
   const DUMMY = hashPassword('dummy-password');   // égalise le temps de réponse si l'identifiant n'existe pas
   // Un établissement entier sort souvent par UNE adresse IP (box, proxy) : la limite par IP doit tolérer
-  // les fautes de frappe de centaines d'élèves. La vraie protection contre la force brute reste la limite par compte (10).
+  // les fautes de frappe de centaines d'étudiants. La vraie protection contre la force brute reste la limite par compte (10).
   const LOGIN_IP_MAX = Math.max(60, Number(env.LOGIN_IP_LIMIT || 1000));
   app.post('/api/login', wrap(async (req, res) => {
     const b = req.body || {}, login = norm(b.email ?? b.login).slice(0, 120), ipKey = 'ip:' + req.ip, userKey = 'u:' + login;
@@ -210,12 +210,12 @@ function createApp(opts = {}) {
   app.get('/api/me', auth(), (req, res) => {
     const s = billing.getSchool(req.user.school_id);
     const row = db.prepare('SELECT must_change_password, recovery_email, email, class_id FROM users WHERE id=?').get(req.user.id) || {};
-    // Parcours de l'élève (filière × spécialité de sa classe), affiché en tête de son espace.
+    // Parcours de l'étudiant (filière × spécialité de sa classe), affiché en tête de son espace.
     const cl = req.user.role === 'student' ? db.prepare('SELECT c.programme, c.specialite FROM users u JOIN classes c ON c.id=u.class_id WHERE u.id=?').get(req.user.id) : null;
     const parcours = cl && (cl.programme || cl.specialite) ? { programme: cl.programme || null, specialite: cl.specialite || null, label: programmes.trackLabel(cl.programme, cl.specialite) } : null;
     res.json({ ...req.user, school: s ? s.name : '', school_type: s ? s.type : null, must_change_password: !!row.must_change_password, login: row.email, recovery_email: row.recovery_email || '', class_id: row.class_id || null, parcours });
   });
-  // Adresse e-mail de récupération : l'élève (ou tout utilisateur) la renseigne lui-même pour pouvoir
+  // Adresse e-mail de récupération : l'étudiant (ou tout utilisateur) la renseigne lui-même pour pouvoir
   // réinitialiser son mot de passe en cas d'oubli, sans passer par la direction.
   app.put('/api/me/recovery-email', auth(), (req, res) => {
     const raw = norm(req.body?.email).slice(0, 120);
@@ -305,7 +305,7 @@ function createApp(opts = {}) {
     const s = billing.getSchool(req.user.school_id);
     if (s.stripe_subscription_id && s.status === 'active' && !s.cancel_at_period_end) return res.status(409).json({ error: 'Un abonnement par carte est déjà actif.' });
     const n = db.prepare("SELECT COUNT(*) n FROM users WHERE school_id=? AND role='student'").get(s.id).n;
-    if (plan.students != null && n > plan.students) return res.status(409).json({ error: `Votre établissement compte ${n} élèves : la formule ${plan.name} en autorise ${plan.students}.` });
+    if (plan.students != null && n > plan.students) return res.status(409).json({ error: `Votre établissement compte ${n} étudiants : la formule ${plan.name} en autorise ${plan.students}.` });
     if (db.prepare("SELECT COUNT(*) n FROM orders WHERE school_id=? AND status='pending'").get(s.id).n >= 3) return res.status(409).json({ error: 'Trois devis sont déjà en attente : annulez-en un avant d\'en créer un autre.' });
     const me = db.prepare('SELECT email FROM users WHERE id=?').get(req.user.id);
     const now = new Date(), id = Number(db.prepare(`INSERT INTO orders (school_id,plan,amount_cents,billing_name,billing_address,siret,purchase_order,service_code,contact_email,created_at)
@@ -358,10 +358,10 @@ function createApp(opts = {}) {
       .sort((a, b) => classOrder.compare(a.name, b.name)).map(c => { const t = teachersOf(c.id), o = classOrder.rank(c.name); return { ...c, teachers: t, teacher_ids: t.map(x => x.id), formation_key: o.formation, year_rank: o.rank }; }));
   });
   app.post('/api/classes', auth(['admin']), gate, (req, res) => {
-    // Le niveau des classes est celui de l'établissement : un lycée n'a que des classes de lycée, une université que du supérieur.
+    // Toutes les classes relèvent du supérieur.
     const type = req.school.type, name = text(req.body?.name, 80), level = req.body?.level || type, T = readTeachers(req);
     if (!name) return res.status(400).json({ error: 'Nom de la classe requis.' });
-    if (level !== type) return res.status(400).json({ error: type === 'lycee' ? 'Votre établissement est un lycée : ses classes suivent le parcours Lycée.' : 'Votre établissement relève du supérieur : ses classes suivent le parcours Université / Supérieur.' });
+    if (level !== type) return res.status(400).json({ error: 'Les classes relèvent de l\'enseignement supérieur.' });
     if (T.error) return res.status(400).json(T);
     // Filière (BTS, Licence, BUT, Bachelor, Master) : seulement pour le supérieur. Devinée du nom si non fournie.
     let programme = type === 'superieur' ? (req.body?.programme ?? programmes.guessProgramme(name)) : null;
@@ -429,7 +429,7 @@ function createApp(opts = {}) {
     const id = Number(db.prepare('INSERT INTO users (school_id,role,name,email,password_hash,class_id,must_change_password) VALUES (?,?,?,?,?,?,1)').run(req.user.school_id, role, name, login, await hashPassword(password), cid).lastInsertRowid);
     res.json({ id, login, password: given ? undefined : password });
   }));
-  // Import en masse : une ligne par élève, identifiant et mot de passe générés au besoin.
+  // Import en masse : une ligne par étudiant, identifiant et mot de passe générés au besoin.
   // Chaque ligne peut porter sa propre classe (`classe`, issue des colonnes Formation/Niveau/Classe d'un tableur) :
   // les classes absentes sont créées, celles qui existent déjà (même nom, accents et casse ignorés) sont réutilisées.
   // `dry: true` renvoie seulement l'aperçu, sans rien enregistrer.
@@ -439,7 +439,7 @@ function createApp(opts = {}) {
     if (req.body?.class_id && !def) return res.status(400).json({ error: 'Classe inconnue.' });
     const rows = Array.isArray(req.body?.rows) ? req.body.rows : [];
     if (!rows.length) return res.status(400).json({ error: 'Aucune ligne à importer.' });
-    if (rows.length > IMPORT_MAX) return res.status(400).json({ error: `${IMPORT_MAX} élèves maximum par import.` });
+    if (rows.length > IMPORT_MAX) return res.status(400).json({ error: `${IMPORT_MAX} étudiants maximum par import.` });
     const existing = db.prepare('SELECT id,name FROM classes WHERE school_id=?').all(req.user.school_id);
     const byKey = new Map(existing.map(c => [classOrder.key(c.name), c]));
     const groups = new Map();                       // clé → { name, id|null, rows: [] }
@@ -488,17 +488,17 @@ function createApp(opts = {}) {
   app.patch('/api/users/:id', auth(['admin']), gate, (req, res) => {
     const u = ownUser(req, Number(req.params.id)); if (!u) return res.status(404).json({ error: 'Compte introuvable.' });
     const cid = Number(req.body?.class_id) || null;
-    if (u.role !== 'student') return res.status(400).json({ error: 'Seuls les élèves ont une classe.' });
+    if (u.role !== 'student') return res.status(400).json({ error: 'Seuls les étudiants ont une classe.' });
     if (cid && !ownClass(req, cid)) return res.status(400).json({ error: 'Classe inconnue.' });
     db.prepare('UPDATE users SET class_id=? WHERE id=?').run(cid, u.id); res.json({ ok: true });
   });
-  // Réinitialiser le mot de passe : la direction pour tout compte ; un enseignant pour les élèves de ses classes
-  // (ainsi, un élève qui a oublié son mot de passe n'a pas à attendre la direction).
+  // Réinitialiser le mot de passe : la direction pour tout compte ; un enseignant pour les étudiants de ses classes
+  // (ainsi, un étudiant qui a oublié son mot de passe n'a pas à attendre la direction).
   app.post('/api/users/:id/reset-password', auth(['admin', 'teacher']), gate, wrap(async (req, res) => {
     const u = ownUser(req, Number(req.params.id)); if (!u) return res.status(404).json({ error: 'Compte introuvable.' });
     if (req.user.role === 'teacher') {
       const ok = u.role === 'student' && u.class_id && db.prepare(`SELECT 1 FROM class_teachers WHERE class_id=? AND user_id=?`).get(u.class_id, req.user.id);
-      if (!ok) return res.status(403).json({ error: 'Vous ne pouvez réinitialiser que le mot de passe des élèves de vos classes.' });
+      if (!ok) return res.status(403).json({ error: 'Vous ne pouvez réinitialiser que le mot de passe des étudiants de vos classes.' });
     }
     const password = genPassword();
     db.prepare('UPDATE users SET password_hash=?, must_change_password=1 WHERE id=?').run(await hashPassword(password), u.id);
@@ -527,9 +527,9 @@ function createApp(opts = {}) {
     res.json({ ok: true });
   });
 
-  /* ───── Cours et quiz (élèves) ───── */
+  /* ───── Cours et quiz (étudiants) ───── */
   const levelOf = uid => db.prepare('SELECT c.level FROM users u JOIN classes c ON c.id=u.class_id WHERE u.id=?').get(uid)?.level;
-  // Filière (programme) de la classe d'un élève ; null = pas de filière (catalogue complet).
+  // Filière (programme) de la classe d'un étudiant ; null = pas de filière (catalogue complet).
   const programmeOf = uid => db.prepare('SELECT c.programme p FROM users u JOIN classes c ON c.id=u.class_id WHERE u.id=?').get(uid)?.p || null;
   const inProg = (programmes, programme) => !programme || !programmes || programmes.split(',').includes(programme);
   const specialiteOf = uid => db.prepare('SELECT c.specialite s FROM users u JOIN classes c ON c.id=u.class_id WHERE u.id=?').get(uid)?.s || null;
@@ -537,12 +537,16 @@ function createApp(opts = {}) {
   const classOf = uid => db.prepare('SELECT class_id FROM users WHERE id=?').get(uid)?.class_id || null;
   // Cours que l'établissement peut voir (communs + ses propres cours publiés) pour un niveau donné.
   const VISIBLE_SQL = '(m.school_id IS NULL OR (m.school_id=? AND m.published=1))';
-  // Un élève n'accède qu'aux cours de SON niveau, publiés, et non masqués pour sa classe. Renvoie le module ou null.
+  // Un étudiant n'accède qu'aux cours de SA formation, publiés, et non masqués pour sa classe. Renvoie le module ou null.
   const studentModule = (req, id) => {
     const m = db.prepare('SELECT * FROM modules WHERE id=?').get(Number(id));
     if (!m || m.level !== levelOf(req.user.id)) return null;
     if (m.school_id && (m.school_id !== req.user.school_id || !m.published)) return null;
     if (report.hiddenFor(db, classOf(req.user.id)).has(m.id)) return null;
+    // Uniquement les cours de SA formation (filière × spécialité), comme dans la liste des cours.
+    const sp = specialiteOf(req.user.id);
+    // (les cours créés par l'établissement restent visibles de toutes ses classes)
+    if (!DOMAINS[sp] || (!m.school_id && (!inProg(m.programmes, programmeOf(req.user.id)) || !inDomain(m.level, m.category, sp)))) return null;
     return m;
   };
   const NOT_AVAILABLE = { error: 'Ce cours n\'est pas disponible pour ta classe.' };
@@ -561,7 +565,7 @@ function createApp(opts = {}) {
     const rows = db.prepare(`SELECT m.id,m.level,m.title,m.summary,m.icon,m.category,m.duration,m.school_id,m.programmes FROM modules m
       WHERE m.level=? AND ${VISIBLE_SQL} ORDER BY m.position`).all(lvl, req.user.school_id)
       // Supérieur : un étudiant ne voit que les cours de SA formation (spécialité). Sans spécialité choisie : rien.
-      .filter(m => student && lvl === 'superieur' && !DOMAINS[specialite] ? false : inProg(m.programmes, programme) && inDomain(lvl, m.category, specialite))
+      .filter(m => student && lvl === 'superieur' && !DOMAINS[specialite] ? false : m.school_id ? true : inProg(m.programmes, programme) && inDomain(lvl, m.category, specialite))
       .filter(m => !student || !hidden.has(m.id))
       .map(({ school_id, programmes, ...m }) => ({ ...m, custom: !!school_id, ...(cls ? { visible: !hidden.has(m.id) } : {}) }));
     const prog = new Map(db.prepare('SELECT module_id,score,total FROM progress WHERE user_id=?').all(req.user.id).map(p => [p.module_id, p]));
@@ -586,7 +590,7 @@ function createApp(opts = {}) {
     res.json({ ok: true, visible: req.body.visible, classes: classes.map(c => c.id) });
   });
 
-  // Les exercices sont corrigés côté serveur : l'élève ne reçoit ni les réponses ni les corrections à l'avance.
+  // Les exercices sont corrigés côté serveur : l'étudiant ne reçoit ni les réponses ni les corrections à l'avance.
   const exercisesOf = m => JSON.parse(m.content).find(x => x.kind === 'exercises')?.items || [];
   const publicExercise = x => { const { answer, accept, tolerance, solution, ...rest } = x; return { ...rest, kind: x.kind || 'text' }; };
   app.get('/api/modules/:id', auth(), gate, (req, res) => {
@@ -653,7 +657,7 @@ function createApp(opts = {}) {
     }));
   });
 
-  // Résumé pour l'accueil élève : meilleur score au quiz final et points CTF.
+  // Résumé pour l'accueil étudiant : meilleur score au quiz final et points CTF.
   app.get('/api/summary', auth(['student']), gate, (req, res) => {
     const level = levelOf(req.user.id);
     const exam = db.prepare('SELECT best,total,attempts FROM exams WHERE user_id=?').get(req.user.id) || null;
@@ -704,7 +708,7 @@ function createApp(opts = {}) {
     });
     const points = list.reduce((a, c) => a + c.earned, 0), max = list.reduce((a, c) => a + c.points, 0);
     let rank = null, size = null;
-    if (student) {   // rang dans la classe, sans afficher le nom des autres élèves
+    if (student) {   // rang dans la classe, sans afficher le nom des autres étudiants
       const cls = db.prepare('SELECT class_id FROM users WHERE id=?').get(req.user.id).class_id;
       const pts = db.prepare(`SELECT u.id, COALESCE((SELECT SUM(points) FROM ctf_state WHERE user_id=u.id AND solved_at IS NOT NULL),0) p FROM users u WHERE u.class_id=? AND u.role='student'`).all(cls);
       size = pts.length; rank = 1 + pts.filter(x => x.p > points).length;
@@ -739,8 +743,8 @@ function createApp(opts = {}) {
   });
 
   /* ───── Travaux pratiques (TP) sur de vrais outils ─────
-     Élève : énoncé, données et questions SANS réponses ; il soumet et voit son score, jamais le corrigé.
-     Enseignant / direction : énoncé complet, réponses attendues et corrigé ; copies des élèves par classe. */
+     Étudiant : énoncé, données et questions SANS réponses ; il soumet et voit son score, jamais le corrigé.
+     Enseignant / direction : énoncé complet, réponses attendues et corrigé ; copies des étudiants par classe. */
   const labState = uid => new Map(db.prepare('SELECT lab_id,answers,score,total,submitted_at FROM lab_state WHERE user_id=?').all(uid).map(r => [r.lab_id, r]));
   app.get('/api/labs', auth(), gate, (req, res) => {
     const student = req.user.role === 'student';
@@ -763,7 +767,7 @@ function createApp(opts = {}) {
     if (!l || l.level !== level) { res.status(404).json({ error: 'TP introuvable.' }); return null; }
     return l;
   };
-  // Date limite d'un TP donné en devoir à la classe de l'élève (null si le TP n'a pas été donné en devoir).
+  // Date limite d'un TP donné en devoir à la classe de l'étudiant (null si le TP n'a pas été donné en devoir).
   const labDue = (uid, labId) => { const cid = classOf(uid); return (cid && db.prepare("SELECT MAX(due_at) d FROM assignments WHERE class_id=? AND kind='lab' AND ref=?").get(cid, labId)?.d) || null; };
   const labReport = (uid, labId) => db.prepare('SELECT f.name,f.size,r.submitted_at FROM lab_reports r JOIN files f ON f.id=r.file_id WHERE r.user_id=? AND r.lab_id=?').get(uid, labId) || null;
   app.get('/api/labs/:id', auth(), gate, (req, res) => {
@@ -802,15 +806,15 @@ function createApp(opts = {}) {
     })();
     res.json({ name, size: buf.length, submitted_at: now });
   });
-  // Téléchargement d'un compte rendu : l'élève (le sien) ou un enseignant de sa classe / la direction.
+  // Téléchargement d'un compte rendu : l'étudiant (le sien) ou un enseignant de sa classe / la direction.
   app.get('/api/labs/:id/report/:studentId', auth(), gate, (req, res) => {
     const l = ownLab(req, res); if (!l) return;
     const sid = Number(req.params.studentId);
     if (req.user.role === 'student') { if (sid !== req.user.id) return res.status(403).json({ error: 'Accès refusé.' }); }
     else {
       const st = db.prepare("SELECT u.class_id FROM users u WHERE u.id=? AND u.role='student' AND u.school_id=?").get(sid, req.user.school_id);
-      if (!st) return res.status(404).json({ error: 'Élève introuvable.' });
-      if (req.user.role === 'teacher' && !(st.class_id && db.prepare('SELECT 1 FROM class_teachers WHERE class_id=? AND user_id=?').get(st.class_id, req.user.id))) return res.status(403).json({ error: 'Cet élève n\'est pas dans une de vos classes.' });
+      if (!st) return res.status(404).json({ error: 'Étudiant introuvable.' });
+      if (req.user.role === 'teacher' && !(st.class_id && db.prepare('SELECT 1 FROM class_teachers WHERE class_id=? AND user_id=?').get(st.class_id, req.user.id))) return res.status(403).json({ error: 'Cet étudiant n\'est pas dans une de vos classes.' });
     }
     const row = db.prepare('SELECT f.* FROM lab_reports r JOIN files f ON f.id=r.file_id WHERE r.user_id=? AND r.lab_id=?').get(sid, l.id);
     if (!row) return res.status(404).json({ error: 'Aucun compte rendu déposé.' });
@@ -834,7 +838,7 @@ function createApp(opts = {}) {
     report.recordHistory(db, req.user.id);
     res.json({ score: g.score, total: g.total, results: g.results });   // results = juste/faux par question, jamais la bonne réponse
   });
-  // Enseignant / direction : copies d'une classe pour un TP (score, date, réponses de chaque élève).
+  // Enseignant / direction : copies d'une classe pour un TP (score, date, réponses de chaque étudiant).
   app.get('/api/labs/:id/submissions', auth(['admin', 'teacher']), gate, (req, res) => {
     const l = ownLab(req, res); if (!l) return;
     const cid = Number(req.query.class_id) || null;
@@ -873,7 +877,7 @@ function createApp(opts = {}) {
     res.json({ ok: true });
   });
 
-  /* ───── Accès d'un membre du personnel à une classe / un élève ───── */
+  /* ───── Accès d'un membre du personnel à une classe / un étudiant ───── */
   const staffClass = (req, id) => db.prepare(`SELECT * FROM classes c WHERE c.id=? AND c.school_id=? AND (?='admin' OR ${TEACHES('c')})`).get(Number(id), req.user.school_id, req.user.role, req.user.id);
   const staffStudent = (req, id) => {
     const u = db.prepare("SELECT * FROM users WHERE id=? AND school_id=? AND role='student'").get(Number(id), req.user.school_id);
@@ -885,11 +889,11 @@ function createApp(opts = {}) {
   /* ───── Notes et relevés ───── */
   app.get('/api/grades', auth(['student']), gate, (req, res) => res.json(report.grades(db, req.user.id)));
   app.get('/api/grades/:id', auth(['admin', 'teacher']), gate, (req, res) => {
-    const u = staffStudent(req, req.params.id); if (!u) return res.status(404).json({ error: 'Élève introuvable.' });
+    const u = staffStudent(req, req.params.id); if (!u) return res.status(404).json({ error: 'Étudiant introuvable.' });
     res.json(report.grades(db, u.id));
   });
   app.put('/api/appreciations/:id', auth(['admin', 'teacher']), gate, (req, res) => {
-    const u = staffStudent(req, req.params.id); if (!u) return res.status(404).json({ error: 'Élève introuvable.' });
+    const u = staffStudent(req, req.params.id); if (!u) return res.status(404).json({ error: 'Étudiant introuvable.' });
     // Ancienne route conservée : écrit l'appréciation de la période demandée (« Année » par défaut).
     const period = req.body?.period && schoolPeriods(req).includes(req.body.period) ? req.body.period : 'Année';
     const t = text(req.body?.text, 1500);
@@ -903,7 +907,7 @@ function createApp(opts = {}) {
     report.sendPdf(res, [g], `releve-${report.fileSlug(g.student.name)}.pdf`);
   });
   app.get('/api/report/student/:id.pdf', auth(['admin', 'teacher']), gate, (req, res) => {
-    const u = staffStudent(req, req.params.id); if (!u) return res.status(404).json({ error: 'Élève introuvable.' });
+    const u = staffStudent(req, req.params.id); if (!u) return res.status(404).json({ error: 'Étudiant introuvable.' });
     const g = report.withPeriod(report.grades(db, u.id), req.query.period);
     report.sendPdf(res, [g], `releve-${report.fileSlug(g.student.name)}.pdf`);
   });
@@ -968,7 +972,7 @@ function createApp(opts = {}) {
     })();
     res.json({ ok: true, assignments: ids.length });
   });
-  // Élève : les projets lancés pour sa classe, avec le cahier des charges.
+  // Étudiant : les projets lancés pour sa classe, avec le cahier des charges.
   app.get('/api/projects/mine', auth(['student']), gate, (req, res) => {
     const u = db.prepare('SELECT class_id FROM users WHERE id=?').get(req.user.id);
     const runs = u?.class_id ? db.prepare('SELECT * FROM project_runs WHERE class_id=? ORDER BY id DESC').all(u.class_id) : [];
@@ -983,8 +987,9 @@ function createApp(opts = {}) {
     if (!(max >= 1 && max <= 100)) return res.status(400).json({ error: 'Barème : de 1 à 100 points.' });
     let ref = null;
     if (kind === 'module') {
-      const m = db.prepare(`SELECT id FROM modules m WHERE id=? AND level=? AND ${VISIBLE_SQL}`).get(Number(b.ref), c.level, req.user.school_id);
-      if (!m) return res.status(400).json({ error: 'Cours inconnu pour le niveau de cette classe.' });
+      const m = db.prepare(`SELECT id,category,programmes,school_id FROM modules m WHERE id=? AND level=? AND ${VISIBLE_SQL}`).get(Number(b.ref), c.level, req.user.school_id);
+      // Le cours doit appartenir à la formation de la classe (filière × spécialité), sinon les étudiants ne le verraient pas.
+      if (!m || (!m.school_id && (!inProg(m.programmes, c.programme) || !inDomain(c.level, m.category, c.specialite)))) return res.status(400).json({ error: 'Ce cours ne fait pas partie de la formation de cette classe.' });
       if (report.hiddenFor(db, c.id).has(m.id)) return res.status(400).json({ error: 'Ce cours est masqué pour cette classe : affichez-le d\'abord.' });
       ref = String(m.id);
     }
@@ -1034,7 +1039,7 @@ function createApp(opts = {}) {
   // Date limite dépassée : plus aucun rendu possible. Tentative unique : une fois rendu, c'est verrouillé.
   const pastDue = a => Date.parse(a.due_at) < Date.now();
   const hasRendu = (aid, uid) => db.prepare('SELECT 1 FROM submissions WHERE assignment_id=? AND user_id=?').get(aid, uid);
-  // Dépôt d'un fichier pour un devoir (PDF, archive, image…). Ne finalise pas le rendu : l'élève valide ensuite.
+  // Dépôt d'un fichier pour un devoir (PDF, archive, image…). Ne finalise pas le rendu : l'étudiant valide ensuite.
   app.post('/api/assignments/:id/upload', auth(['student']), gate, express.raw({ type: () => true, limit: UPLOAD_MAX }), (req, res) => {
     const a = myAssignment(req, req.params.id); if (!a) return res.status(404).json({ error: 'Devoir introuvable.' });
     if (pastDue(a)) return res.status(403).json({ error: 'La date limite est dépassée : tu ne peux plus rendre ce devoir.' });
@@ -1050,7 +1055,7 @@ function createApp(opts = {}) {
     if (magic && buf.subarray(0, magic.length).toString('latin1') !== magic) return res.status(400).json({ error: `Ce fichier ne semble pas être un ${ext.toUpperCase()} valide.` });
     const used = db.prepare("SELECT COALESCE(SUM(size),0) n FROM files WHERE school_id=?").get(req.user.school_id).n;
     if (used + buf.length > quotaOf(req.user.school_id)) return res.status(413).json({ error: `Espace de stockage de l'établissement plein.` });
-    // Nettoie un éventuel fichier déposé mais non encore validé par cet élève pour ce devoir.
+    // Nettoie un éventuel fichier déposé mais non encore validé par cet étudiant pour ce devoir.
     for (const old of db.prepare("SELECT id,storage FROM files WHERE author_id=? AND kind='submission' AND id NOT IN (SELECT file_id FROM submissions WHERE file_id IS NOT NULL)").all(req.user.id)) {
       try { fs.unlinkSync(path.join(uploadDir, old.storage)); } catch {}
       db.prepare('DELETE FROM files WHERE id=?').run(old.id);
@@ -1078,7 +1083,7 @@ function createApp(opts = {}) {
     db.prepare('INSERT INTO submissions (assignment_id,user_id,text,file_id,submitted_at) VALUES (?,?,?,?,?)').run(a.id, req.user.id, t, fileId, new Date().toISOString());
     res.json({ ok: true, ...report.assignmentStatus(db, a, req.user.id) });
   });
-  // Téléchargement du fichier rendu : par l'élève auteur, ou par un enseignant de la classe.
+  // Téléchargement du fichier rendu : par l'étudiant auteur, ou par un enseignant de la classe.
   app.get('/api/assignments/:id/file/:studentId', auth(), gate, (req, res) => {
     const a = req.user.role === 'student' ? myAssignment(req, req.params.id) : staffAssignment(req, req.params.id);
     if (!a) return res.status(404).json({ error: 'Devoir introuvable.' });
@@ -1096,7 +1101,7 @@ function createApp(opts = {}) {
   app.post('/api/assignments/:id/grade', auth(['admin', 'teacher']), gate, (req, res) => {
     const a = staffAssignment(req, req.params.id); if (!a) return res.status(404).json({ error: 'Devoir introuvable.' });
     const u = db.prepare("SELECT id FROM users WHERE id=? AND class_id=? AND role='student'").get(Number(req.body?.student_id), a.class_id);
-    if (!u) return res.status(404).json({ error: 'Élève introuvable dans cette classe.' });
+    if (!u) return res.status(404).json({ error: 'Étudiant introuvable dans cette classe.' });
     const max = a.max_score || 20, score = Number(String(req.body?.score ?? '').replace(',', '.'));
     if (req.body?.score === '' || req.body?.score == null || isNaN(score) || score < 0 || score > max) return res.status(400).json({ error: `Note entre 0 et ${max}.` });
     db.prepare(`INSERT INTO assignment_grades (assignment_id,user_id,score,feedback,grader_id,graded_at) VALUES (?,?,?,?,?,?)
@@ -1105,7 +1110,7 @@ function createApp(opts = {}) {
     report.recordHistory(db, u.id);
     res.json({ ok: true, grade: report.assignmentGrade(db, a, u.id) });
   });
-  // Rouvrir : retire la note, l'élève peut de nouveau modifier sa réponse.
+  // Rouvrir : retire la note, l'étudiant peut de nouveau modifier sa réponse.
   app.delete('/api/assignments/:id/grade/:studentId', auth(['admin', 'teacher']), gate, (req, res) => {
     const a = staffAssignment(req, req.params.id); if (!a) return res.status(404).json({ error: 'Devoir introuvable.' });
     const r = db.prepare('DELETE FROM assignment_grades WHERE assignment_id=? AND user_id=?').run(a.id, Number(req.params.studentId));
@@ -1116,11 +1121,11 @@ function createApp(opts = {}) {
 
   /* ───── Rendus à corriger ─────
      Une seule boîte de réception pour l'enseignant : comptes rendus PDF des TP et devoirs rendus (fichier ou texte)
-     de ses classes, avec l'identité complète de l'élève, le jour et l'heure exacts du dépôt et l'écart à la date limite.
-     Clé d'un rendu : « lab:<id du TP>:<id élève> » ou « hw:<id du devoir>:<id élève> ». */
+     de ses classes, avec l'identité complète de l'étudiant, le jour et l'heure exacts du dépôt et l'écart à la date limite.
+     Clé d'un rendu : « lab:<id du TP>:<id étudiant> » ou « hw:<id du devoir>:<id étudiant> ». */
   const staffClassIds = req => db.prepare(`SELECT c.id FROM classes c WHERE c.school_id=? AND (?='admin' OR ${TEACHES('c')})`).all(req.user.school_id, req.user.role, req.user.id).map(c => c.id);
   const words = s => classOrder.plain(s).replace(/[^a-z0-9]+/g, ' ').split(' ').filter(w => w.length >= 3);
-  // Le nom du fichier désigne-t-il un autre élève de la classe ? (ex. « TP-nmap-Kone-Paul.pdf » déposé par Awa Traoré)
+  // Le nom du fichier désigne-t-il un autre étudiant de la classe ? (ex. « TP-nmap-Kone-Paul.pdf » déposé par Awa Traoré)
   function nameClash(fileName, own, mates) {
     const fw = new Set(words(String(fileName).replace(/\.[a-z0-9]+$/i, ''))); if (!fw.size) return null;
     const ownW = words(own); if (ownW.some(w => fw.has(w))) return null;
@@ -1234,7 +1239,7 @@ function createApp(opts = {}) {
   });
 
   /* ───── Carnet de notes : saisie manuelle par l'enseignant ─────
-     Pour une classe et une évaluation (devoir ou TP), l'enseignant saisit ou corrige la note de chaque élève,
+     Pour une classe et une évaluation (devoir ou TP), l'enseignant saisit ou corrige la note de chaque étudiant,
      qu'il ait rendu son travail en ligne ou non (copie papier, oral…). La note part directement au bulletin. */
   const evalOf = (req, c, ev) => {
     const m = /^(hw|lab):(.{1,80})$/.exec(String(ev || '')); if (!m) return null;
@@ -1270,7 +1275,7 @@ function createApp(opts = {}) {
     const c = staffClass(req, req.body?.class_id); if (!c) return res.status(404).json({ error: 'Classe introuvable.' });
     const e = evalOf(req, c, req.body?.eval); if (!e) return res.status(404).json({ error: 'Évaluation introuvable pour cette classe.' });
     const u = db.prepare("SELECT id FROM users WHERE id=? AND class_id=? AND role='student'").get(Number(req.body?.student_id), c.id);
-    if (!u) return res.status(404).json({ error: 'Élève introuvable dans cette classe.' });
+    if (!u) return res.status(404).json({ error: 'Étudiant introuvable dans cette classe.' });
     const raw = req.body?.score, clear = raw === '' || raw == null;
     const score = Number(String(raw ?? '').replace(',', '.').trim());
     if (!clear && (isNaN(score) || score < 0 || score > e.max)) return res.status(400).json({ error: `Note entre 0 et ${String(e.max).replace('.', ',')}.` });
@@ -1292,7 +1297,7 @@ function createApp(opts = {}) {
   const schoolPeriods = req => report.periodsFor(db.prepare('SELECT type, period_scheme FROM schools WHERE id=?').get(req.user.school_id));
   app.get('/api/reports/periods', auth(), gate, (req, res) => res.json({ periods: schoolPeriods(req) }));
   app.post('/api/reports', auth(['admin', 'teacher']), gate, (req, res) => {
-    const b = req.body || {}, u = staffStudent(req, b.student_id); if (!u) return res.status(404).json({ error: 'Élève introuvable.' });
+    const b = req.body || {}, u = staffStudent(req, b.student_id); if (!u) return res.status(404).json({ error: 'Étudiant introuvable.' });
     const period = String(b.period || ''); if (!schoolPeriods(req).includes(period)) return res.status(400).json({ error: 'Période inconnue.' });
     const t = text(b.comment ?? b.text, 1500);
     if (!t) db.prepare('DELETE FROM report_comments WHERE user_id=? AND period=?').run(u.id, period);
@@ -1301,7 +1306,7 @@ function createApp(opts = {}) {
     res.json({ ok: true });
   });
   app.get('/api/reports/student/:id', auth(['admin', 'teacher']), gate, (req, res) => {
-    const u = staffStudent(req, req.params.id); if (!u) return res.status(404).json({ error: 'Élève introuvable.' });
+    const u = staffStudent(req, req.params.id); if (!u) return res.status(404).json({ error: 'Étudiant introuvable.' });
     res.json(report.grades(db, u.id));
   });
   app.get('/api/reports/me', auth(['student']), gate, (req, res) => res.json(report.grades(db, req.user.id)));
@@ -1355,12 +1360,12 @@ function createApp(opts = {}) {
     }));
   });
   const ownerSchool = req => { const s = billing.getSchool(Number(req.params.id)); return s && s.status !== 'deleted' ? s : null; };
-  // Prolonger (ou rouvrir) l'essai gratuit, et/ou changer le nombre d'élèves autorisés pendant l'essai.
+  // Prolonger (ou rouvrir) l'essai gratuit, et/ou changer le nombre d'étudiants autorisés pendant l'essai.
   app.post('/api/owner/schools/:id/trial', owner, (req, res) => {
     const s = ownerSchool(req); if (!s) return res.status(404).json({ error: 'Établissement introuvable.' });
     const days = Math.round(Number(req.body?.days) || 0), lim = req.body?.limit === '' || req.body?.limit == null ? undefined : Math.round(Number(req.body.limit));
     if (days < 0 || days > 365) return res.status(400).json({ error: 'Durée : de 0 à 365 jours.' });
-    if (lim !== undefined && (!(lim >= 1) || lim > 100000)) return res.status(400).json({ error: 'Limite d\'élèves invalide.' });
+    if (lim !== undefined && (!(lim >= 1) || lim > 100000)) return res.status(400).json({ error: 'Limite d\'étudiants invalide.' });
     if (!days && lim === undefined) return res.status(400).json({ error: 'Rien à modifier.' });
     if (s.status !== 'trial' && days) {
       const a = billing.summary(s);
@@ -1445,7 +1450,7 @@ function createApp(opts = {}) {
       .run(req.user.school_id, req.user.id, name, buf.length, crypto.createHash('sha256').update(buf).digest('hex'), `${req.user.school_id}/${stored}`, new Date().toISOString()).lastInsertRowid);
     res.json({ id, name, size: buf.length });
   });
-  // Lecture : le personnel de l'établissement, ou un élève qui a accès à un cours contenant ce fichier.
+  // Lecture : le personnel de l'établissement, ou un étudiant qui a accès à un cours contenant ce fichier.
   app.get('/api/files/:id', auth(), gate, (req, res) => {
     const f = fileRow(req, req.params.id); if (!f) return res.status(404).json({ error: 'Fichier introuvable.' });
     if (req.user.role === 'student') {
@@ -1498,7 +1503,7 @@ function createApp(opts = {}) {
     }
     return { title, summary, category, duration, pages, questions, published: b.published ? 1 : 0 };
   }
-  // Fichiers utilisés par le cours (pour les droits de lecture des élèves).
+  // Fichiers utilisés par le cours (pour les droits de lecture des étudiants).
   const linkFiles = (id, pages) => {
     db.prepare('DELETE FROM course_files WHERE module_id=?').run(id);
     const ins = db.prepare('INSERT OR IGNORE INTO course_files (module_id,file_id) VALUES (?,?)');

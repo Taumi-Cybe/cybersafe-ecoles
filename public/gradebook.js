@@ -1,4 +1,4 @@
-// Carnet de notes de l'enseignant : pour une classe et une évaluation (devoir ou TP), une ligne par élève
+// Carnet de notes de l'enseignant : pour une classe et une évaluation (devoir ou TP), une ligne par étudiant
 // où l'on saisit ou corrige la note et le commentaire. Enregistrement automatique ; la note part au bulletin.
 (function () {
   const fmt = n => n == null ? '' : String(n).replace('.', ',');
@@ -13,7 +13,7 @@
     const hw = book.evaluations.filter(e => e.type === 'hw'), tpA = book.evaluations.filter(e => e.type === 'lab' && e.assigned), tpF = book.evaluations.filter(e => e.type === 'lab' && !e.assigned);
     if (!book.evaluations.some(e => e.key === sel.ev)) sel.ev = (hw[0] || tpA[0] || tpF[0] || {}).key || '';
     const opt = e => `<option value="${esc(e.key)}" ${e.key === sel.ev ? 'selected' : ''}>${esc(e.title)}${e.due_at ? ' · ' + new Date(e.due_at).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }) : ''}</option>`;
-    el.innerHTML = `<div class="gb-head"><div><h2>Carnet de notes</h2><p class="mute">Saisissez ou modifiez la note de chaque élève, même pour un travail rendu sur papier ou à l'oral. Chaque note est enregistrée dès que vous quittez la case et compte aussitôt dans le bulletin.</p></div></div>
+    el.innerHTML = `<div class="gb-head"><div><h2>Carnet de notes</h2><p class="mute">Saisissez ou modifiez la note de chaque étudiant, même pour un travail rendu sur papier ou à l'oral. Chaque note est enregistrée dès que vous quittez la case et compte aussitôt dans le bulletin.</p></div></div>
       <div class="gb-pick">
         <div class="field"><label for="gbc">Classe</label><select id="gbc">${classes.map(c => `<option value="${c.id}" ${String(c.id) === sel.cls ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div>
         <div class="field"><label for="gbe">Évaluation</label><select id="gbe">
@@ -30,10 +30,10 @@
     if (!sel.ev) { box.innerHTML = '<div class="empty">Aucune évaluation pour cette classe : créez un devoir dans l\'onglet Devoirs.</div>'; return; }
     box.innerHTML = '<div class="loading"></div>';
     const s = await api(`/api/gradebook/sheet?class_id=${sel.cls}&eval=${encodeURIComponent(sel.ev)}`);
-    if (!s.students.length) { box.innerHTML = '<div class="empty">Aucun élève dans cette classe.</div>'; return; }
+    if (!s.students.length) { box.innerHTML = '<div class="empty">Aucun étudiant dans cette classe.</div>'; return; }
     const avg = () => { const v = s.students.map(x => x.grade && x.grade.score).filter(x => x != null); return v.length ? Math.round(10 * v.reduce((a, b) => a + b, 0) / v.length) / 10 : null; };
-    const foot = () => { const n = s.students.filter(x => x.grade).length, a = avg(); return `${n} / ${s.students.length} élèves notés${a != null ? ` · moyenne de la classe : <b>${fmt(a)} / ${fmt(s.max_score)}</b>` : ''}`; };
-    box.innerHTML = `<div class="tbl-wrap"><table class="tbl gb-tbl"><thead><tr><th>Élève</th><th>Rendu en ligne</th>${s.type === 'lab' ? '<th>Questions</th>' : ''}<th>Note / ${fmt(s.max_score)}</th><th>Commentaire</th><th><span class="sr-only">État</span></th></tr></thead><tbody>
+    const foot = () => { const n = s.students.filter(x => x.grade).length, a = avg(); return `${n} / ${s.students.length} étudiants notés${a != null ? ` · moyenne de la classe : <b>${fmt(a)} / ${fmt(s.max_score)}</b>` : ''}`; };
+    box.innerHTML = `<div class="tbl-wrap"><table class="tbl gb-tbl"><thead><tr><th>Étudiant</th><th>Rendu en ligne</th>${s.type === 'lab' ? '<th>Questions</th>' : ''}<th>Note / ${fmt(s.max_score)}</th><th>Commentaire</th><th><span class="sr-only">État</span></th></tr></thead><tbody>
       ${s.students.map((u, i) => `<tr data-i="${i}"><td><b>${esc(u.name)}</b><br><code class="mute">${esc(u.login)}</code></td>
         <td>${u.submitted ? `<span class="gb-sub">${when(u.submitted.at)}</span>${u.submitted.file && u.key ? ` <a class="mini-btn" href="/api/rendus/file?inline=1&key=${encodeURIComponent(u.key)}" target="_blank" rel="noopener">${icon('file-text', 13, 2)} Voir</a>` : ''}` : '<span class="mute">Rien en ligne</span>'}</td>
         ${s.type === 'lab' ? `<td>${u.auto ? `${u.auto.score} / ${u.auto.total}` : '<span class="mute">–</span>'}</td>` : ''}
@@ -57,7 +57,7 @@
         } catch (x) { if (!x.handled) { note.classList.add('bad'); st.innerHTML = `<span class="gb-err">${esc(x.message)}</span>`; } }
       };
       note.addEventListener('change', save); fb.addEventListener('change', save);
-      // Entrée : enregistre et passe à l'élève suivant (saisie rapide au clavier)
+      // Entrée : enregistre et passe à l'étudiant suivant (saisie rapide au clavier)
       note.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); save(); const nx = tr.nextElementSibling; if (nx) nx.querySelector('.gb-note').focus(); } });
     });
   }

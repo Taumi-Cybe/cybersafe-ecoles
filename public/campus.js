@@ -1,9 +1,9 @@
-// Espace élève / étudiant : accueil, cours, devoirs, notes, défis et documentation.
+// Espace étudiant / étudiant : accueil, cours, devoirs, notes, défis et documentation.
 (function () {
   const U = () => Student.ui;
   const $ = s => app.querySelector(s), $$ = s => [...app.querySelectorAll(s)];
-  // Espace élève volontairement court : apprendre (Cours, TP), rendre (Devoirs), suivre ses notes (Bulletin), s'entraîner (Défis).
-  // Messages : fil de la classe et conversations privées (élève ↔ enseignants, direction ; entre étudiants dans le supérieur).
+  // Espace étudiant volontairement court : apprendre (Cours, TP), rendre (Devoirs), suivre ses notes (Bulletin), s'entraîner (Défis).
+  // Messages : fil de la classe et conversations privées (étudiant ↔ enseignants, direction ; entre étudiants dans le supérieur).
   const TABS = [['home', 'Accueil', 'house'], ['courses', 'Cours', 'graduation-cap'], ['labs', 'TP', 'flask-conical'], ['homework', 'Devoirs', 'clock'], ['grades', 'Bulletin', 'chart-column'], ['play', 'Défis', 'flag'], ['messages', 'Messages', 'message-circle']];
   const DAY = 864e5;
   const fmtNote = n => n == null ? '–' : String(n).replace('.', ',');
@@ -23,17 +23,17 @@
     if (want) tab = want;
     U().stopSpeak(); document.getElementById('confetti')?.remove(); scrollTo(0, 0);
     mods = await api('/api/modules'); U().setMods(mods);
-    U().setLevel(mods[0]?.level || 'lycee');
+    U().setLevel(mods[0]?.level || 'superieur');
     const level = mods[0]?.level, first = (me.name || '').split(' ')[0];
     app.innerHTML = `<div class="campus"><div class="container"><div class="cp-head"><div><span class="tag">${U().LVN[level] || 'Sans classe'}</span>${me.parcours && me.parcours.label ? ` <span class="tag parcours-tag">${icon('compass', 13, 2)} Parcours ${esc(me.parcours.label)}</span>` : ''}<h1>Bonjour ${esc(first)}</h1></div></div>
-      <nav class="ctabs" role="tablist" aria-label="Espace élève">${TABS.filter(([k]) => mods.length || k === 'home' || k === 'messages').map(([k, v, ic]) => `<button role="tab" data-tab="${k}" aria-selected="${k === tab}"${k === 'messages' ? ' data-chat-tab' : ''}>${icon(ic, 17, 2)}<span>${v}</span></button>`).join('')}</nav>
+      <nav class="ctabs" role="tablist" aria-label="Espace étudiant">${TABS.filter(([k]) => mods.length || k === 'home' || k === 'messages').map(([k, v, ic]) => `<button role="tab" data-tab="${k}" aria-selected="${k === tab}"${k === 'messages' ? ' data-chat-tab' : ''}>${icon(ic, 17, 2)}<span>${v}</span></button>`).join('')}</nav>
       <div id="cpane" class="cpane"></div></div></div>`;
     $$('.ctabs button').forEach(b => b.onclick = () => { tab = b.dataset.tab; if (tab === 'courses') openGroup = null; $$('.ctabs button').forEach(x => x.setAttribute('aria-selected', x === b)); show(); });
     Chat.badge();
     show();
   }
   // Compte sans cours : pas encore de classe, ou classe du supérieur sans formation. On explique quoi faire,
-  // et l'élève peut écrire directement à son établissement depuis Messages.
+  // et l'étudiant peut écrire directement à son établissement depuis Messages.
   function noCourses(pane) {
     const noSpec = me.school_type === 'superieur' && me.class_id && !(me.parcours && me.parcours.specialite);
     pane.innerHTML = `<div class="card gate nocls"><span class="gate-ic">${icon(noSpec ? 'compass' : 'users', 26, 2)}</span>
@@ -55,7 +55,7 @@
     const [hw, sum, g] = await Promise.all([api('/api/assignments'), api('/api/summary'), api('/api/reports/me')]);
     const pending = hw.filter(a => !a.done).sort((a, b) => a.due_at.localeCompare(b.due_at));
     const next = mods.find(m => !m.progress);
-    const lv = mods[0] ? mods[0].level : 'lycee';
+    const lv = mods[0] ? mods[0].level : 'superieur';
     pane.innerHTML = `<div class="tiles">
         <div class="tile" style="${hueStyle('m1')}"><span><i class="t-ic">${icon('graduation-cap', 16, 2)}</i>Cours terminés</span><b>${g.progress.done}<small> / ${g.progress.total}</small></b><div class="meter"><i style="width:${100 * g.progress.done / Math.max(1, g.progress.total)}%"></i></div></div>
         <div class="tile" style="${hueStyle('m3')}"><span><i class="t-ic">${icon('trending-up', 16, 2)}</i>Moyenne générale</span><b>${fmtNote(g.averages.general)}${g.averages.general == null ? '' : '<small> / 20</small>'}</b></div>
@@ -89,7 +89,7 @@
       <circle cx="${size / 2}" cy="${size / 2}" r="${r}" class="ring-fg" stroke-dasharray="${c.toFixed(1)}" stroke-dashoffset="${(c * (1 - p)).toFixed(1)}" transform="rotate(-90 ${size / 2} ${size / 2})"/></svg>`;
   }
   function moduleList() {   // [{ name, icon, desc, courses, done, minutes, num }]
-    const level = mods[0] ? mods[0].level : 'lycee', by = new Map();
+    const level = mods[0] ? mods[0].level : 'superieur', by = new Map();
     mods.forEach(m => { const g = groupOf(level, m.category); if (!by.has(g)) by.set(g, []); by.get(g).push(m); });
     const meta = MODULES[level] || [], order = meta.map(x => x[0]);
     const names = [...by.keys()].sort((a, b) => (order.indexOf(a) + 1 || 99) - (order.indexOf(b) + 1 || 99));
