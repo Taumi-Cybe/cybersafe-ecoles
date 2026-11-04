@@ -1102,8 +1102,10 @@ function createApp(opts = {}) {
   /* ───── Devoirs ───── */
   const KINDS = ['module', 'exam', 'ctf', 'lab', 'text', 'file'];
   const assignmentOut = a => ({ id: a.id, class_id: a.class_id, class_name: a.class_name, title: a.title, instructions: a.instructions || '', kind: a.kind, ref: a.ref, due_at: a.due_at, created_at: a.created_at,
-    max_score: a.max_score || 20,
+    max_score: a.max_score || 20, subject: subjectOf(a),
     ref_title: a.kind === 'module' ? (db.prepare('SELECT title FROM modules WHERE id=?').get(Number(a.ref))?.title || '') : a.kind === 'ctf' ? (ctf.byId.get(a.ref)?.title || '') : a.kind === 'lab' ? (labs.byId.get(a.ref)?.title || '') : '' });
+  // Sujet PDF joint par l'enseignant (énoncé, document à analyser…).
+  const subjectOf = a => { if (!a.file_id) return null; const f = db.prepare('SELECT name,size FROM files WHERE id=?').get(a.file_id); return f ? { name: f.name, size: f.size } : null; };
   const answerOf = (a, uid) => ['text', 'file'].includes(a.kind) ? (db.prepare('SELECT text FROM submissions WHERE assignment_id=? AND user_id=?').get(a.id, uid)?.text || '') : undefined;
   const renduFile = (a, uid) => a.kind === 'lab' ? (db.prepare('SELECT f.name,f.size FROM lab_reports r JOIN files f ON f.id=r.file_id WHERE r.user_id=? AND r.lab_id=?').get(uid, a.ref) || null)
     : (db.prepare('SELECT f.name,f.size FROM submissions s JOIN files f ON f.id=s.file_id WHERE s.assignment_id=? AND s.user_id=?').get(a.id, uid) || null);
@@ -1210,6 +1212,7 @@ function createApp(opts = {}) {
     const a = staffAssignment(req, req.params.id); if (!a) return res.status(404).json({ error: 'Devoir introuvable.' });
     const affected = db.prepare('SELECT user_id FROM assignment_grades WHERE assignment_id=?').all(a.id).map(r => r.user_id);
     db.transaction(() => {
+      dropSubject(a);
       rmRenduFiles('assignment_id=?', a.id);
       db.prepare('DELETE FROM submissions WHERE assignment_id=?').run(a.id);
       db.prepare('DELETE FROM assignment_grades WHERE assignment_id=?').run(a.id);
@@ -1217,6 +1220,51 @@ function createApp(opts = {}) {
     })();
     affected.forEach(uid => report.recordHistory(db, uid));
     res.json({ ok: true });
+  });
+  // Sujet du devoir : un PDF préparé par l'enseignant (10 Mo max par défaut), chiffré sur le disque, lisible par la classe.
+  const dropSubject = a => {
+    if (!a.file_id) return;
+    const f = db.prepare('SELECT storage FROM files WHERE id=?').get(a.file_id);
+    db.prepare('UPDATE assignments SET file_id=NULL WHERE id=?').run(a.id);
+    if (f) { try { fs.unlinkSync(path.join(uploadDir, f.storage)); } catch {} db.prepare('DELETE FROM files WHERE id=?').run(a.file_id); }
+  };
+  app.post('/api/assignments/:id/subject', auth(['admin', 'teacher']), gate, express.raw({ type: () => true, limit: UPLOAD_MAX }), (req, res) => {
+    const a = staffAssignment(req, req.params.id); if (!a) return res.status(404).json({ error: 'Devoir introuvable.' });
+    const buf = req.body;
+    if (!Buffer.isBuffer(buf) || !buf.length) return res.status(400).json({ error: 'Choisissez un fichier PDF.' });
+    if (buf.subarray(0, 5).toString('latin1') !== '%PDF-') return res.status(415).json({ error: 'Le sujet doit être un fichier PDF.' });
+    let name = 'sujet.pdf'; try { name = decodeURIComponent(String(req.get('x-file-name') || name)); } catch {}
+    name = name.replace(/[\u0000-\u001f\\/:*?"<>|]+/g, ' ').trim().slice(0, 150) || 'sujet.pdf';
+    if (!/\.pdf$/i.test(name)) name += '.pdf';
+    const used = db.prepare('SELECT COALESCE(SUM(size),0) n FROM files WHERE school_id=?').get(req.user.school_id).n;
+    if (used + buf.length > quotaOf(req.user.school_id)) return res.status(413).json({ error: 'Espace de stockage de l\'établissement plein.' });
+    const stored = `${req.user.school_id}/sujets/${crypto.randomBytes(16).toString('hex')}.pdf`;
+    fs.mkdirSync(path.join(uploadDir, String(req.user.school_id), 'sujets'), { recursive: true });
+    fs.writeFileSync(path.join(uploadDir, stored), vault.seal(buf), { mode: 0o600 });
+    db.transaction(() => {
+      dropSubject(a);
+      const fid = Number(db.prepare("INSERT INTO files (school_id,author_id,name,size,sha256,storage,kind,created_at) VALUES (?,?,?,?,?,?,'subject',?)")
+        .run(req.user.school_id, req.user.id, name, buf.length, crypto.createHash('sha256').update(buf).digest('hex'), stored, new Date().toISOString()).lastInsertRowid);
+      db.prepare('UPDATE assignments SET file_id=? WHERE id=?').run(fid, a.id);
+    })();
+    res.json({ ok: true, subject: { name, size: buf.length } });
+  });
+  app.delete('/api/assignments/:id/subject', auth(['admin', 'teacher']), gate, (req, res) => {
+    const a = staffAssignment(req, req.params.id); if (!a) return res.status(404).json({ error: 'Devoir introuvable.' });
+    dropSubject(a); res.json({ ok: true });
+  });
+  // Lecture du sujet : étudiants de la classe, enseignants de la classe, direction. ?inline=1 pour l'aperçu intégré.
+  app.get('/api/assignments/:id/subject', auth(), gate, (req, res) => {
+    const a = req.user.role === 'student' ? myAssignment(req, req.params.id) : staffAssignment(req, req.params.id);
+    if (!a || !a.file_id) return res.status(404).json({ error: 'Aucun sujet joint.' });
+    const f = db.prepare('SELECT * FROM files WHERE id=? AND school_id=?').get(a.file_id, req.user.school_id);
+    const abs = f && path.join(uploadDir, f.storage);
+    if (!f || !abs.startsWith(path.resolve(uploadDir) + path.sep) || !fs.existsSync(abs)) return res.status(404).json({ error: 'Fichier introuvable.' });
+    const inline = req.query.inline === '1';
+    res.set({ 'Content-Type': 'application/pdf', 'Cache-Control': 'private, max-age=60', 'X-Content-Type-Options': 'nosniff',
+      'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename="${f.name.replace(/[^\x20-\x7e]/g, '_').replace(/"/g, '')}"; filename*=UTF-8''${encodeURIComponent(f.name)}`,
+      ...(inline ? { 'X-Frame-Options': 'SAMEORIGIN', 'Content-Security-Policy': "frame-ancestors 'self'" } : {}) });
+    res.end(vault.open(fs.readFileSync(abs)));
   });
   // Date limite dépassée : plus aucun rendu possible. Tentative unique : une fois rendu, c'est verrouillé.
   const pastDue = a => Date.parse(a.due_at) < Date.now();

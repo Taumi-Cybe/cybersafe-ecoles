@@ -41,6 +41,11 @@
     };
     await draw();
   }
+  // Sujet PDF préparé par l'enseignant, joint à un devoir (remplace le précédent).
+  async function uploadSubject(id, file) {
+    const r = await fetch(`/api/assignments/${id}/subject`, { method: 'POST', headers: { 'Content-Type': 'application/pdf', 'X-File-Name': encodeURIComponent(file.name) }, body: file });
+    const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || 'Envoi du PDF impossible.'); return d;
+  }
   async function homeworkPane(pane) {
     const [classes, list] = await Promise.all([api('/api/classes'), api('/api/assignments')]);
     if (!classes.length) { pane.innerHTML = NO_CLASS(); return; }
@@ -51,15 +56,17 @@
         <div class="field" id="hrefw"><label for="hr" id="hrl">Activité</label><select id="hr" name="ref"></select></div><div id="hmis" class="mis-card" hidden></div>
         ${UI().field('ht', 'Titre', 'name="title" required maxlength="120"')}
         <div class="field"><label for="hi">Consignes <span class="mute">(facultatif)</span></label><textarea id="hi" name="instructions" rows="3" maxlength="4000" placeholder="Ex : Terminez le cours et notez deux réflexes à adopter."></textarea></div>
+        <div class="field"><label for="hpdf">Sujet en PDF <span class="mute">(facultatif : votre énoncé, un document à analyser…)</span></label><input id="hpdf" type="file" accept="application/pdf,.pdf"></div>
         <div class="grid2 tight"><div class="field"><label for="hd">Date limite</label><input id="hd" name="due_at" type="datetime-local" required value="${localInput(due)}"></div>
         <div class="field"><label for="hm">Noté sur</label><input id="hm" name="max_score" type="number" min="1" max="100" step="1" value="20"></div></div>
         <div class="err" id="herr" role="alert"></div><button class="btn">Donner le devoir</button></form>
       <section class="card"><h2>Devoirs donnés</h2>${list.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Devoir</th><th>Classe</th><th>Date limite</th><th>Rendus</th><th>Notés</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>
-        ${list.map(a => `<tr><td><b>${esc(a.title)}</b><br><small class="mute">${KIND[a.kind]}${a.ref_title ? ' · ' + esc(a.ref_title) : ''}</small></td><td>${esc(a.class_name)}</td>
+        ${list.map(a => `<tr><td><b>${esc(a.title)}</b><br><small class="mute">${KIND[a.kind]}${a.ref_title ? ' · ' + esc(a.ref_title) : ''}</small>
+          ${a.subject ? `<br><a class="subj-link" href="/api/assignments/${a.id}/subject?inline=1" target="_blank" rel="noopener">${icon('paperclip', 13, 2)} ${esc(a.subject.name)}</a>` : ''}</td><td>${esc(a.class_name)}</td>
           <td class="nowrap">${dt(a.due_at)}${Date.parse(a.due_at) < Date.now() ? ' <span class="badge">Échu</span>' : ''}</td>
           <td><div class="prog-cell"><div class="meter"><i style="width:${a.students ? 100 * a.done / a.students : 0}%"></i></div><span>${a.done}/${a.students}</span></div>${a.late ? `<small class="late-t">${a.late} en retard</small>` : ''}</td>
           <td>${a.graded}/${a.students}<br><small class="mute">sur ${f20(a.max_score)}</small></td>
-          <td class="right nowrap"><button class="btn secondary sm" data-see="${a.id}">Corriger</button> <button class="btn secondary sm" data-del="${a.id}" aria-label="Supprimer ${esc(a.title)}">${icon('trash-2', 15)}</button></td></tr>`).join('')}</tbody></table></div>`
+          <td class="right nowrap"><button class="btn secondary sm" data-see="${a.id}">Corriger</button> <label class="btn secondary sm" title="${a.subject ? 'Remplacer le sujet PDF' : 'Joindre un sujet PDF'}">${icon('paperclip', 15)}<span class="sr-only">${a.subject ? 'Remplacer le sujet PDF' : 'Joindre un sujet PDF'} de ${esc(a.title)}</span><input type="file" accept="application/pdf,.pdf" data-subj="${a.id}" hidden></label> <button class="btn secondary sm" data-del="${a.id}" aria-label="Supprimer ${esc(a.title)}">${icon('trash-2', 15)}</button></td></tr>`).join('')}</tbody></table></div>`
         : '<div class="empty">Aucun devoir pour le moment.</div>'}</section>`;
     projectsBox(pane.querySelector('#pjs'), classes, () => homeworkPane(pane));
     const f = pane.querySelector('#hf'), hc = f.querySelector('#hc'), hk = f.querySelector('#hk'), hr = f.querySelector('#hr'), ht = f.querySelector('#ht');
@@ -97,10 +104,21 @@
       const d = Object.fromEntries(new FormData(f)); d.due_at = new Date(d.due_at).toISOString();
       if (hk.value === 'mission') { if (!hr.value) { pane.querySelector('#herr').textContent = 'Aucune mission disponible pour cette classe.'; return; } d.kind = 'file'; }
       if (!(hk.value === 'module' || hk.value === 'ctf' || hk.value === 'lab')) delete d.ref;
-      try { await api('/api/assignments', 'POST', d); UI().toast('Devoir donné à la classe.'); homeworkPane(pane); }
+      const pdf = f.querySelector('#hpdf').files[0];
+      if (pdf && !/\.pdf$/i.test(pdf.name)) { pane.querySelector('#herr').textContent = 'Le sujet doit être un fichier PDF.'; return; }
+      try {
+        const r = await api('/api/assignments', 'POST', d);
+        if (pdf) { try { await uploadSubject(r.id, pdf); } catch (x) { UI().toast('Devoir créé, mais le PDF n\'a pas pu être joint : ' + x.message); homeworkPane(pane); return; } }
+        UI().toast(pdf ? 'Devoir et sujet PDF envoyés à la classe.' : 'Devoir donné à la classe.'); homeworkPane(pane);
+      }
       catch (x) { if (!x.handled) pane.querySelector('#herr').textContent = x.message; }
     };
     pane.querySelectorAll('[data-see]').forEach(b => b.onclick = () => detail(+b.dataset.see, () => homeworkPane(pane)));
+    pane.querySelectorAll('[data-subj]').forEach(inp => inp.onchange = async () => {
+      const file = inp.files[0]; if (!file) return;
+      try { await uploadSubject(+inp.dataset.subj, file); UI().toast('Sujet PDF joint : la classe peut le consulter.'); homeworkPane(pane); }
+      catch (x) { UI().toast(x.message); }
+    });
     pane.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => {
       if (!await UI().confirmBox('Supprimer le devoir', 'Le devoir et les réponses écrites des étudiants seront supprimés.', 'Supprimer')) return;
       await api('/api/assignments/' + b.dataset.del, 'DELETE'); homeworkPane(pane);
@@ -113,6 +131,7 @@
     const render = () => {
       d.innerHTML = `<div class="dlg-in"><h2>${esc(a.title)}</h2>
         <p class="mute">${KIND[a.kind]}${a.ref_title ? ' · ' + esc(a.ref_title) : ''} · ${esc(a.class_name)} · à rendre le ${dt(a.due_at)} · noté sur ${f20(a.max_score)}</p>
+        ${a.subject ? `<p><a class="rendu-file" href="/api/assignments/${a.id}/subject?inline=1" target="_blank" rel="noopener">${icon('paperclip', 16, 2)} Sujet : ${esc(a.subject.name)}</a> <button type="button" class="mini-btn" id="subjdel">Retirer le sujet</button></p>` : ''}
         <div class="grade-list">${a.students.map(s => `<form class="grade-row" data-sid="${s.id}"><div class="gr-h"><b>${esc(s.name)}</b><span class="badge ${STATUS[s.status][1]}">${STATUS[s.status][0]}</span>${s.done_at ? `<small class="mute">${dt(s.done_at)}</small>` : ''}
             ${s.grade ? `<span class="pill good">${f20(s.grade.score)} / ${f20(s.grade.max_score)}</span>` : ''}</div>
           ${s.answer ? `<div class="answer">${esc(s.answer)}</div>` : ''}
@@ -123,6 +142,7 @@
         <p class="note">Une seule tentative : un travail rendu est définitif pour l'étudiant. « Rouvrir » retire seulement la note, pour la corriger à nouveau.</p>
         <div class="dlg-act"><button type="button" class="btn sm" id="gclose">Fermer</button></div></div>`;
       d.querySelector('#gclose').onclick = () => { d.close(); d.remove(); onDone?.(); };
+      d.querySelector('#subjdel')?.addEventListener('click', async () => { await api(`/api/assignments/${a.id}/subject`, 'DELETE'); a.subject = null; render(); UI().toast('Sujet retiré.'); });
       d.querySelectorAll('.grade-row').forEach(f => f.onsubmit = async e => {
         e.preventDefault(); const sid = +f.dataset.sid, err = f.querySelector('.err'); err.textContent = '';
         try {
