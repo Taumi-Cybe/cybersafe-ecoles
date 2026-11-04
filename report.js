@@ -62,7 +62,8 @@ function grades(db, uid) {
   const courses = mods.map(m => ({ id: m.id, title: m.title, category: m.category, score: m.score ?? null, total: m.total ?? null, note: m.total ? on20(m.score, m.total) : null,
     exercises: exr.get(m.id)?.n || 0 }));
   const ex = db.prepare('SELECT best,total,attempts FROM exams WHERE user_id=?').get(uid);
-  const list = ctf.CHALLENGES.filter(c => c.level === u.level), max = list.reduce((a, c) => a + c.points, 0);
+  // CTF : défis de la formation ; note sur 20 rapportée à l'objectif (1 200 pts), plafonnée à 20.
+  const list = u.level ? ctf.forTrack(u.level, u.specialite) : [], max = ctf.goal(list);
   const st = db.prepare('SELECT COUNT(*) n, COALESCE(SUM(points),0) p FROM ctf_state WHERE user_id=? AND solved_at IS NOT NULL').get(uid);
   const tried = db.prepare('SELECT COUNT(*) n FROM ctf_state WHERE user_id=?').get(uid).n;
   // Bulletin par module : les cours sont regroupés dans leurs grands modules ; la note d'un module est la moyenne
@@ -74,7 +75,7 @@ function grades(db, uid) {
       courses: list.map(c => ({ title: c.title, note: c.note, score: c.score, total: c.total })) }));
   const coursesAvg = mean(modules.map(m => m.note));
   const exam = ex ? { best: ex.best, total: ex.total, attempts: ex.attempts, note: on20(ex.best, ex.total) } : null;
-  const ctfRes = { points: st.p, max, solved: st.n, count: list.length, note: (st.n || tried) && max ? on20(st.p, max) : null };
+  const ctfRes = { points: st.p, max, solved: st.n, count: list.length, note: (st.n || tried) && max ? Math.min(20, on20(st.p, max)) : null };
   // Travaux pratiques : la note saisie par l'enseignant (TP donné en devoir ou compte rendu noté) prime sur le score automatique des questions.
   const labList = labs.LABS.filter(l => l.level === u.level);
   const auto = new Map(db.prepare('SELECT lab_id,score,total FROM lab_state WHERE user_id=?').all(uid).map(r => [r.lab_id, r]));
@@ -160,7 +161,7 @@ function page(doc, g) {
   (g.modules || []).forEach(m => row(m.name, 'Module', `${m.done}/${m.total} cours`, m.note));
   y += 4;
   row('Quiz final du niveau', 'Évaluation', g.exam ? `${g.exam.best}/${g.exam.total}` : 'Non passé', g.averages.exam, true);
-  row('Défis CTF', 'Pratique', `${g.ctf.points}/${g.ctf.max} pts`, g.averages.ctf, true);
+  row('Défis CTF', 'Pratique', `${g.ctf.points} pts (objectif ${g.ctf.max})`, g.averages.ctf, true);
   if (g.labs && g.labs.count) row('Travaux pratiques', 'Pratique', `${g.labs.done}/${g.labs.count} TP notés`, g.averages.labs, true);
   if (g.homework.length) row(`Devoirs notés (${g.homework.length})`, 'Travail personnel', '', g.averages.homework, true);
   // Synthèse

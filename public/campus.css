@@ -685,3 +685,8 @@ tr.ans td{padding-top:0}.answer{background:var(--bg);border-radius:8px;padding:1
 .mp-fiche:hover{text-decoration:underline}
 @media (max-width:720px){.mp-fiche{margin-left:54px}}
 .hw-subject{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:6px 0 10px}
+.ctf-filters{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin:4px 0 6px}
+.ctf-catsel select{min-height:42px;border-radius:12px;border:1px solid var(--line);background:var(--surface);padding:0 12px;font:inherit;color:inherit}
+.ctf-lv{display:flex;align-items:baseline;gap:8px;margin:22px 0 10px;font-size:1.02rem}
+.ctf-lv small{font-weight:500;color:var(--mute)}
+@media (max-width:560px){.ctf-filters .seg{width:100%;overflow-x:auto}.ctf-catsel,.ctf-catsel select{width:100%}}
