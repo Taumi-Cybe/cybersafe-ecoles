@@ -382,7 +382,9 @@ test('en-têtes de sécurité, santé, 404 et JSON invalide', async () => {
 test('production : secret obligatoire', () => {
   assert.throws(() => createApp({ env: { NODE_ENV: 'production' }, db: open(':memory:') }), /JWT_SECRET/);
   assert.throws(() => createApp({ env: { NODE_ENV: 'production', JWT_SECRET: 'court' }, db: open(':memory:') }), /JWT_SECRET/);
-  const app = createApp({ env: { NODE_ENV: 'production', JWT_SECRET: 'un-secret-assez-long-1234' }, db: open(':memory:') }); clearInterval(app.locals.sweep);
+  assert.throws(() => createApp({ env: { NODE_ENV: 'production', JWT_SECRET: 'un-secret-assez-long-1234' }, db: open(':memory:') }), /APP_URL/, 'APP_URL obligatoire (liens des e-mails)');
+  assert.throws(() => createApp({ env: { NODE_ENV: 'production', JWT_SECRET: 'un-secret-assez-long-1234', APP_URL: 'http://ecole.test' }, db: open(':memory:') }), /APP_URL/, 'https exigé');
+  const app = createApp({ env: { NODE_ENV: 'production', JWT_SECRET: 'un-secret-assez-long-1234', APP_URL: 'https://ecole.test' }, db: open(':memory:') }); clearInterval(app.locals.sweep);
 });
 
 test('mise à jour des cours sans perdre les résultats, sauvegarde', () => {

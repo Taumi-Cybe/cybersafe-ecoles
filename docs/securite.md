@@ -51,6 +51,34 @@ CyberSafe Écoles traite des données personnelles d'étudiants et d'enseignants
 4. **Notifier** : les établissements concernés sans délai ; l'ARTCI (et l'autorité de l'UE sous 72 h si le RGPD s'applique) ; les personnes concernées si le risque est élevé ; plainte auprès de la PLCC en cas d'attaque.
 5. **Corriger et restaurer** depuis une sauvegarde saine, réinitialiser les mots de passe concernés, imposer la 2FA, documenter l'incident et les mesures prises.
 
-## 5. Signaler une vulnérabilité
+## 5. Tests d'intrusion automatisés
+
+Un banc d'essai rejoue des attaques contre une **copie locale isolée** de l'application (base en mémoire, deux établissements fictifs) : `npm test` exécute les trois premières campagnes à chaque modification, `npm run pentest` les lance toutes, y compris l'essai XSS dans un vrai navigateur.
+
+| Campagne | Ce qui est tenté | Fichier |
+|---|---|---|
+| Contrôle d'accès | 223 accès non autorisés : autre étudiant, autre classe, autre enseignant, autre établissement, rôle inférieur, anonyme, sur devoirs, rendus, notes, bulletins, messages, fichiers, cours, TP, facturation, administration | `test/pentest/access-matrix.js` |
+| Attaques applicatives | injections SQL et JSON, affectation de masse (rôle, abonnement, montant), jetons falsifiés ou expirés, force brute, énumération de comptes, empoisonnement du lien de réinitialisation, jeton propriétaire, webhook non signé, fichiers piégés (polyglotte, SVG, faux PNG, exécutable, injection d'en-tête, fichiers géants), traversée de répertoires, divulgation d'erreurs, fuite des réponses (quiz, examen, CTF, TP), logique métier | `test/pentest/attack-suite.js` |
+| Concurrence et pulvérisation | 20 rendus et 20 drapeaux simultanés, même mot de passe essayé sur tous les comptes | `test/pentest/race-spray.js` |
+| XSS stockée | charges utiles dans les noms, devoirs, messages, appréciations, cours et nom d'établissement, puis parcours de toutes les vues (direction, enseignant, étudiant) dans Chromium | `test/pentest/xss-browser.js` |
+
+**Campagne du 5 novembre 2026 : failles trouvées et corrigées**
+
+1. **Empoisonnement du lien de réinitialisation (élevée)** : sans `APP_URL`, le lien envoyé par e-mail était construit avec l'en-tête Host fourni par le client ; un attaquant pouvait faire envoyer à sa victime un lien pointant vers son propre site et récupérer le jeton. Correction : `APP_URL` (https) obligatoire en production, le serveur refuse de démarrer sans ; en développement seul un hôte local est accepté ; la redirection HTTPS utilise aussi `APP_URL`.
+2. **Force brute du jeton propriétaire (moyenne)** : les essais étaient comptés mais jamais bloqués. Correction : blocage après 10 essais par quart d'heure, comparaison à temps constant sur des empreintes (la longueur du jeton ne fuit plus), alerte dans les journaux.
+3. **Pulvérisation de mots de passe (moyenne)** : un même mot de passe pouvait être essayé sur des centaines de comptes depuis une adresse. Correction : blocage de l'adresse quand un même mot de passe échoue sur 12 comptes existants (les fautes de frappe des élèves derrière la box de l'école ne déclenchent rien).
+4. **Réponses aux exercices en rafale (faible)** : limite de 40 réponses par minute.
+5. **Modification d'un compte sans classe indiquée (faible, intégrité)** : un appel sans `class_id` retirait l'étudiant de sa classe ; il est désormais refusé.
+
+Résultat après correction : 223 accès non autorisés refusés, 55 attaques applicatives bloquées, aucune exécution de script injecté, 0 vulnérabilité connue dans les dépendances (`npm audit`), aucun secret dans l'historique Git.
+
+**Risques résiduels connus**
+
+- **Verrouillage volontaire d'un compte** : 10 mauvais mots de passe bloquent le compte 15 minutes (protection contre la force brute) ; un tiers peut donc gêner un utilisateur. La réinitialisation par e-mail et la direction restent disponibles.
+- **TRUST_PROXY** doit correspondre au nombre réel de mandataires (1 derrière Caddy ou l'hébergeur). Exposé directement sur Internet avec cette valeur, un attaquant pourrait falsifier son adresse IP et contourner les limites par adresse.
+- Les compteurs de tentatives sont **en mémoire** : remis à zéro au redémarrage, non partagés entre plusieurs instances.
+- Ces tests couvrent l'**application**. Le serveur (système, SSH, pare-feu, hébergeur) et le facteur humain (hameçonnage du personnel) ne sont pas testés : faites réaliser un **audit d'intrusion par un prestataire qualifié** avant l'ouverture, avec autorisation écrite.
+
+## 6. Signaler une vulnérabilité
 
 Écrire à l'adresse de contact indiquée dans les mentions légales en précisant « Sécurité » dans l'objet. Merci de ne pas exploiter la faille au-delà de la preuve, ni d'accéder aux données d'autrui.

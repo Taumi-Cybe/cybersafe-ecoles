@@ -70,7 +70,12 @@ function createApp(opts = {}) {
   const stripe = opts.stripe !== undefined ? opts.stripe : (env.STRIPE_SECRET_KEY ? new (require('stripe'))(env.STRIPE_SECRET_KEY) : null);
   const billing = createBilling({ db, stripe, appUrl: env.APP_URL });
   const mailer = opts.mailer || createMailer(env);
-  const baseUrl = req => (env.APP_URL || `${req.protocol}://${req.get('host')}`).replace(/\/$/, '');
+  // Adresse publique pour les liens envoyés par e-mail (réinitialisation, bienvenue). JAMAIS déduite de l'en-tête Host
+  // fourni par le client (sinon un attaquant fait envoyer à sa victime un lien de réinitialisation vers son propre site) :
+  // APP_URL est obligatoire en production ; en développement, seul un hôte local est accepté.
+  if (prod && !/^https:\/\/[^/]+/.test(String(env.APP_URL || ''))) throw new Error('APP_URL manquante ou invalide (https://…) : obligatoire en production. Voir DEPLOY.md.');
+  const LOCAL_HOST = /^(localhost|127\.0\.0\.1|\[::1\])(:\d{1,5})?$/;
+  const baseUrl = req => (env.APP_URL || (LOCAL_HOST.test(req.get('host') || '') ? `${req.protocol}://${req.get('host')}` : 'http://localhost:3000')).replace(/\/$/, '');
 
   /* ───── Limitation des tentatives (en mémoire) ───── */
   const buckets = new Map();
@@ -98,7 +103,7 @@ function createApp(opts = {}) {
   const health = (req, res) => { try { db.prepare('SELECT 1').get(); res.json({ status: 'ok', uptime: Math.round(process.uptime()) }); } catch { res.status(500).json({ status: 'db_error' }); } };
   app.get(['/healthz', '/api/health'], health);
   app.use((req, res, next) => {
-    if (prod && req.headers['x-forwarded-proto'] === 'http') return res.redirect(308, `https://${req.get('host')}${req.originalUrl}`);
+    if (prod && req.headers['x-forwarded-proto'] === 'http') return res.redirect(308, `${env.APP_URL.replace(/\/$/, "")}${req.originalUrl}`);   // jamais vers l'hôte fourni par le client
     res.set({
       'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'strict-origin-when-cross-origin',
       'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()',
@@ -258,13 +263,26 @@ function createApp(opts = {}) {
   // Un établissement entier sort souvent par UNE adresse IP (box, proxy) : la limite par IP doit tolérer
   // les fautes de frappe de centaines d'étudiants. La vraie protection contre la force brute reste la limite par compte (10).
   const LOGIN_IP_MAX = Math.max(60, Number(env.LOGIN_IP_LIMIT || 1000));
+  // Pulvérisation de mots de passe : le MÊME mot de passe essayé sur de nombreux comptes existants différents, depuis une
+  // même adresse (« Bienvenue2026 » sur toute l'école). Des élèves qui se trompent chacun de leur propre mot de passe
+  // derrière la box de l'établissement ne déclenchent rien. Seule une empreinte salée (en mémoire) du mot de passe est gardée.
+  const SPRAY_MAX = Math.max(5, Number(env.LOGIN_SPRAY_LIMIT || 12));
+  const spraySalt = require('crypto').randomBytes(16), spray = new Map();
+  const sprayHit = ip => { const e = spray.get(ip); return !!e && e.reset > Date.now() && e.blocked; };
+  const sprayAdd = (ip, login, password) => {
+    let e = spray.get(ip); if (!e || e.reset < Date.now()) { e = { reset: Date.now() + 900000, byPw: new Map(), blocked: false }; spray.set(ip, e); }
+    const h = require('crypto').createHmac('sha256', spraySalt).update(String(password)).digest('base64').slice(0, 16);
+    const set = e.byPw.get(h) || new Set(); set.add(login); e.byPw.set(h, set);
+    if (set.size >= SPRAY_MAX && !e.blocked) { e.blocked = true; console.warn(`Sécurité : pulvérisation de mots de passe depuis ${ip} (un même mot de passe sur ${set.size} comptes) : adresse bloquée 15 min.`); }
+    if (spray.size > 50000) spray.clear();
+  };
   app.post('/api/login', wrap(async (req, res) => {
     const b = req.body || {}, login = norm(b.email ?? b.login).slice(0, 120), ipKey = 'ip:' + req.ip, userKey = 'u:' + login;
-    if (blocked(ipKey, LOGIN_IP_MAX) || blocked(userKey, 10)) return res.status(429).json({ error: 'Trop de tentatives. Réessayez dans quelques minutes.' });
+    if (blocked(ipKey, LOGIN_IP_MAX) || blocked(userKey, 10) || sprayHit(req.ip)) return res.status(429).json({ error: 'Trop de tentatives. Réessayez dans quelques minutes.' });
     const u = db.prepare('SELECT * FROM users WHERE email=?').get(login);
     const ok = await verifyPassword(String(b.password ?? ''), u ? u.password_hash : await DUMMY);
     if (!u || !ok) {
-      rate(ipKey, LOGIN_IP_MAX, 900000); rate(userKey, 10, 900000);
+      rate(ipKey, LOGIN_IP_MAX, 900000); rate(userKey, 10, 900000); if (u) sprayAdd(req.ip, login, b.password);
       if (u) audit(req, 'login_failed', { user: u, ok: false, detail: 'mot de passe incorrect' });
       return res.status(401).json({ error: 'Identifiant ou mot de passe incorrect.' });
     }
@@ -659,7 +677,8 @@ function createApp(opts = {}) {
   }));
   app.patch('/api/users/:id', auth(['admin']), gate, (req, res) => {
     const u = ownUser(req, Number(req.params.id)); if (!u) return res.status(404).json({ error: 'Compte introuvable.' });
-    const cid = Number(req.body?.class_id) || null;
+    if (!req.body || !('class_id' in req.body)) return res.status(400).json({ error: 'Indiquez la classe (class_id, ou null pour retirer l\'étudiant de sa classe).' });
+    const cid = Number(req.body.class_id) || null;
     if (u.role !== 'student') return res.status(400).json({ error: 'Seuls les étudiants ont une classe.' });
     if (cid && !ownClass(req, cid)) return res.status(400).json({ error: 'Classe inconnue.' });
     db.prepare('UPDATE users SET class_id=? WHERE id=?').run(cid, u.id); res.json({ ok: true });
@@ -802,7 +821,9 @@ function createApp(opts = {}) {
     const i = Number(req.params.idx), x = exercisesOf(m)[i];
     if (!x) return res.status(404).json({ error: 'Exercice introuvable.' });
     const kind = x.kind || 'text', raw = req.body?.answer;
-    if (req.body?.reveal) return res.json({ solution: x.solution || '' });   // « Voir la correction »
+    if (req.body?.reveal) return res.json({ solution: x.solution || '' });
+    // Pas d'essais automatisés en rafale (un étudiant réfléchit entre deux réponses).
+    if (rate('exo:' + req.user.id, 40, 60000)) return res.status(429).json({ error: 'Trop de réponses en peu de temps. Prends le temps de relire le cours.' });   // « Voir la correction »
     const answer = text(raw, 4000); if (!answer && answer !== '0') return res.status(400).json({ error: 'Ta réponse est vide.' });
     let correct = null;   // questions ouvertes et études de cas : pas de correction automatique
     if (kind === 'num') { const n = parseFloat(answer.replace(',', '.').replace(/\s/g, '')); correct = !isNaN(n) && Math.abs(n - Number(x.answer)) <= (x.tolerance || 0); }
@@ -1565,8 +1586,14 @@ function createApp(opts = {}) {
   const owner = (req, res, next) => {
     const t = env.OWNER_TOKEN || '', given = String(req.get('authorization') || '').replace(/^Bearer\s+/i, '');
     if (t.length < 16) return res.status(503).json({ error: 'Espace propriétaire non configuré (variable OWNER_TOKEN).' });
-    const a = Buffer.from(given), b = Buffer.from(t);
-    if (a.length !== b.length || !require('crypto').timingSafeEqual(a, b)) { rate('owner:' + req.ip, 20, 900000); return res.status(401).json({ error: 'Jeton invalide.' }); }
+    // 10 essais erronés par adresse et par quart d'heure, puis blocage (la vérification n'est même plus tentée).
+    if (blocked('owner:' + req.ip, 10)) return res.status(429).json({ error: 'Trop de tentatives. Réessayez dans 15 minutes.' });
+    const a = sec.sha256(given), b = sec.sha256(t);   // empreintes de même longueur : ni la longueur ni le contenu ne fuient par le temps de réponse
+    if (!require('crypto').timingSafeEqual(Buffer.from(a), Buffer.from(b))) {
+      rate('owner:' + req.ip, 10, 900000);
+      console.warn(`Sécurité : jeton propriétaire invalide depuis ${req.ip} (${req.method} ${req.path}).`);
+      return res.status(401).json({ error: 'Jeton invalide.' });
+    }
     next();
   };
   app.get('/api/owner/quotes', owner, (req, res) => res.json(db.prepare('SELECT * FROM quotes ORDER BY id DESC LIMIT 500').all()));
