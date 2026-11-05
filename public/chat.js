@@ -40,13 +40,13 @@
     await loadList();
     const first = data.conversations[0];
     if (first && matchMedia('(min-width: 821px)').matches) open(first.id);
-    listTimer = setInterval(() => { if (!alive()) return stop(); loadList().catch(() => {}); }, 15000);
+    listTimer = setInterval(() => { if (!alive()) return stop(); loadList(true).catch(() => {}); }, 15000);
   }
   const alive = () => root && document.body.contains(root);
   function stop() { clearInterval(timer); clearInterval(listTimer); timer = listTimer = null; }
 
-  async function loadList() {
-    data = await api('/api/chat');
+  async function loadList(bg) {
+    data = await api('/api/chat', 'GET', undefined, false, bg);
     drawList(); setBadges(data.unread);
   }
   function drawList() {
@@ -127,7 +127,7 @@
     if (document.hidden) return;
     const after = msgs.length ? msgs[msgs.length - 1].id : 0;
     try {
-      const r = await api(`/api/chat/${cur.id}/messages${after ? '?after=' + after : ''}`);
+      const r = await api(`/api/chat/${cur.id}/messages${after ? '?after=' + after : ''}`, 'GET', undefined, false, true);
       const fresh = after ? r.messages : r.messages.filter(m => !msgs.some(x => x.id === m.id));
       if (fresh.length) { msgs.push(...fresh); drawThread(false); }
     } catch { }
@@ -202,7 +202,7 @@
   function setBadges(n) {
     document.querySelectorAll('[data-chat-tab]').forEach(b => { b.querySelector('.tab-n')?.remove(); if (n) b.insertAdjacentHTML('beforeend', ` <span class="tab-n">${n > 99 ? '99+' : n}</span>`); });
   }
-  const badge = () => api('/api/chat/unread').then(r => setBadges(r.unread)).catch(() => {});
+  const badge = () => api('/api/chat/unread', 'GET', undefined, false, true).then(r => setBadges(r.unread)).catch(() => {});
 
   window.Chat = { pane, badge, stop };
 })();

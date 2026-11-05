@@ -143,7 +143,7 @@ const MIGRATIONS = [
   ['files', 'kind', "TEXT NOT NULL DEFAULT 'course'"],
   // Sécurité : révocation des sessions, double authentification (TOTP), politique d'établissement.
   ['users', 'session_version', 'INTEGER NOT NULL DEFAULT 0'], ['users', 'totp_secret', 'TEXT'], ['users', 'totp_enabled', 'INTEGER NOT NULL DEFAULT 0'],
-  ['users', 'recovery_codes', 'TEXT'], ['users', 'last_login_at', 'TEXT'], ['schools', 'require_2fa', 'INTEGER NOT NULL DEFAULT 0'],
+  ['users', 'recovery_codes', 'TEXT'], ['users', 'last_login_at', 'TEXT'], ['users', 'last_login_ip', 'TEXT'], ['audit_log', 'prev', 'TEXT'], ['audit_log', 'hash', 'TEXT'], ['schools', 'require_2fa', 'INTEGER NOT NULL DEFAULT 0'],
   ['assignments', 'file_id', 'INTEGER']
 ];
 

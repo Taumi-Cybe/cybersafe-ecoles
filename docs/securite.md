@@ -72,9 +72,36 @@ Un banc d'essai rejoue des attaques contre une **copie locale isolée** de l'app
 
 Résultat après correction : 223 accès non autorisés refusés, 55 attaques applicatives bloquées, aucune exécution de script injecté, 0 vulnérabilité connue dans les dépendances (`npm audit`), aucun secret dans l'historique Git.
 
+**Deuxième campagne, 6 novembre 2026 : application, conteneurs, mandataire HTTPS et serveur**
+
+Méthodes : fuzzing de toutes les routes (119 routes, 3 808 requêtes malformées par rôle : types inattendus, valeurs extrêmes, JSON cassé ou profondément imbriqué), analyse statique (eslint-plugin-security, no-unsanitized), construction et attaque de l'image Docker de production, mise en place locale de Caddy devant l'application (TLS, en-têtes, usurpation d'adresse IP, connexions lentes « slowloris », corps géants), déluge de connexions, tentatives d'altération et d'évasion depuis le conteneur.
+
+Failles trouvées et corrigées :
+
+1. **Injection HTML dans la fenêtre « Réinitialiser le mot de passe » de la direction** (élevée, limitée par la CSP) : le nom de l'étudiant était réinséré sans échappement. Corrigé, et un test interdit désormais tout `${…dataset.name}` non échappé dans l'interface.
+2. **Code de l'application modifiable dans le conteneur** (élevée) : les 4 025 fichiers de `/app` appartenaient à l'utilisateur qui exécute le serveur ; une intrusion aurait pu réécrire le code durablement. Le code est maintenant en lecture seule, seul `/data` est modifiable, et `docker-compose.prod.yml` impose : système de fichiers en lecture seule, aucune capacité noyau, `no-new-privileges`, `/tmp` non exécutable, limites de processus, mémoire et processeur. Dépendances installées sans exécuter leurs scripts (`npm ci --ignore-scripts`).
+3. **Connexions lentes jamais coupées par Caddy** (moyenne, déni de service) : 400 connexions « slowloris » restaient ouvertes indéfiniment. Délais imposés (en-têtes 10 s, corps 2 min, inactivité 2 min) : toutes coupées. Caddy ne révèle plus son nom (`Server`, `Via`).
+4. **Blocage d'un compte à distance par un tiers** (moyenne) : 10 mauvais mots de passe bloquaient le compte pour tout le monde. Désormais le blocage ne vise que l'adresse de l'attaquant ; seule une attaque distribuée (50 échecs, toutes adresses) bloque le compte.
+5. **Saturation par le hachage des mots de passe** (moyenne) : au-delà de 24 vérifications simultanées, réponse « occupé » immédiate au lieu d'une file d'attente sans fin.
+6. **Fichiers piégés** (moyenne) : PDF contenant du JavaScript, une action de lancement ou un fichier embarqué (y compris obfusqués ou compressés), archives contenant des exécutables, raccourcis, images disque ou macros Office, chemins « ../ » : refusés à tous les dépôts et tracés dans le journal. Le code source des projets (.js, .py, .ps1, .sh) reste accepté.
+
+Protections ajoutées :
+
+- **Fermeture des sessions inactives** : 30 min pour le personnel, 60 min pour les étudiants (`SESSION_IDLE_STAFF_MIN`, `SESSION_IDLE_STUDENT_MIN`), 8 h au maximum ; les actualisations automatiques de la messagerie ne prolongent pas la session.
+- **Journal de sécurité inviolable** : chaque entrée est scellée (HMAC) avec la précédente ; une modification, suppression ou insertion directe en base est détectée et affichée en alerte à la direction (`/api/audit/verify`).
+- **Alertes e-mail** au titulaire : connexion du personnel depuis une nouvelle adresse, mot de passe modifié ou réinitialisé, double authentification activée ou désactivée.
+- `JWT_SECRET` : 32 caractères minimum en production. `/.well-known/security.txt` (RFC 9116) publié (`SECURITY_EMAIL` ou `CONTACT_EMAIL`).
+
+Ce qui a résisté sans modification : aucune erreur serveur ni fuite technique sous fuzzing ; aucune évasion du conteneur (écriture dans `/app`, `/etc`, `/usr`, exécution dans `/tmp`, changement de propriétaire, socket Docker : tous refusés) ; TLS 1.0 et 1.1 refusés, HTTP redirigé vers HTTPS, adresse IP non falsifiable derrière Caddy ; 1 500 connexions en rafale sans dégradation du site.
+
+**Serveur (VPS)** : je n'ai pas accès à votre serveur. Deux scripts sont fournis :
+
+- `sudo bash deploy/auditer-serveur.sh votre-domaine.fr` : audit en **lecture seule** (mises à jour, SSH, fail2ban, pare-feu et ports exposés, API Docker, durcissement des conteneurs, droits de `.env`, secrets, sauvegardes, disque, en-têtes, TLS, certificat, fichiers sensibles accessibles, security.txt, Lynis si installé) ;
+- `sudo bash deploy/durcir-serveur.sh` puis `--appliquer` : mises à jour automatiques, SSH par clé uniquement et root interdit (seulement si un utilisateur possède déjà une clé, pour ne jamais vous bloquer), fail2ban, pare-feu (SSH, 80, 443), options de sécurité Docker, réglages noyau, `chmod 600 .env`.
+
 **Risques résiduels connus**
 
-- **Verrouillage volontaire d'un compte** : 10 mauvais mots de passe bloquent le compte 15 minutes (protection contre la force brute) ; un tiers peut donc gêner un utilisateur. La réinitialisation par e-mail et la direction restent disponibles.
+- **Attaque distribuée** : un attaquant disposant de nombreuses adresses peut bloquer un compte 15 minutes (50 échecs). La réinitialisation par e-mail et la direction restent disponibles.
 - **TRUST_PROXY** doit correspondre au nombre réel de mandataires (1 derrière Caddy ou l'hébergeur). Exposé directement sur Internet avec cette valeur, un attaquant pourrait falsifier son adresse IP et contourner les limites par adresse.
 - Les compteurs de tentatives sont **en mémoire** : remis à zéro au redémarrage, non partagés entre plusieurs instances.
 - Ces tests couvrent l'**application**. Le serveur (système, SSH, pare-feu, hébergeur) et le facteur humain (hameçonnage du personnel) ne sont pas testés : faites réaliser un **audit d'intrusion par un prestataire qualifié** avant l'ouverture, avec autorisation écrite.
