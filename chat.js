@@ -156,6 +156,7 @@ function mount({ app, db, auth, gate, text, uploadDir, quotaOf, UPLOAD_MAX, expr
     if (!(ext in ALLOWED)) return res.status(415).json({ error: 'Format non accepté : PDF, image, document Office/LibreOffice, archive ou texte.' });
     const magic = ALLOWED[ext];
     if (magic && buf.subarray(0, magic.length).toString('latin1') !== magic) return res.status(400).json({ error: `Ce fichier ne semble pas être un ${ext.toUpperCase()} valide.` });
+    { const bad = app.locals.activeContent && app.locals.activeContent(req, buf, ext); if (bad) return res.status(422).json({ error: bad }); }
     const used = db.prepare('SELECT COALESCE(SUM(size),0) n FROM files WHERE school_id=?').get(u.school_id).n;
     if (used + buf.length > quotaOf(u.school_id)) return res.status(413).json({ error: 'Espace de stockage de l\'établissement plein.' });
     const stored = `${u.school_id}/chat/` + crypto.randomBytes(16).toString('hex') + '.' + ext;

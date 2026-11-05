@@ -9,7 +9,7 @@
     "start": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env server.js",
     "dev": "node --watch --env-file-if-exists=.env server.js",
     "test": "node --test --test-concurrency=1 \"test/*.test.js\"",
-    "pentest": "node test/pentest/access-matrix.js && node test/pentest/attack-suite.js && node test/pentest/race-spray.js && node test/pentest/xss-browser.js",
+    "pentest": "node test/pentest/access-matrix.js && node test/pentest/fuzz.js && node test/pentest/attack-suite.js && node test/pentest/race-spray.js && node test/pentest/xss-browser.js",
     "test:watch": "node --test --watch --test-concurrency=1 \"test/*.test.js\"",
     "check": "node scripts/check-config.js"
   },

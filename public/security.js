@@ -161,6 +161,7 @@
       <section class="card"><div class="toolbar"><div><h2>Journal de sécurité</h2><p class="mute">Connexions, échecs, mots de passe, exports, suppressions et notes : conservé un an. ${s.failed_logins_24h ? `<b>${s.failed_logins_24h} connexion${s.failed_logins_24h > 1 ? 's' : ''} refusée${s.failed_logins_24h > 1 ? 's' : ''} en 24 h.</b>` : ''}</p></div>
         <div class="seg" role="tablist" aria-label="Filtrer le journal"><button role="tab" data-k="" aria-selected="true">Tout</button><button role="tab" data-k="alerts" aria-selected="false">Alertes</button><button role="tab" data-k="logins" aria-selected="false">Connexions</button></div></div>
         <div id="audit"></div></section>
+      <p class="note">${s.journal.ok ? `Journal de sécurité intègre : ${s.journal.entries} entrée${s.journal.entries > 1 ? 's' : ''} scellée${s.journal.entries > 1 ? 's' : ''}, aucune modification détectée.` : `<b>Alerte : le journal de sécurité a été modifié en dehors de l'application</b> (première entrée altérée le ${when(s.journal.first_broken.at)}). Prévenez immédiatement l'hébergeur de la plateforme.`}</p>
       ${s.encryption === 'derived' ? '<p class="note">Hébergement : définissez une clé FILES_KEY dédiée pour le chiffrement des fichiers et des sauvegardes (voir la documentation de déploiement).</p>' : ''}`;
     p.querySelector('#req2fa').onchange = async e => {
       const want = e.target.checked; p.querySelector('#sec-err').textContent = '';

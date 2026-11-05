@@ -38,7 +38,7 @@ function createApp(opts = {}) {
   const env = opts.env || process.env;
   const prod = env.NODE_ENV === 'production';
   const secret = env.JWT_SECRET || (prod ? '' : 'dev-secret-change-me');
-  if (!secret || (prod && secret.length < 16)) throw new Error('JWT_SECRET manquant ou trop court (16 caractères minimum). Voir DEPLOY.md.');
+  if (!secret || (prod && secret.length < 32)) throw new Error('JWT_SECRET manquant ou trop court (32 caractères minimum : openssl rand -hex 32). Voir DEPLOY.md.');
   const dbFile = env.DB_FILE || path.join(__dirname, 'data', 'data.db');
   // Fichiers déposés (PDF des cours) : sur le même disque persistant que la base, sauf réglage contraire.
   const uploadDir = env.UPLOAD_DIR || path.join(path.dirname(dbFile), 'uploads');
@@ -100,6 +100,22 @@ function createApp(opts = {}) {
   const CSP = ["default-src 'self'", `script-src 'self' ${CSP_HASHES}`, "style-src 'self' 'unsafe-inline'", "img-src 'self' data: blob:",
     "font-src 'self' data:", "connect-src 'self'", "frame-src 'self' blob:", "media-src 'self' blob:", "worker-src 'self' blob:", "manifest-src 'self'",
     "frame-ancestors 'none'", "base-uri 'self'", "object-src 'none'", "form-action 'self'"].concat(prod ? ['upgrade-insecure-requests'] : []).join('; ');
+  // Fichier déposé porteur de contenu actif (JavaScript dans un PDF, exécutable ou macro dans une archive) : refusé,
+  // et tracé dans le journal de sécurité. Renvoie un message d'erreur, ou null si le fichier est sain.
+  const ACTIVE_MSG = 'Ce fichier contient du contenu actif (script, programme ou macro) : il est refusé pour protéger ceux qui l\'ouvriraient. Enregistrez-le de nouveau en PDF « simple » ou retirez les exécutables de l\'archive.';
+  const activeContent = (req, buf, ext) => {
+    const why = ext === 'pdf' ? sec.pdfThreat(buf) : ['zip', 'docx', 'xlsx', 'pptx', 'odt', 'ods', 'odp'].includes(ext) ? sec.zipThreat(buf) : null;
+    if (why) audit(req, 'upload_blocked', { ok: false, detail: `${ext} : ${String(why).slice(0, 80)}` });
+    return why ? ACTIVE_MSG : null;
+  };
+  app.locals.activeContent = (req, buf, ext) => activeContent(req, buf, ext);
+  // RFC 9116 : où signaler une vulnérabilité.
+  app.get('/.well-known/security.txt', (req, res) => {
+    const contact = env.SECURITY_EMAIL || env.CONTACT_EMAIL;
+    res.type('text/plain').send([contact ? `Contact: mailto:${contact}` : '# Contact : renseignez SECURITY_EMAIL ou CONTACT_EMAIL',
+      `Expires: ${new Date(Date.now() + 180 * 864e5).toISOString().slice(0, 19)}Z`, 'Preferred-Languages: fr, en',
+      `Canonical: ${(env.APP_URL || '').replace(/\/$/, '')}/.well-known/security.txt`, `Policy: ${(env.APP_URL || '').replace(/\/$/, '')}/legal.html`].join('\n') + '\n');
+  });
   const health = (req, res) => { try { db.prepare('SELECT 1').get(); res.json({ status: 'ok', uptime: Math.round(process.uptime()) }); } catch { res.status(500).json({ status: 'db_error' }); } };
   app.get(['/healthz', '/api/health'], health);
   app.use((req, res, next) => {
@@ -151,13 +167,33 @@ function createApp(opts = {}) {
   });
 
   /* ───── Journal de sécurité (qui a fait quoi, quand, d'où) ───── */
+  // Journal inviolable : chaque entrée est scellée (HMAC) avec l'empreinte de la précédente du même établissement.
+  // Modifier, supprimer ou insérer une ligne directement dans la base casse la chaîne, ce que /api/audit/verify détecte.
+  const auditKey = Buffer.from(require('crypto').hkdfSync('sha256', Buffer.from(secret), Buffer.from('cybersafe-ecoles'), Buffer.from('audit-chain-v1'), 32));
+  const auditSeal = (prev, r) => require('crypto').createHmac('sha256', auditKey)
+    .update(JSON.stringify([prev || '', r.school_id, r.user_id, r.actor, r.role, r.action, r.target, r.detail, r.ip, r.ua, r.ok, r.at])).digest('hex');
   const audit = (req, action, o = {}) => {
     const u = o.user || req.user || {};
     try {
-      db.prepare('INSERT INTO audit_log (school_id,user_id,actor,role,action,target,detail,ip,ua,ok,at) VALUES (?,?,?,?,?,?,?,?,?,?,?)').run(
-        o.school_id ?? u.school_id ?? null, u.id ?? null, u.name ?? null, u.role ?? null, action, o.target == null ? null : String(o.target).slice(0, 160),
-        o.detail == null ? null : String(o.detail).slice(0, 400), String(req.ip || '').slice(0, 64), String(req.get('user-agent') || '').slice(0, 200), o.ok === false ? 0 : 1, new Date().toISOString());
+      const r = { school_id: o.school_id ?? u.school_id ?? null, user_id: u.id ?? null, actor: u.name ?? null, role: u.role ?? null, action,
+        target: o.target == null ? null : String(o.target).slice(0, 160), detail: o.detail == null ? null : String(o.detail).slice(0, 400),
+        ip: String(req.ip || '').slice(0, 64), ua: String(req.get('user-agent') || '').slice(0, 200), ok: o.ok === false ? 0 : 1, at: new Date().toISOString() };
+      db.transaction(() => {
+        const prev = db.prepare('SELECT hash FROM audit_log WHERE school_id IS ? ORDER BY id DESC LIMIT 1').get(r.school_id)?.hash || null;
+        db.prepare('INSERT INTO audit_log (school_id,user_id,actor,role,action,target,detail,ip,ua,ok,at,prev,hash) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)').run(
+          r.school_id, r.user_id, r.actor, r.role, r.action, r.target, r.detail, r.ip, r.ua, r.ok, r.at, prev, auditSeal(prev, r));
+      })();
     } catch (e) { console.error('Journal de sécurité :', e.message); }
+  };
+  const auditVerify = sid => {
+    const rows = db.prepare('SELECT * FROM audit_log WHERE school_id IS ? ORDER BY id').all(sid);
+    let prev = null, bad = null;
+    rows.forEach((r, i) => {
+      if (bad || !r.hash) return;
+      if ((i > 0 && r.prev !== prev) || auditSeal(r.prev, r) !== r.hash) bad = { id: r.id, at: r.at };
+      prev = r.hash;
+    });
+    return { ok: !bad, entries: rows.length, first_broken: bad };
   };
   app.locals.audit = audit;
   // Conservation : 1 an, puis effacement automatique (minimisation des données).
@@ -167,8 +203,14 @@ function createApp(opts = {}) {
   // Jeton de session : signé (HS256 uniquement), 8 h maximum. « sv » = version de session du compte : la déconnexion,
   // un changement ou une réinitialisation de mot de passe l'incrémentent, ce qui invalide aussitôt toutes les sessions
   // ouvertes (y compris un cookie volé). « at » = heure de la dernière authentification (pour les actions sensibles).
-  const sign = (u, at = Date.now()) => jwt.sign({ id: u.id, role: u.role, school_id: u.school_id, name: u.name, sv: u.session_version || 0, at }, secret, { expiresIn: '8h', algorithm: 'HS256' });
-  const setCookie = (res, u, at) => res.cookie('token', sign(u, at), { httpOnly: true, sameSite: 'strict', secure: prod, maxAge: 8 * 3600 * 1000, path: '/' });
+  // « st » = début de session (durée absolue : 8 h), « act » = dernière activité (fermeture après inactivité).
+  const SESSION_MAX = 8 * 3600e3;
+  const IDLE = { staff: Math.max(5, Number(env.SESSION_IDLE_STAFF_MIN || 30)) * 60e3, student: Math.max(5, Number(env.SESSION_IDLE_STUDENT_MIN || 60)) * 60e3 };
+  const sign = (u, at = Date.now(), st = Date.now()) => {
+    const left = Math.max(60e3, SESSION_MAX - (Date.now() - st));
+    return jwt.sign({ id: u.id, role: u.role, school_id: u.school_id, name: u.name, sv: u.session_version || 0, at, st, act: Date.now() }, secret, { expiresIn: Math.floor(left / 1000), algorithm: 'HS256' });
+  };
+  const setCookie = (res, u, at, st) => res.cookie('token', sign(u, at, st), { httpOnly: true, sameSite: 'strict', secure: prod, maxAge: Math.max(60e3, SESSION_MAX - (Date.now() - (st || Date.now()))), path: '/' });
   const JWT_OPTS = { algorithms: ['HS256'] };
   const PW_FREE = new Set(['/api/me', '/api/logout', '/api/password', '/api/change-password']);
   const TOTP_FREE = new Set(['/api/me', '/api/logout', '/api/2fa', '/api/2fa/setup', '/api/2fa/enable']);
@@ -179,6 +221,12 @@ function createApp(opts = {}) {
     // Un compte supprimé (ou son établissement) perd l'accès immédiatement, sans attendre l'expiration de la session.
     const cur = db.prepare('SELECT u.role, u.school_id, u.name, u.must_change_password, u.session_version, u.totp_enabled, s.require_2fa FROM users u LEFT JOIN schools s ON s.id=u.school_id WHERE u.id=?').get(u.id);
     if (!cur || cur.school_id !== u.school_id || (u.sv || 0) !== (cur.session_version || 0)) return res.clearCookie('token').status(401).json({ error: 'Non connecté' });
+    // Inactivité : 30 min pour le personnel, 60 min pour les étudiants (réglables). Durée totale : 8 h.
+    const now = Date.now(), st = u.st || u.iat * 1000, act = u.act || u.iat * 1000;
+    if (now - st > SESSION_MAX || now - act > (STAFF.has(cur.role) ? IDLE.staff : IDLE.student))
+      return res.clearCookie('token').status(401).json({ error: 'Session expirée après inactivité : reconnectez-vous.', code: 'session_expired' });
+    // Activité : jeton renouvelé au plus toutes les 2 minutes (même début de session, même authentification).
+    if (now - act > 120e3 && req.path !== '/api/logout' && req.get('x-background') !== '1') setCookie(res, { id: u.id, role: cur.role, school_id: cur.school_id, name: cur.name, session_version: cur.session_version }, u.at, st);
     u.role = cur.role; u.name = cur.name;
     // Premier accès avec un mot de passe fourni par l'établissement : il faut d'abord le changer.
     if (cur.must_change_password && !PW_FREE.has(req.path)) return res.status(403).json({ error: 'Choisissez d\'abord votre propre mot de passe.', code: 'password_change_required' });
@@ -255,7 +303,7 @@ function createApp(opts = {}) {
       db.prepare('UPDATE users SET password_hash=?, must_change_password=0, session_version=session_version+1 WHERE id=?').run(hash, r.user_id);
       db.prepare('DELETE FROM password_resets WHERE user_id=?').run(r.user_id);
     })();
-    if (who) audit(req, 'password_reset_link', { user: who });
+    if (who) { audit(req, 'password_reset_link', { user: who }); const full = db.prepare('SELECT * FROM users WHERE id=?').get(who.id); if (full) alertUser(req, full, 'Mot de passe réinitialisé par lien e-mail'); }
     res.json({ ok: true });
   }));
 
@@ -263,6 +311,7 @@ function createApp(opts = {}) {
   // Un établissement entier sort souvent par UNE adresse IP (box, proxy) : la limite par IP doit tolérer
   // les fautes de frappe de centaines d'étudiants. La vraie protection contre la force brute reste la limite par compte (10).
   const LOGIN_IP_MAX = Math.max(60, Number(env.LOGIN_IP_LIMIT || 1000));
+  const LOGIN_INFLIGHT = Math.max(4, Number(env.LOGIN_MAX_INFLIGHT || 24)); let hashing = 0;
   // Pulvérisation de mots de passe : le MÊME mot de passe essayé sur de nombreux comptes existants différents, depuis une
   // même adresse (« Bienvenue2026 » sur toute l'école). Des élèves qui se trompent chacun de leur propre mot de passe
   // derrière la box de l'établissement ne déclenchent rien. Seule une empreinte salée (en mémoire) du mot de passe est gardée.
@@ -277,12 +326,19 @@ function createApp(opts = {}) {
     if (spray.size > 50000) spray.clear();
   };
   app.post('/api/login', wrap(async (req, res) => {
-    const b = req.body || {}, login = norm(b.email ?? b.login).slice(0, 120), ipKey = 'ip:' + req.ip, userKey = 'u:' + login;
-    if (blocked(ipKey, LOGIN_IP_MAX) || blocked(userKey, 10) || sprayHit(req.ip)) return res.status(429).json({ error: 'Trop de tentatives. Réessayez dans quelques minutes.' });
+    // Verrouillage par compte ET par adresse : 10 échecs bloquent ce compte depuis CETTE adresse seulement (un tiers ne
+    // peut plus bloquer le compte d'un enseignant à distance) ; 50 échecs toutes adresses confondues bloquent le compte
+    // (attaque distribuée).
+    const b = req.body || {}, login = norm(b.email ?? b.login).slice(0, 120), ipKey = 'ip:' + req.ip, userKey = 'u:' + login + '|' + req.ip, acctKey = 'a:' + login;
+    if (blocked(ipKey, LOGIN_IP_MAX) || blocked(userKey, 10) || blocked(acctKey, 50) || sprayHit(req.ip)) return res.status(429).json({ error: 'Trop de tentatives. Réessayez dans quelques minutes.' });
+    // Le hachage d'un mot de passe coûte volontairement cher (scrypt) : un déluge de connexions venant de nombreuses
+    // adresses saturerait le processeur. Au-delà d'un nombre de vérifications simultanées, on répond « occupé ».
+    if (hashing >= LOGIN_INFLIGHT) return res.status(503).set('Retry-After', '2').json({ error: 'Serveur très sollicité : réessayez dans quelques secondes.' });
     const u = db.prepare('SELECT * FROM users WHERE email=?').get(login);
-    const ok = await verifyPassword(String(b.password ?? ''), u ? u.password_hash : await DUMMY);
+    hashing++;
+    let ok; try { ok = await verifyPassword(String(b.password ?? ''), u ? u.password_hash : await DUMMY); } finally { hashing--; }
     if (!u || !ok) {
-      rate(ipKey, LOGIN_IP_MAX, 900000); rate(userKey, 10, 900000); if (u) sprayAdd(req.ip, login, b.password);
+      rate(ipKey, LOGIN_IP_MAX, 900000); rate(userKey, 10, 900000); rate(acctKey, 50, 900000); if (u) sprayAdd(req.ip, login, b.password);
       if (u) audit(req, 'login_failed', { user: u, ok: false, detail: 'mot de passe incorrect' });
       return res.status(401).json({ error: 'Identifiant ou mot de passe incorrect.' });
     }
@@ -301,10 +357,19 @@ function createApp(opts = {}) {
       if (how === 'recovery') audit(req, '2fa_recovery_used', { user: u });
     }
     buckets.delete(userKey);
-    db.prepare('UPDATE users SET last_login_at=? WHERE id=?').run(new Date().toISOString(), u.id);
+    // Connexion du personnel depuis une nouvelle adresse : le titulaire est prévenu par e-mail.
+    if (STAFF.has(u.role) && u.last_login_ip && u.last_login_ip !== req.ip) alertUser(req, u, 'Nouvelle connexion depuis une autre adresse');
+    db.prepare('UPDATE users SET last_login_at=?, last_login_ip=? WHERE id=?').run(new Date().toISOString(), String(req.ip || '').slice(0, 64), u.id);
     audit(req, 'login', { user: u });
     setCookie(res, u).json({ id: u.id, role: u.role, name: u.name, must_change_password: !!u.must_change_password });
   }));
+  // Alerte e-mail au titulaire du compte (si son identifiant est une adresse e-mail, ou s'il a une adresse de récupération).
+  const alertUser = (req, u, what) => {
+    const to = EMAIL.test(u.email || '') ? u.email : (u.recovery_email && EMAIL.test(u.recovery_email) ? u.recovery_email : null);
+    if (!to) return;
+    mailer.securityAlert(to, { name: u.name, what, when: new Date().toLocaleString('fr-FR', { timeZone: env.TZ || 'Africa/Abidjan' }), ip: req.ip, ua: req.get('user-agent'), url: baseUrl(req) + '/' }).catch(() => {});
+  };
+  app.locals.alertUser = alertUser;
   // Vérifie un code TOTP (sans rejeu possible) ou consomme un code de secours. Renvoie 'totp', 'recovery' ou null.
   const totpLast = new Map();
   function checkSecondFactor(u, code) {
@@ -336,7 +401,7 @@ function createApp(opts = {}) {
     if (!u || !(await verifyPassword(String(req.body?.password ?? ''), u.password_hash))) { audit(req, 'reauth_failed', { ok: false }); return res.status(400).json({ error: 'Mot de passe incorrect.' }); }
     if (u.totp_enabled && !checkSecondFactor(u, req.body?.code)) return res.status(400).json({ error: u.totp_enabled && req.body?.code ? 'Code incorrect ou expiré.' : 'Saisissez aussi le code de votre application.', code: 'totp_required' });
     buckets.delete('reauth:' + req.user.id);
-    setCookie(res, u).json({ ok: true });
+    setCookie(res, u, Date.now(), req.user.st).json({ ok: true });
   }));
 
   /* ───── Double authentification (TOTP) ───── */
@@ -367,9 +432,9 @@ function createApp(opts = {}) {
     totpLast.set(u.id, step); buckets.delete('totp:' + u.id);
     const rc = sec.newRecoveryCodes();
     db.prepare('UPDATE users SET totp_enabled=1, recovery_codes=?, session_version=session_version+1 WHERE id=?').run(rc.stored, u.id);
-    audit(req, '2fa_enabled');
+    audit(req, '2fa_enabled'); alertUser(req, u, 'Double authentification activée');
     // Les autres sessions sont fermées ; celle-ci est renouvelée.
-    setCookie(res, { ...u, session_version: (u.session_version || 0) + 1 }).json({ ok: true, recovery_codes: rc.codes });
+    setCookie(res, { ...u, session_version: (u.session_version || 0) + 1 }, req.user.at, req.user.st).json({ ok: true, recovery_codes: rc.codes });
   });
   app.post('/api/2fa/recovery-codes', auth(), fresh, (req, res) => {
     const u = db.prepare('SELECT totp_enabled FROM users WHERE id=?').get(req.user.id);
@@ -387,7 +452,7 @@ function createApp(opts = {}) {
     if (!(await verifyPassword(String(req.body?.password ?? ''), u.password_hash))) return res.status(400).json({ error: 'Mot de passe incorrect.' });
     if (!checkSecondFactor(u, req.body?.code)) return res.status(400).json({ error: 'Code incorrect ou expiré.' });
     db.prepare('UPDATE users SET totp_enabled=0, totp_secret=NULL, recovery_codes=NULL WHERE id=?').run(u.id);
-    audit(req, '2fa_disabled');
+    audit(req, '2fa_disabled'); alertUser(req, u, 'Double authentification désactivée');
     res.json({ ok: true });
   }));
   app.get('/api/me', auth(), (req, res) => {
@@ -396,7 +461,7 @@ function createApp(opts = {}) {
     // Parcours de l'étudiant (filière × spécialité de sa classe), affiché en tête de son espace.
     const cl = req.user.role === 'student' ? db.prepare('SELECT c.programme, c.specialite FROM users u JOIN classes c ON c.id=u.class_id WHERE u.id=?').get(req.user.id) : null;
     const parcours = cl && (cl.programme || cl.specialite) ? { programme: cl.programme || null, specialite: cl.specialite || null, label: programmes.trackLabel(cl.programme, cl.specialite) } : null;
-    const { at, sv, iat, exp, ...pub } = req.user;
+    const { at, sv, iat, exp, st, act, ...pub } = req.user;
     res.json({ ...pub, totp_enabled: !!row.totp_enabled, totp_setup_required: !!row.require_2fa && STAFF.has(req.user.role) && !row.totp_enabled, school: s ? s.name : '', school_type: s ? s.type : null, must_change_password: !!row.must_change_password, login: row.email, recovery_email: row.recovery_email || '', class_id: row.class_id || null, parcours });
   });
   // Adresse e-mail de récupération : l'étudiant (ou tout utilisateur) la renseigne lui-même pour pouvoir
@@ -430,8 +495,8 @@ function createApp(opts = {}) {
   // Nouveau mot de passe : les autres sessions (autres appareils, éventuel intrus) sont fermées, celle-ci est renouvelée.
   function passwordChanged(req, res, u, hash) {
     db.prepare('UPDATE users SET password_hash=?, must_change_password=0, session_version=session_version+1 WHERE id=?').run(hash, u.id);
-    audit(req, 'password_changed');
-    setCookie(res, { ...u, session_version: (u.session_version || 0) + 1 }).json({ ok: true });
+    audit(req, 'password_changed'); alertUser(req, u, 'Mot de passe modifié');
+    setCookie(res, { ...u, session_version: (u.session_version || 0) + 1 }, req.user.at, req.user.st).json({ ok: true });
   }
 
   /* ───── Abonnement ───── */
@@ -998,6 +1063,7 @@ function createApp(opts = {}) {
     const buf = req.body;
     if (!Buffer.isBuffer(buf) || !buf.length) return res.status(400).json({ error: 'Envoie ton compte rendu au format PDF.' });
     if (buf.subarray(0, 4).toString('latin1') !== '%PDF') return res.status(415).json({ error: 'Le compte rendu doit être un fichier PDF (avec tes captures d\'écran à l\'intérieur).' });
+    { const bad = activeContent(req, buf, 'pdf'); if (bad) return res.status(422).json({ error: bad }); }
     let name = 'compte-rendu.pdf'; try { name = decodeURIComponent(String(req.get('x-file-name') || name)); } catch {}
     name = name.replace(/[\u0000-\u001f\\/:*?"<>|]+/g, ' ').trim().slice(0, 150) || 'compte-rendu.pdf';
     if (!/\.pdf$/i.test(name)) name += '.pdf';
@@ -1259,6 +1325,7 @@ function createApp(opts = {}) {
     const buf = req.body;
     if (!Buffer.isBuffer(buf) || !buf.length) return res.status(400).json({ error: 'Choisissez un fichier PDF.' });
     if (buf.subarray(0, 5).toString('latin1') !== '%PDF-') return res.status(415).json({ error: 'Le sujet doit être un fichier PDF.' });
+    { const bad = activeContent(req, buf, 'pdf'); if (bad) return res.status(422).json({ error: bad }); }
     let name = 'sujet.pdf'; try { name = decodeURIComponent(String(req.get('x-file-name') || name)); } catch {}
     name = name.replace(/[\u0000-\u001f\\/:*?"<>|]+/g, ' ').trim().slice(0, 150) || 'sujet.pdf';
     if (!/\.pdf$/i.test(name)) name += '.pdf';
@@ -1309,6 +1376,7 @@ function createApp(opts = {}) {
     if (!(ext in ALLOWED)) return res.status(415).json({ error: 'Format non accepté. Utilise PDF, ZIP, RAR, 7z, DOCX, image (PNG/JPG) ou texte.' });
     const magic = ALLOWED[ext];
     if (magic && buf.subarray(0, magic.length).toString('latin1') !== magic) return res.status(400).json({ error: `Ce fichier ne semble pas être un ${ext.toUpperCase()} valide.` });
+    { const bad = activeContent(req, buf, ext); if (bad) return res.status(422).json({ error: bad }); }
     const used = db.prepare("SELECT COALESCE(SUM(size),0) n FROM files WHERE school_id=?").get(req.user.school_id).n;
     if (used + buf.length > quotaOf(req.user.school_id)) return res.status(413).json({ error: `Espace de stockage de l'établissement plein.` });
     // Nettoie un éventuel fichier déposé mais non encore validé par cet étudiant pour ce devoir.
@@ -1701,6 +1769,7 @@ function createApp(opts = {}) {
     const buf = req.body;
     if (!Buffer.isBuffer(buf) || !buf.length) return res.status(400).json({ error: 'Envoyez un fichier PDF.' });
     if (buf.subarray(0, 5).toString('latin1') !== '%PDF-') return res.status(400).json({ error: 'Ce fichier n\'est pas un PDF valide.' });
+    { const bad = activeContent(req, buf, 'pdf'); if (bad) return res.status(422).json({ error: bad }); }
     const used = db.prepare('SELECT COALESCE(SUM(size),0) n FROM files WHERE school_id=?').get(req.user.school_id).n;
     if (used + buf.length > quotaOf(req.user.school_id)) return res.status(413).json({ error: `Espace de stockage de l'établissement plein (${Math.round(quotaOf(req.user.school_id) / 1048576)} Mo). Supprimez des cours inutilisés.` });
     let name = 'document.pdf'; try { name = decodeURIComponent(String(req.get('x-file-name') || name)); } catch {}
@@ -1836,7 +1905,7 @@ function createApp(opts = {}) {
     '2fa_recovery_used': 'Code de secours utilisé', '2fa_recovery_regenerated': 'Nouveaux codes de secours', reauth_failed: 'Confirmation d\'identité refusée',
     user_created: 'Compte créé', users_imported: 'Import de comptes', user_deleted: 'Compte supprimé', data_export: 'Export des données',
     security_policy: 'Politique de sécurité modifiée', school_register: 'Inscription de l\'établissement', grade_changed: 'Note saisie ou modifiée',
-    file_download: 'Fichier consulté'
+    file_download: 'Fichier consulté', upload_blocked: 'Fichier piégé refusé'
   };
   app.get('/api/security', auth(['admin']), (req, res) => {
     const sid = req.user.school_id, since = new Date(Date.now() - 864e5).toISOString();
@@ -1845,7 +1914,7 @@ function createApp(opts = {}) {
       .map(u => ({ ...u, totp_enabled: !!u.totp_enabled }));
     const failed = db.prepare("SELECT COUNT(*) n FROM audit_log WHERE school_id=? AND action='login_failed' AND at>=?").get(sid, since).n;
     const studentsWith2fa = db.prepare("SELECT COUNT(*) n FROM users WHERE school_id=? AND role='student' AND totp_enabled=1").get(sid).n;
-    res.json({ require_2fa: !!s.require_2fa, staff, failed_logins_24h: failed, students_with_2fa: studentsWith2fa, encryption: vault.dedicatedKey ? 'dedicated' : 'derived' });
+    res.json({ require_2fa: !!s.require_2fa, staff, journal: auditVerify(sid), failed_logins_24h: failed, students_with_2fa: studentsWith2fa, encryption: vault.dedicatedKey ? 'dedicated' : 'derived' });
   });
   app.put('/api/security', auth(['admin']), fresh, (req, res) => {
     const want = !!req.body?.require_2fa;
@@ -1855,9 +1924,10 @@ function createApp(opts = {}) {
     audit(req, 'security_policy', { detail: want ? 'double authentification obligatoire pour le personnel' : 'double authentification facultative' });
     res.json({ ok: true, require_2fa: want });
   });
+  app.get('/api/audit/verify', auth(['admin']), (req, res) => res.json(auditVerify(req.user.school_id)));
   app.get('/api/audit', auth(['admin']), (req, res) => {
     const kind = String(req.query.kind || ''), where = ['school_id=?'], args = [req.user.school_id];
-    if (kind === 'alerts') where.push("(ok=0 OR action IN ('2fa_disabled','2fa_reset_by_admin','2fa_recovery_used','security_policy','data_export','user_deleted','password_reset_by_staff'))");
+    if (kind === 'alerts') where.push("(ok=0 OR action IN ('upload_blocked','2fa_disabled','2fa_reset_by_admin','2fa_recovery_used','security_policy','data_export','user_deleted','password_reset_by_staff'))");
     else if (kind === 'logins') where.push("action IN ('login','login_failed','logout')");
     const rows = db.prepare(`SELECT id,actor,role,action,target,detail,ip,ua,ok,at FROM audit_log WHERE ${where.join(' AND ')} ORDER BY at DESC, id DESC LIMIT 500`).all(...args);
     res.json({ items: rows.map(r => ({ ...r, ok: !!r.ok, label: AUDIT_LABELS[r.action] || r.action })) });

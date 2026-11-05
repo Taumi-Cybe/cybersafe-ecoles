@@ -1,10 +1,32 @@
 # Caddy obtient et renouvelle automatiquement le certificat HTTPS (Let's Encrypt) pour votre domaine.
+# TLS 1.2 et 1.3 uniquement (réglage par défaut de Caddy), HTTP redirigé vers HTTPS.
+{
+	servers {
+		# Coupe les connexions trop lentes (attaque « slowloris ») au lieu de les garder ouvertes indéfiniment.
+		timeouts {
+			read_header 10s
+			read_body 2m
+			write 5m
+			idle 2m
+		}
+		max_header_size 32KB
+	}
+}
+
 {$DOMAIN} {
 	encode zstd gzip
+	# L'en-tête X-Forwarded-For envoyé par le client est remplacé par sa vraie adresse :
+	# impossible de falsifier son IP pour contourner les limites de tentatives.
 	reverse_proxy app:3000
 	# Taille maximale des requêtes : PDF des cours (20 Mo par défaut côté application, voir UPLOAD_MAX_MB)
 	request_body {
 		max_size 25MB
+	}
+	# Ne pas annoncer le logiciel utilisé.
+	header {
+		defer
+		-Server
+		-Via
 	}
 	log {
 		output stdout

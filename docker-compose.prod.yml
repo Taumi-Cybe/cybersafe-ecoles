@@ -15,11 +15,26 @@ services:
       - cybersafe-data:/data          # base SQLite + sauvegardes quotidiennes : à conserver !
     expose: ["3000"]                  # pas exposé directement : Caddy s'en charge
     logging: { driver: json-file, options: { max-size: "10m", max-file: "5" } }
+    # Durcissement : système de fichiers en lecture seule (sauf /data et /tmp), aucun privilège noyau,
+    # pas d'élévation de privilèges, ressources bornées (un emballement ne fait pas tomber le serveur).
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=64m"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 200
+    mem_limit: 1g
+    cpus: 2
   caddy:
     image: caddy:2
     restart: unless-stopped
     depends_on: [app]
     ports: ["80:80", "443:443", "443:443/udp"]
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]       # seul droit utile : écouter sur 80 et 443
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 200
+    mem_limit: 512m
     environment:
       DOMAIN: ${DOMAIN:?Indiquez DOMAIN=votre-domaine dans .env}
     volumes:

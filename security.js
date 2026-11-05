@@ -87,4 +87,45 @@ function inlineScriptHashes(html) {
   return out;
 }
 
-module.exports = { b32encode, b32decode, newTotpSecret, totpAt, verifyTotp, otpauthUrl, newRecoveryCodes, useRecoveryCode, passwordProblem, inlineScriptHashes, sha256 };
+/* ───── Contenu actif dans les fichiers déposés ───── */
+// Un PDF peut contenir du JavaScript, lancer un programme ou embarquer un fichier (vecteur classique d'infection de
+// celui qui ouvre le document). On cherche ces mots-clés dans le fichier ET dans ses flux compressés, après avoir
+// décodé l'obfuscation des noms (#4A = J).
+const zlib = require('zlib');
+const PDF_ACTIVE = /\/(JavaScript|JS|Launch|EmbeddedFiles?|RichMedia|ImportData|SubmitForm|GoToE)(?![A-Za-z])/;
+function pdfThreat(buf) {
+  const scan = s => { const m = PDF_ACTIVE.exec(s.replace(/#([0-9a-fA-F]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16)))); return m ? m[1] : null; };
+  const raw = buf.toString('latin1');
+  let hit = scan(raw); if (hit) return hit;
+  // flux compressés (FlateDecode) : jusqu'à 400 flux, 40 Mo décompressés au total
+  let total = 0, n = 0, i = 0;
+  while ((i = raw.indexOf('stream', i)) !== -1 && n < 400) {
+    let start = i + 6; if (raw[start] === '\r') start++; if (raw[start] === '\n') start++;
+    const end = raw.indexOf('endstream', start); if (end === -1) break;
+    n++; i = end + 9;
+    try { const out = zlib.inflateSync(buf.subarray(start, end), { maxOutputLength: 8 * 1048576 }); total += out.length; if (total > 40 * 1048576) return 'flux trop volumineux'; hit = scan(out.toString('latin1')); if (hit) return hit; } catch {}
+  }
+  return null;
+}
+// Archive ZIP (et documents Office/OpenDocument, qui sont des ZIP) : noms des fichiers contenus.
+// Bloqués : exécutables Windows et formats qui s'exécutent d'un double clic, raccourcis, images disque, macros Office.
+// Autorisés : le code source (.js, .py, .ps1, .sh, .bat…) que les étudiants rendent dans leurs projets et TP.
+const ZIP_DANGER = /\.(exe|scr|com|pif|msi|msp|dll|cpl|vbs|vbe|jse|wsf|wsh|hta|lnk|url|iso|img|vhd|vhdx|chm|reg|jar|docm|dotm|xlsm|xltm|pptm|potm)$|(^|\/)vbaProject\.bin$/i;
+function zipEntries(buf) {
+  const names = []; let i = 0;
+  while ((i = buf.indexOf('PK\x01\x02', i, 'latin1')) !== -1 && names.length < 5000) {
+    if (i + 46 > buf.length) break;
+    const len = buf.readUInt16LE(i + 28), extra = buf.readUInt16LE(i + 30), com = buf.readUInt16LE(i + 32);
+    names.push(buf.subarray(i + 46, i + 46 + len).toString('utf8')); i += 46 + len + extra + com;
+  }
+  return names;
+}
+function zipThreat(buf) {
+  const names = zipEntries(buf);
+  const bad = names.find(n => ZIP_DANGER.test(n) || /\.(zip|rar|7z)$/i.test(n) && names.length === 1);
+  if (bad) return bad;
+  if (names.some(n => n.includes('..') || n.startsWith('/'))) return 'chemin dangereux dans l\'archive';
+  return null;
+}
+
+module.exports = { pdfThreat, zipThreat, zipEntries, b32encode, b32decode, newTotpSecret, totpAt, verifyTotp, otpauthUrl, newRecoveryCodes, useRecoveryCode, passwordProblem, inlineScriptHashes, sha256 };

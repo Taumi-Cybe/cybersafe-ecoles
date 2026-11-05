@@ -90,7 +90,7 @@
   // Réinitialise le mot de passe d'un étudiant (direction ou enseignant de la classe) et affiche l'identifiant provisoire.
   function wireDashReset(pane) {
     pane.querySelectorAll('[data-rsx]').forEach(b => b.onclick = async () => {
-      if (!await confirmBox('Réinitialiser le mot de passe', `Un nouveau mot de passe provisoire sera créé pour ${b.dataset.name}. L'ancien ne fonctionnera plus. ${b.dataset.name} devra en choisir un nouveau à la prochaine connexion.`, 'Réinitialiser')) return;
+      if (!await confirmBox('Réinitialiser le mot de passe', `Un nouveau mot de passe provisoire sera créé pour <b>${esc(b.dataset.name)}</b>. L'ancien ne fonctionnera plus. ${esc(b.dataset.name)} devra en choisir un nouveau à la prochaine connexion.`, 'Réinitialiser')) return;
       try { const r = await api(`/api/users/${b.dataset.rsx}/reset-password`, 'POST'); await credBox('Nouveau mot de passe', [[b.dataset.name, r.login, r.password]]); }
       catch (x) { if (!x.handled) toast(x.message); }
     });

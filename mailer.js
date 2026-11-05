@@ -53,6 +53,14 @@ ${cta ? `<p style="margin:26px 0 8px"><a href="${esc(cta.url)}" style="backgroun
         <p>Si vous n'êtes pas à l'origine de cette demande, ignorez ce message : votre mot de passe reste inchangé.</p>`,
       text: `Bonjour ${name},\nUne demande de réinitialisation du mot de passe de votre compte a été faite. Le lien est valable 1 heure et ne sert qu'une fois.\nSi vous n'êtes pas à l'origine de cette demande, ignorez ce message.`,
       cta: { label: 'Choisir un nouveau mot de passe', url } }),
+    // Alerte de sécurité envoyée au titulaire du compte (nouvelle connexion, mot de passe ou double authentification modifiés).
+    securityAlert: (to, { name, what, when, ip, ua, url }) => send({
+      to, subject: `Sécurité de votre compte : ${what}`, title: what,
+      html: `<p>Bonjour ${esc(name)},</p><p><b>${esc(what)}</b> sur votre compte CyberSafe Écoles.</p>
+        <ul><li>Date : ${esc(when)}</li><li>Adresse IP : ${esc(ip || 'inconnue')}</li><li>Navigateur : ${esc(String(ua || 'inconnu').slice(0, 120))}</li></ul>
+        <p>Si c'est bien vous, aucune action n'est nécessaire. <b>Sinon</b>, changez immédiatement votre mot de passe (lien ci-dessous), activez la double authentification et prévenez la direction de votre établissement.</p>`,
+      text: `Bonjour ${name},\n${what} sur votre compte CyberSafe Écoles.\nDate : ${when}\nAdresse IP : ${ip || 'inconnue'}\nNavigateur : ${String(ua || 'inconnu').slice(0, 120)}\nSi ce n'est pas vous : changez immédiatement votre mot de passe et prévenez la direction.`,
+      cta: { label: 'Sécuriser mon compte', url } }),
     quoteAlert: (to, q, url) => send({
       to, replyTo: q.email, subject: `Nouvelle demande de devis : ${q.org}`, title: 'Nouvelle demande de devis',
       html: `<p><b>${esc(q.org)}</b><br>${esc(q.name)} · <a href="mailto:${esc(q.email)}">${esc(q.email)}</a>${q.phone ? ' · ' + esc(q.phone) : ''}</p>
