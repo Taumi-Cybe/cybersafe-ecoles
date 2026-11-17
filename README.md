@@ -35,7 +35,7 @@ Stack : Node 22, base SQLite intégrée (`node:sqlite`) ou PostgreSQL (`DATABASE
 | **Moyennes et évolution** | Élève → onglet *Bulletin* ; tableaux de bord | Moyennes cours / devoirs / quiz final / CTF / générale, courbe d'évolution (un point par jour), colonnes *Devoirs* et *Moyenne* côté enseignant, export CSV. |
 | **Mot de passe à la première connexion** | Tous les comptes créés par la direction | Mot de passe provisoire → changement obligatoire avant tout accès (`must_change_password`). Changement à tout moment via *Mot de passe* (`POST /api/change-password` avec confirmation). |
 | **Contenu** | Parcours supérieur | **22 cours** (10 au lycée), dont 7 nouveaux : Python, SQL, développement web, Active Directory, Git/DevOps, IA et données, gestion de projet et ITIL. **15 pages de cours minimum** dans chaque module (147 pages ajoutées, contenu défensif), exercices dans **tous** les modules (dont les 12 de sensibilisation). Lycée et supérieur n'ont aucun cours en commun. |
-| **Lycée : 10 cours** | Parcours lycée | Les 17 anciens cours sont regroupés en 10, sans perte de contenu : *Internet et les réseaux : du câble au cloud* (réseaux + infrastructure + cloud), *Programmer* (langages + Python), *Protéger ses comptes et ses appareils* (mots de passe + double authentification + Wi-Fi et malwares), *Vie privée et comportement en ligne* (RGPD + arnaques et infox + cyberharcèlement). Au démarrage, les résultats, devoirs, PDF et réglages de visibilité des anciens cours passent automatiquement au cours regroupé (meilleur résultat conservé). Après une modification des cours : `node scripts/gen-sample.js` met à jour la page d'accueil. |
+| **Lycée : 10 cours** | Parcours lycée | Les 17 anciens cours sont regroupés en 10, sans perte de contenu : *Internet et les réseaux : du câble au cloud* (réseaux + infrastructure + cloud), *Programmer* (langages + Python), *Protéger ses comptes et ses appareils* (mots de passe + double authentification + Wi-Fi et malwares), *Vie privée et comportement en ligne* (RGPD + arnaques et infox + cyberharcèlement). Au démarrage, les résultats, devoirs, PDF et réglages de visibilité des anciens cours passent automatiquement au cours regroupé (meilleur résultat conservé). Après une modification des cours : `node scripts/generation/gen-sample.js` met à jour la page d'accueil. |
 | **Plusieurs enseignants par classe** | Direction → onglet Classes → bouton *Enseignants* | Cases à cocher ; chaque enseignant de la classe la suit, donne des devoirs, règle la visibilité et rédige les appréciations. Un bandeau signale les enseignants rattachés à aucune classe, et l'enseignant sans classe voit quoi demander. `POST/PATCH /api/classes` acceptent `teacher_ids`. |
 | **Cours en PDF** | Enseignant / direction → onglet Cours | *Cours à partir d'un PDF*, ou *Ajouter un PDF* dans n'importe quel cours : une page « Document » lue directement dans le cours (lecteur du navigateur, plein écran, téléchargement). PDF vérifiés, 20 Mo maximum, 1 Go par établissement. Le quiz devient facultatif. Routes `POST /api/files`, `GET /api/files/:id`, `DELETE /api/files/:id`. |
 
@@ -82,7 +82,7 @@ Les tests utilisent le lanceur intégré à Node (`node:test`) et de vrais appel
 
 ## Modifier les cours
 
-Les cours sont dans `content.js` (sensibilisation), `courses-lycee.js` et `courses-superieur.js` (format commenté en tête de fichier ; mise en forme : **gras**, `code`, listes, blocs de code ; champs `intro`, `objectives`, `prerequisites`, `exercises` et `schema` par page). Au prochain démarrage, la base est mise à jour automatiquement **sans effacer les résultats des étudiants** (la mise à jour se fait seulement si le contenu a changé). Ajouter un module en fin de niveau est sans risque ; supprimer ou réordonner un module efface les résultats associés.
+Les cours sont dans `content/courses/` (un fichier par formation ou parcours, format commenté en tête de fichier ; mise en forme : **gras**, `code`, listes, blocs de code ; champs `intro`, `objectives`, `prerequisites`, `exercises` et `schema` par page). Au prochain démarrage, la base est mise à jour automatiquement **sans effacer les résultats des étudiants** (la mise à jour se fait seulement si le contenu a changé). Ajouter un module en fin de niveau est sans risque ; supprimer ou réordonner un module efface les résultats associés.
 
 ## Modifier les prix
 
@@ -90,31 +90,55 @@ Un seul fichier : `plans.js`.
 
 ## Déploiement
 
-Voir **[DEPLOY.md](DEPLOY.md)** : variables d'environnement, Docker / VPS / plateformes, Stripe, sauvegardes, liste de contrôle avant ouverture.
+Voir **[docs/DEPLOY.md](docs/DEPLOY.md)** : variables d'environnement, Docker / VPS / plateformes, Stripe, sauvegardes, liste de contrôle avant ouverture.
 
-Résumé : `cp .env.example .env`, le remplir, `npm run check`, puis `docker compose -f docker-compose.prod.yml up -d --build` (application + HTTPS automatique avec Caddy). Mises à jour : `./scripts/deploy.sh` sur le serveur, ou automatiquement à chaque fusion sur GitHub (DEPLOY.md §2 bis). Configurations prêtes pour Render (`render.yaml`), Fly.io (`fly.toml`) et Railway (`railway.json`). Santé du service : `GET /api/health`.
+Résumé : `cp .env.example .env`, le remplir, `npm run check`, puis `docker compose -f docker-compose.prod.yml up -d --build` (application + HTTPS automatique avec Caddy). Mises à jour : `./scripts/exploitation/deploy.sh` sur le serveur, ou automatiquement à chaque fusion sur GitHub (DEPLOY.md §2 bis). Configurations prêtes pour Render (`render.yaml`), Fly.io (`fly.toml`) et Railway (`railway.json`). Santé du service : `GET /api/health`.
 
-Lancement commercial (statut, Stripe en test, pilote, prospection) : **[LANCEMENT.md](LANCEMENT.md)**.
+Lancement commercial (statut, Stripe en test, pilote, prospection) : **[docs/LANCEMENT.md](docs/LANCEMENT.md)**.
 
-## Fichiers principaux
+## Organisation du projet
 
-| Fichier | Rôle |
-|---|---|
-| `server.js` | API Express, sécurité, sessions |
-| `billing.js`, `plans.js` | abonnement, Stripe, tarifs |
-| `purge.js` | conservation et suppression des données, tâche quotidienne |
-| `company.js`, `invoice.js` | identité de l'éditeur, devis et factures PDF |
-| `mailer.js` | e-mails transactionnels |
-| `scripts/check-config.js` | contrôle de la configuration (`npm run check`) |
-| `scripts/deploy.sh` | mise à jour du serveur avec sauvegarde et retour arrière automatique |
-| `Dockerfile`, `docker-compose*.yml`, `deploy/`, `render.yaml`, `fly.toml`, `railway.json`, `.github/` | hébergement et intégration continue |
-| `db.js` | SQLite, migrations, sauvegardes |
-| `content.js`, `courses-lycee.js`, `courses-superieur.js` | cours, défis interactifs et quiz |
-| `ctf.js`, `ctf-sup.js` | défis CTF par formation (solutions côté serveur uniquement, vérifiées par `test/ctf.test.js`) |
-| `report.js` | notes, moyennes, évolution, statut des devoirs, bulletins PDF |
-| `content-extra/` | compléments de cours (pages et exercices), fusionnés par titre de module |
-| `public/` | site ; `campus.js` (espace étudiant), `play.js` (défis, quiz final, CTF), `admin.js` + `staff.js` (établissement, enseignants) |
-| `test/` | tests automatisés |
+```
+cybersafe-ecoles/
+├── server/                    Backend (API Express)
+│   ├── index.js               point d'entrée : routes, sessions, sécurité HTTP
+│   ├── core/                  socle technique
+│   │   ├── db.js              base SQLite ou PostgreSQL, schéma, migrations, sauvegardes
+│   │   ├── storage.js         fichiers déposés : disque local ou stockage S3
+│   │   ├── vault.js           chiffrement des fichiers (AES-256-GCM)
+│   │   ├── security.js        contrôles des fichiers reçus, empreintes CSP
+│   │   ├── auth.js            mots de passe (scrypt)
+│   │   └── mailer.js          e-mails transactionnels
+│   ├── services/              fonctions métier
+│   │   ├── billing.js, plans.js        abonnements, Stripe, tarifs
+│   │   ├── invoice.js, company.js      devis, factures PDF, identité de l'éditeur
+│   │   ├── report.js                   notes, moyennes, bulletins PDF
+│   │   ├── chat.js                     messagerie et pièces jointes
+│   │   ├── purge.js                    conservation et suppression des données
+│   │   └── classorder.js               ordre des cours par classe
+│   └── assets/fonts/          polices des PDF générés
+├── content/                   Contenu pédagogique (données)
+│   ├── index.js               catalogue complet assemblé
+│   ├── programmes.js          formations (BTS, BUT, Licence, Bachelor, Master) et spécialités
+│   ├── courses/               cours par formation ; extra/ : compléments fusionnés par module
+│   ├── labs/                  travaux pratiques (consignes ; corrigés côté serveur uniquement)
+│   ├── ctf/                   défis CTF (solutions côté serveur uniquement)
+│   ├── missions.js, projects.js, captures.js
+├── public/                    Frontend (servi tel quel)
+│   ├── index.html, legal.html, owner.html
+│   ├── css/                   feuilles de style
+│   ├── js/                    scripts du site (campus.js : espace étudiant, play.js : défis et CTF,
+│   │                          admin.js + staff.js : établissement et enseignants…)
+│   ├── figures/, fiches/, labs/, ctf/, projets/   ressources générées (npm run assets)
+│   └── fonts/, vendor/        polices et bibliothèques
+├── scripts/
+│   ├── generation/            génération des figures, PDF et données (npm run assets)
+│   └── exploitation/          contrôle de config, déploiement, migration PostgreSQL, restauration, test de charge
+├── test/                      tests automatisés ; pentest/ : tests d'intrusion
+├── deploy/                    Caddy, audit et durcissement du serveur
+├── docs/                      DEPLOY.md, LANCEMENT.md, securite.md, socle des formations
+└── Dockerfile, docker-compose*.yml, Procfile, scalingo.json, render.yaml, fly.toml, railway.json
+```
 
 ## Droits d'auteur et licence
 

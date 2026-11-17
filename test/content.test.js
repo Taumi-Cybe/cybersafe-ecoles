@@ -20,12 +20,12 @@ const KINDS = ['num', 'text', 'choice', 'open', 'case'];
 test('plateforme 100 % supérieur : un catalogue complet, aucun cours de lycée', () => {
   assert.ok(content.every(m => m.level === 'superieur'));
   assert.ok(content.length >= 126);
-  const P = require('../programmes'); assert.equal(content.length, P.IDS.reduce((n, p) => n + Object.values(P.TRACKS[p]).reduce((a, l) => a + l.length, 0), 0), 'chaque cours dans un parcours');
+  const P = require('../content/programmes'); assert.equal(content.length, P.IDS.reduce((n, p) => n + Object.values(P.TRACKS[p]).reduce((a, l) => a + l.length, 0), 0), 'chaque cours dans un parcours');
   assert.equal(new Set(content.map(m => m.title)).size, content.length, 'titres uniques');
 });
 
-test('la page d\'accueil affiche la liste de cours à jour (node scripts/gen-sample.js)', () => {
-  global.window = {}; new Function(require('fs').readFileSync(require('path').join(__dirname, '..', 'public', 'sample.js'), 'utf8'))();
+test('la page d\'accueil affiche la liste de cours à jour (node scripts/generation/gen-sample.js)', () => {
+  global.window = {}; new Function(require('fs').readFileSync(require('path').join(__dirname, '..', 'public', 'js', 'sample.js'), 'utf8'))();
   assert.deepEqual(Object.keys(window.LEVEL_MODULES), ['superieur']);
   assert.deepEqual(window.LEVEL_MODULES.superieur, content.map(m => m.title));
   assert.equal(window.LEVEL_STATS.superieur.courses, content.length);
@@ -34,7 +34,7 @@ test('la page d\'accueil affiche la liste de cours à jour (node scripts/gen-sam
 });
 
 test('regroupement de cours : progrès, devoirs, PDF et visibilité passent au cours regroupé', async () => {
-  const { open, syncContent } = require('../db');
+  const { open, syncContent } = require('../server/core/db');
   const db = testDb();
   const mod = (title, extra = {}) => ({ level: 'superieur', title, summary: '', icon: '', category: 'Réseaux', duration: 15, steps: [], questions: [['q', ['a', 'b'], 0, '']], ...extra });
   // Ancien catalogue : trois cours séparés + un autre ; nouveau catalogue : les trois sont regroupés en un seul.
@@ -68,7 +68,7 @@ test('regroupement de cours : progrès, devoirs, PDF et visibilité passent au c
 
 
 test('trois grands modules : chaque cours est rangé dans Cybersécurité, IA & Data ou Développement', () => {
-  const mm = require('../public/modmap.js');
+  const mm = require('../public/js/modmap');
   for (const m of content) {
     const g = mm.groupOf(m.level, m.category);
     assert.ok(['Cybersécurité', 'IA & Data', 'Développement'].includes(g), `${m.title} : catégorie « ${m.category} » hors des 3 modules`);
@@ -77,7 +77,7 @@ test('trois grands modules : chaque cours est rangé dans Cybersécurité, IA & 
 });
 
 test('parcours : 15 parcours (filière × formation), disjoints, dans le bon domaine', () => {
-  const P = require('../programmes'), mm = require('../public/modmap.js');
+  const P = require('../content/programmes'), mm = require('../public/js/modmap');
   const sup = new Map(content.filter(m => m.level === 'superieur').map(m => [m.title, m]));
   const D = { cyber: 'Cybersécurité', iadata: 'IA & Data', dev: 'Développement' }, seen = new Set();
   for (const p of P.IDS) for (const s of Object.keys(D)) {
@@ -143,7 +143,7 @@ test('les illustrations (schema img) pointent vers des figures existantes', () =
 });
 
 test('TP (labs) : définis, défensifs, corrigés non vides, questions auto-corrigeables', () => {
-  const labs = require('../labs');
+  const labs = require('../content/labs');
   assert.ok(labs.LABS.length >= 6);
   for (const l of labs.LABS) {
     assert.equal(l.level, 'superieur');
@@ -163,7 +163,7 @@ test('TP (labs) : définis, défensifs, corrigés non vides, questions auto-corr
 });
 
 test('socle des formations : réseau, infrastructure et RGPD en cyber ; frontend et backend en dev ; stats, données et ML en IA & Data', () => {
-  const P = require('../programmes');
+  const P = require('../content/programmes');
   const cat = new Map(content.filter(m => m.level === 'superieur').map(m => [m.title, m.category]));
   const has = (list, cats) => list.some(t => cats.includes(cat.get(t)));
   for (const p of P.IDS) {

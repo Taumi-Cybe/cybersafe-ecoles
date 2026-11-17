@@ -71,7 +71,7 @@ else info "Docker absent"; fi
 section "Secrets et données"
 if [ -f "$DIR/.env" ]; then
   p=$(stat -c '%a' "$DIR/.env"); [ "$p" = "600" ] || [ "$p" = "400" ] && ok ".env lisible par son seul propriétaire ($p)" || ko ".env trop ouvert ($p)" "chmod 600 $DIR/.env"
-  for k in JWT_SECRET FILES_KEY OWNER_TOKEN APP_URL; do grep -qE "^$k=.+" "$DIR/.env" && ok "$k renseignée" || ko "$k absente de .env" "voir DEPLOY.md et docs/securite.md"; done
+  for k in JWT_SECRET FILES_KEY OWNER_TOKEN APP_URL; do grep -qE "^$k=.+" "$DIR/.env" && ok "$k renseignée" || ko "$k absente de .env" "voir docs/DEPLOY.md et docs/securite.md"; done
   grep -qE '^FILES_KEY=[0-9a-fA-F]{64}$' "$DIR/.env" || ko "FILES_KEY invalide" "openssl rand -hex 32 (et gardez une copie hors du serveur)"
   [ -d "$DIR/.git" ] && git -C "$DIR" ls-files --error-unmatch .env >/dev/null 2>&1 && ko ".env est suivi par Git !" "git rm --cached .env, puis changez TOUS les secrets"
 else info ".env introuvable dans $DIR (déploiement hors Docker Compose ?)"; fi

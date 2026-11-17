@@ -5,7 +5,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
-const labs = require('../labs');
+const labs = require('../content/labs');
 
 const DIR = path.join(__dirname, '..', 'public', 'labs');
 const txt = f => fs.readFileSync(path.join(DIR, f), 'utf8');

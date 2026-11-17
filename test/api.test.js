@@ -10,8 +10,8 @@ const os = require('os');
 const path = require('path');
 const Stripe = require('stripe');
 const { createApp } = require('../server');
-const { open, syncContent, backupNow } = require('../db');
-const plans = require('../plans');
+const { open, syncContent, backupNow } = require('../server/core/db');
+const plans = require('../server/services/plans');
 
 const WHSEC = 'whsec_test_secret';
 const realStripe = new Stripe('sk_test_dummy');
@@ -113,7 +113,7 @@ test('parcours complet : classe, comptes, élève, quiz, tableau de bord', async
 
     const s = ctx.client();
     assert.equal((await s.post('/api/login', { email: 'lea', password: st.password })).status, 200);
-    const P = require('../programmes'); const mods = (await s.get('/api/modules')).data; const NL = P.TRACKS.bts.cyber.length; assert.ok(NL >= 5); assert.equal(mods.length, NL); assert.ok(mods.every(m => m.level === 'superieur' && m.category));
+    const P = require('../content/programmes'); const mods = (await s.get('/api/modules')).data; const NL = P.TRACKS.bts.cyber.length; assert.ok(NL >= 5); assert.equal(mods.length, NL); assert.ok(mods.every(m => m.level === 'superieur' && m.category));
     const m = (await s.get('/api/modules/' + mods[0].id)).data; assert.ok(m.steps.length >= 4); assert.equal(m.questions.length, require('../content').find(x => x.title === m.title).questions.length); assert.ok(m.steps.some(x => x.kind), 'le module contient un défi interactif');
     assert.ok(!JSON.stringify(m.questions).includes('"answer"'), 'les bonnes réponses du quiz ne sont pas envoyées avec la leçon');
     const other = async db => (await db.prepare('SELECT id FROM modules WHERE title=?').get(P.TRACKS.bts.iadata[0])).id;
@@ -446,7 +446,7 @@ test('défis CTF : niveau, indices, drapeau, points, rang, jamais de solution en
     const mk = async n => { const u = (await admin.post('/api/users', { role: 'student', name: n, email: n.toLowerCase(), class_id: cls.id })).data; const c = ctx.client(); await c.post('/api/login', { email: n.toLowerCase(), password: u.password }); return c; };
     const a = await mk('Alice'), b = await mk('Bruno');
     const list = (await a.get('/api/ctf')).data;
-    const CT = require('../ctf'), cyberList = CT.forTrack('superieur', 'cyber');
+    const CT = require('../content/ctf'), cyberList = CT.forTrack('superieur', 'cyber');
     assert.equal(list.level, 'superieur'); assert.equal(list.challenges.length, cyberList.length, 'tronc commun + défis Cybersécurité'); assert.ok(list.challenges.every(c => c.level === 'superieur' && (c.tracks.includes('all') || c.tracks.includes('cyber'))));
     assert.ok(list.challenges.length >= 35); assert.equal(list.goal, 1200);
     const raw = JSON.stringify(list); assert.ok(!raw.includes('force_brute') && !raw.includes('check') && !raw.includes('solution'), 'aucun drapeau dans la réponse');
@@ -461,12 +461,12 @@ test('défis CTF : niveau, indices, drapeau, points, rang, jamais de solution en
     assert.equal((await b.get('/api/ctf')).data.rank, 2);
     assert.equal((await a.get('/api/dashboard')).status, 403);
     const dash = (await admin.get('/api/dashboard')).data[0].students.find(x => x.name === 'Alice'); assert.equal(dash.ctf, 155);
-    const preview = (await admin.get('/api/ctf?level=lycee')).data; assert.equal(preview.level, 'superieur', 'un seul parcours de défis'); assert.equal(preview.challenges.length, require('../ctf').CHALLENGES.length, 'la direction voit tout le catalogue');
-    const pDev = (await admin.get('/api/ctf?class_id=' + cls.id)).data; assert.equal(pDev.challenges.length, require('../ctf').forTrack('superieur', 'cyber').length, 'catalogue filtré par classe');
+    const preview = (await admin.get('/api/ctf?level=lycee')).data; assert.equal(preview.level, 'superieur', 'un seul parcours de défis'); assert.equal(preview.challenges.length, require('../content/ctf').CHALLENGES.length, 'la direction voit tout le catalogue');
+    const pDev = (await admin.get('/api/ctf?class_id=' + cls.id)).data; assert.equal(pDev.challenges.length, require('../content/ctf').forTrack('superieur', 'cyber').length, 'catalogue filtré par classe');
     assert.equal((await admin.post('/api/ctf/s-rot/flag', { flag: 'x' })).status, 403, 'seuls les étudiants soumettent');
     for (let i = 0; i < 30; i++) await b.post('/api/ctf/s-ssh/flag', { flag: 'x' + i });
     assert.equal((await b.post('/api/ctf/s-ssh/flag', { flag: 'y' })).status, 429, 'limitation des tentatives');
-    const all = require('../ctf').CHALLENGES; assert.ok(all.filter(c => c.level === 'superieur').length >= 60);
+    const all = require('../content/ctf').CHALLENGES; assert.ok(all.filter(c => c.level === 'superieur').length >= 60);
   } finally { ctx.close(); }
 });
 
@@ -480,7 +480,7 @@ test('devoirs : création, statuts automatiques, réponse écrite, droits enseig
     const st = (await admin.post('/api/users', { role: 'student', name: 'Inès', email: 'ines', class_id: cA.id })).data;
     const t = ctx.client(); await t.post('/api/login', { email: 'prof-d@test.fr', password: 'Phrase-solide-42' });
     const s = ctx.client(); await s.post('/api/login', { email: 'ines', password: st.password });
-    const P = require('../programmes');
+    const P = require('../content/programmes');
     const mod = (await ctx.db.prepare('SELECT id FROM modules WHERE title=?').get(P.TRACKS.bts.cyber[0])).id;
     const supMod = (await ctx.db.prepare('SELECT id FROM modules WHERE title=?').get(P.TRACKS.bts.iadata[0])).id;
     const future = new Date(Date.now() + 7 * 864e5).toISOString(), past = new Date(Date.now() - 864e5).toISOString();
@@ -610,7 +610,7 @@ test('cours créés par l\'établissement : édition, publication, visibilité, 
 });
 
 test('e-mails : bienvenue, mot de passe oublié, devis ; export des données', async () => {
-  const { createMailer } = require('../mailer');
+  const { createMailer } = require('../server/core/mailer');
   const outbox = [];
   const transport = { sendMail: async m => { outbox.push(m); return { messageId: 'x' }; } };
   const env = { JWT_SECRET: 'test-secret-test-secret', REGISTER_LIMIT: '1000', APP_URL: 'https://ecoles.test', OWNER_EMAIL: 'moi@cybersafe.test' };
@@ -660,7 +660,7 @@ test('e-mails : bienvenue, mot de passe oublié, devis ; export des données', a
 });
 
 test('e-mails : sans SMTP, rien ne casse', async () => {
-  const { createMailer } = require('../mailer');
+  const { createMailer } = require('../server/core/mailer');
   const m = createMailer({});
   const log = console.log; console.log = () => {};
   try { assert.equal(m.configured, false); assert.deepEqual(await m.welcome('a@b.c', { name: 'A', school: 'S', type: 'superieur', url: 'http://x' }), { skipped: true }); }
@@ -749,7 +749,7 @@ test('pages légales : informations publiques configurables, jamais le RIB', asy
 });
 
 test('vérification de la configuration de production', () => {
-  const { checkConfig } = require('../scripts/check-config');
+  const { checkConfig } = require('../scripts/exploitation/check-config');
   const os2 = require('os');
   const vide = checkConfig({});
   assert.ok(vide.errors.some(e => /JWT_SECRET/.test(e)) && vide.errors.some(e => /APP_URL/.test(e)));
@@ -824,7 +824,7 @@ test('suppression refusée tant qu\'un abonnement carte est en cours', async () 
 });
 
 test('maintenance : avertissement 7 jours avant, suppression après le délai, abonnés et payeurs Stripe épargnés', async () => {
-  const { runMaintenance } = require('../purge');
+  const { runMaintenance } = require('../server/services/purge');
   const ctx = boot();
   const sent = [];
   const mailer = { purgeWarning: async (to, o) => { sent.push({ to, ...o }); } };
@@ -981,7 +981,7 @@ test('visibilité des cours par classe (style Moodle) et séparation stricte des
     assert.equal(a.status, 200); assert.ok(a.data.classes.includes(L.classId));
     assert.equal((await L.s.get('/api/modules/' + m.id)).status, 200);
     // formations : un étudiant en cybersécurité n'accède jamais à un cours d'une autre formation
-    const P = require('../programmes');
+    const P = require('../content/programmes');
     const autre = (await ctx.db.prepare('SELECT id FROM modules WHERE title=? AND school_id IS NULL').get(P.TRACKS.master.iadata[0])).id;
     assert.equal((await L.s.get('/api/modules/' + autre)).status, 403);
     assert.equal((await L.s.post(`/api/modules/${autre}/exercises/0`, { answer: '1' })).status, 403);
@@ -1164,7 +1164,7 @@ test('cours PDF : dépôt vérifié, page Document, accès élève selon le cour
     // suppression : refusée tant que le fichier sert, nettoyage des orphelins après le retrait du cours
     assert.equal((await L.t.del('/api/files/' + f.id)).status, 409);
     await L.t.del('/api/courses/' + c.id);
-    const { runMaintenance } = require('../purge');
+    const { runMaintenance } = require('../server/services/purge');
     assert.equal((await runMaintenance({ db: ctx.db, env: {}, store: ctx.app.locals.store })).files, 0, 'moins de 24 h : conservé');
     const r2 = await runMaintenance({ db: ctx.db, env: {}, store: ctx.app.locals.store, now: Date.now() + 2 * 864e5 });
     assert.equal(r2.files, 1); assert.equal(await ctx.app.locals.store.get(stored), null, 'fichier effacé du stockage');
@@ -1188,7 +1188,7 @@ test('cours PDF : quota de l\'établissement et effacement avec l\'établissemen
 });
 
 test('TP : énoncé et données pour l\'élève, réponses et corrigé réservés aux enseignants', async () => {
-  const ctx = boot(); const labs = require('../labs');
+  const ctx = boot(); const labs = require('../content/labs');
   try {
     const { admin, schoolId } = await school(ctx, 'tp', 'superieur');
     await ctx.db.prepare("UPDATE schools SET status='active', plan='ecole', period_end=? WHERE id=?").run(new Date(Date.now() + 1e10).toISOString(), schoolId);
@@ -1293,7 +1293,7 @@ test('rendu : date limite bloquante, tentative unique, dépôt de fichier, mot d
 
 test('TP : compte rendu PDF déposé dans le TP, tentative unique, date limite, accès enseignant, suppressions', async () => {
   const ctx = boot(); const PDF = Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.alloc(300, 32)]);
-  const { runMaintenance, deleteSchool } = require('../purge');
+  const { runMaintenance, deleteSchool } = require('../server/services/purge');
   try {
     const { admin, schoolId } = await school(ctx, 'cr', 'superieur');
     await ctx.db.prepare("UPDATE schools SET status='active', plan='ecole', period_end=? WHERE id=?").run(new Date(Date.now() + 1e10).toISOString(), schoolId);
@@ -1502,7 +1502,7 @@ test('carnet de notes : saisie manuelle, modification, bulletin par module', asy
 });
 
 test('filières : chaque niveau (BTS, Licence…) a son propre catalogue de cours', async () => {
-  const prog = require('../programmes');
+  const prog = require('../content/programmes');
   const ctx = boot();
   try {
     const { admin } = await school(ctx, 'fil', 'superieur');
@@ -1535,7 +1535,7 @@ test('filières : chaque niveau (BTS, Licence…) a son propre catalogue de cour
 });
 
 test('spécialité : une classe « IA & Data » ne voit que les cours de ce domaine', async () => {
-  const mm = require('../public/modmap.js');
+  const mm = require('../public/js/modmap');
   const ctx = boot();
   try {
     const { admin } = await school(ctx, 'spe', 'superieur');
@@ -1561,7 +1561,7 @@ test('spécialité : une classe « IA & Data » ne voit que les cours de ce doma
 });
 
 test('parcours : filière × formation = des cours propres, aucun en commun entre parcours', async () => {
-  const P = require('../programmes');
+  const P = require('../content/programmes');
   const ctx = boot();
   try {
     const { admin } = await school(ctx, 'parc', 'superieur');
@@ -1673,7 +1673,7 @@ test('missions professionnelles : adaptées à la formation et données en devoi
     const { admin } = await school(ctx, 'mis', 'superieur');
     const cyber = (await admin.post('/api/classes', { name: 'BTS SIO 2', level: 'superieur', programme: 'bts', specialite: 'cyber' })).data;
     const data = (await admin.post('/api/classes', { name: 'Master 2 Data', level: 'superieur', programme: 'master', specialite: 'iadata' })).data;
-    const M = require('../missions');
+    const M = require('../content/missions');
     const mc = (await admin.get('/api/missions?class_id=' + cyber.id)).data, md = (await admin.get('/api/missions?class_id=' + data.id)).data;
     assert.ok(mc.length >= 2 && mc.every(m => m.specialite === 'cyber' && m.programme === 'bts'));
     assert.ok(md.length >= 2 && md.every(m => m.specialite === 'iadata' && m.programme === 'master'));
@@ -1685,14 +1685,14 @@ test('missions professionnelles : adaptées à la formation et données en devoi
     assert.equal(r.status, 200);
     // Toutes les grilles font 20 points, chaque formation a au moins deux missions.
     for (const x of M.MISSIONS) assert.equal(x.rubric.reduce((a, b) => a + b[1], 0), 20, x.id);
-    const P = require('../programmes');
+    const P = require('../content/programmes');
     for (const p of Object.keys(P.TRACKS)) for (const s of Object.keys(P.TRACKS[p])) assert.ok(M.forClass({ level: 'superieur', programme: p, specialite: s }).length >= 2, `${p} × ${s}`);
     assert.equal(M.forClass({ level: 'superieur' }).length, 0, 'aucune mission sans formation');
   } finally { ctx.close(); }
 });
 
 test('projets de soutenance : un par formation, lancés en jalons + soutenance', async () => {
-  const PJ = require('../projects'), P = require('../programmes');
+  const PJ = require('../content/projects'), P = require('../content/programmes');
   for (const p of Object.keys(P.TRACKS)) for (const s of Object.keys(P.TRACKS[p])) assert.ok(PJ.forClass({ level: 'superieur', programme: p, specialite: s }).length >= 1, `${p} × ${s}`);
   for (const p of PJ.PROJECTS) {
     assert.equal(p.milestones.reduce((a, m) => a + m.points, 0), 16, p.id + ' : jalons sur 16');
@@ -1725,7 +1725,7 @@ test('projets de soutenance : un par formation, lancés en jalons + soutenance',
 });
 
 /* ───────── Sécurité de bout en bout ───────── */
-const sec = require('../security');
+const sec = require('../server/core/security');
 const crypto = require('crypto');
 
 test('sécurité : en-têtes stricts (CSP sans script en ligne non autorisé), CSRF refusé', async () => {
@@ -1739,8 +1739,11 @@ test('sécurité : en-têtes stricts (CSP sans script en ligne non autorisé), C
     // le script en ligne de la page d'accueil est autorisé par son empreinte, et aucune page n'a de gestionnaire on…=
     const html = await r.text();
     for (const h of sec.inlineScriptHashes(html)) assert.ok(scriptSrc.includes(h), 'empreinte du script de la page');
-    for (const f of fs.readdirSync(path.join(__dirname, '..', 'public')).filter(f => /\.(js|html)$/.test(f)))
-      assert.ok(!/\son(click|load|error|submit|change|input)=/.test(fs.readFileSync(path.join(__dirname, '..', 'public', f), 'utf8')), `gestionnaire en ligne dans ${f}`);
+    const pub = path.join(__dirname, '..', 'public');
+    const pages = [...fs.readdirSync(pub).filter(f => f.endsWith('.html')), ...fs.readdirSync(path.join(pub, 'js')).filter(f => f.endsWith('.js')).map(f => 'js/' + f)];
+    assert.ok(pages.length >= 18, 'pages et scripts du site introuvables');
+    for (const f of pages)
+      assert.ok(!/\son(click|load|error|submit|change|input)=/.test(fs.readFileSync(path.join(pub, f), 'utf8')), `gestionnaire en ligne dans ${f}`);
     assert.equal(r.headers.get('cross-origin-opener-policy'), 'same-origin');
     assert.equal(r.headers.get('x-frame-options'), 'DENY');
 

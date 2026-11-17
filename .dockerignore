@@ -3,6 +3,8 @@ data
 .env
 .git
 test
+scripts/generation
+docs
 *.md
 *.log
 Dockerfile
