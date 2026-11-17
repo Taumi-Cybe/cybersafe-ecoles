@@ -3,3 +3,6 @@ data
 .env
 *.log
 .DS_Store
+
+# Journaux fournis aux élèves pour les TP : ce sont des ressources du site, pas des journaux de l'application
+!public/labs/*.log
