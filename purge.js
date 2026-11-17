@@ -1,4 +1,5 @@
 'use strict';
+const { asStore } = require('./storage');
 // Conservation et suppression des données (promesses des CGV et du contrat de sous-traitance RGPD) :
 // - un établissement dont l'accès a pris fin est supprimé DATA_RETENTION_DAYS jours plus tard (30 par défaut),
 //   après un e-mail d'avertissement 7 jours avant ;
@@ -27,7 +28,8 @@ function purgeAt(s, env, now = Date.now()) {
 
 // Supprime toutes les données d'un établissement. L'établissement reste comme trace minimale (nom, statut « deleted »)
 // pour que ses factures restent consultables.
-async function deleteSchool(db, schoolId, { uploadDir } = {}) {
+async function deleteSchool(db, schoolId, { store, uploadDir } = {}) {
+  store = asStore(store || uploadDir);
   const sid = Number(schoolId);
   const users = 'SELECT id FROM users WHERE school_id=?', mods = 'SELECT id FROM modules WHERE school_id=?';
   await db.transaction(async () => {
@@ -54,8 +56,8 @@ async function deleteSchool(db, schoolId, { uploadDir } = {}) {
     await db.prepare(`UPDATE schools SET status='deleted', deleted_at=?, director_name=NULL, director_title=NULL, signature=NULL, city=NULL,
       owner_note=NULL, purge_warned_for=NULL WHERE id=?`).run(new Date().toISOString(), sid);
   })();
-  // Les PDF déposés par l'établissement sont effacés du disque.
-  if (uploadDir) require('fs').rmSync(require('path').join(uploadDir, String(sid)), { recursive: true, force: true });
+  // Les fichiers déposés par l'établissement sont effacés du stockage (disque ou S3).
+  if (store) await store.delPrefix(String(sid));
 }
 
 // Un abonnement Stripe encore vivant ne doit jamais conduire à supprimer les données d'un client qui paie
@@ -70,7 +72,8 @@ async function stillPaying(s, stripe) {
 }
 
 // Passe quotidienne. Renvoie un compte rendu (utile pour les journaux et les tests).
-async function runMaintenance({ db, env = process.env, mailer, stripe, appUrl = '', uploadDir, now = Date.now() }) {
+async function runMaintenance({ db, env = process.env, mailer, stripe, appUrl = '', store, uploadDir, now = Date.now() }) {
+  store = asStore(store || uploadDir);
   const out = { warned: [], deleted: [], skipped: [], quotes: 0, resets: 0, files: 0 };
     // Seuls les fichiers réellement orphelins : PDF de cours rattachés à aucun cours, dépôts de devoir jamais validés,
   // comptes rendus de TP sans étudiant. Les rendus validés des étudiants ne sont JAMAIS effacés ici.
@@ -81,7 +84,7 @@ async function runMaintenance({ db, env = process.env, mailer, stripe, appUrl = 
       OR (kind='subject' AND id NOT IN (SELECT file_id FROM assignments WHERE file_id IS NOT NULL)))`).all(new Date(now - DAY).toISOString());
   for (const f of orphans) {
     await db.prepare('DELETE FROM files WHERE id=?').run(f.id);
-    if (uploadDir) require('fs').rmSync(require('path').join(uploadDir, f.storage), { force: true });
+    if (store) await store.del(f.storage);
     out.files++;
   }
   if (/^(0|off|false|non)$/i.test(String(env.AUTO_PURGE ?? ''))) return out;
@@ -93,7 +96,7 @@ async function runMaintenance({ db, env = process.env, mailer, stripe, appUrl = 
     const when = end + keep;
     if (now >= when) {
       if (await stillPaying(s, stripe)) { out.skipped.push(s.id); console.warn(`Suppression reportée : l'établissement n°${s.id} a encore un abonnement Stripe actif.`); continue; }
-      await deleteSchool(db, s.id, { uploadDir }); out.deleted.push(s.id);
+      await deleteSchool(db, s.id, { store }); out.deleted.push(s.id);
       console.log(`Données supprimées (fin d'accès + ${retentionDays(env)} j) : établissement n°${s.id}`);
     } else if (when - now <= WARN_DAYS * DAY) {
       const date = new Date(when).toISOString();

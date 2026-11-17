@@ -1,4 +1,5 @@
 'use strict';
+const { asStore } = require('./storage');
 const { seq } = require('./db');
 // Messagerie de l'établissement (simple, façon Teams) :
 // - un fil par classe : les étudiants de la classe, ses enseignants et la direction ;
@@ -27,7 +28,7 @@ const ALLOWED = { pdf: '%PDF', zip: 'PK', docx: 'PK', xlsx: 'PK', pptx: 'PK', od
   png: '\x89PNG', jpg: '\xff\xd8\xff', jpeg: '\xff\xd8\xff', gif: 'GIF8', webp: 'RIFF', txt: null, csv: null, md: null, py: null, sql: null, pcap: null, pcapng: null, log: null };
 const MIME = { pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' };
 
-function mount({ app, db, auth, gate, text, uploadDir, quotaOf, UPLOAD_MAX, express, rate, vault }) {
+function mount({ app, db, auth, gate, text, store, quotaOf, UPLOAD_MAX, express, rate, vault }) {
   // (schéma créé par db.js à l'ouverture de la base)
   const now = () => new Date().toISOString();
   const me = async req => await db.prepare('SELECT u.id,u.name,u.role,u.school_id,u.class_id,s.type FROM users u JOIN schools s ON s.id=u.school_id WHERE u.id=?').get(req.user.id);
@@ -170,8 +171,7 @@ function mount({ app, db, auth, gate, text, uploadDir, quotaOf, UPLOAD_MAX, expr
     const used = (await db.prepare('SELECT COALESCE(SUM(size),0) n FROM files WHERE school_id=?').get(u.school_id)).n;
     if (used + buf.length > (await quotaOf(u.school_id))) return res.status(413).json({ error: 'Espace de stockage de l\'établissement plein.' });
     const stored = `${u.school_id}/chat/` + crypto.randomBytes(16).toString('hex') + '.' + ext;
-    fs.mkdirSync(path.join(uploadDir, String(u.school_id), 'chat'), { recursive: true });
-    fs.writeFileSync(path.join(uploadDir, stored), vault.seal(buf), { mode: 0o600 });
+    await store.put(stored, vault.seal(buf));
     const id = Number((await db.prepare("INSERT INTO files (school_id,author_id,name,size,sha256,storage,kind,created_at) VALUES (?,?,?,?,?,?,'chat',?)")
       .run(u.school_id, u.id, name, buf.length, crypto.createHash('sha256').update(buf).digest('hex'), stored, now())).lastInsertRowid);
     res.json({ file_id: id, name, size: buf.length });
@@ -183,19 +183,19 @@ function mount({ app, db, auth, gate, text, uploadDir, quotaOf, UPLOAD_MAX, expr
     if (!f) return res.status(404).json({ error: 'Fichier introuvable.' });
     const m = await db.prepare('SELECT conversation_id FROM chat_messages WHERE file_id=? AND deleted_at IS NULL').get(f.id);
     if (!(m ? await access(u, m.conversation_id) : f.author_id === u.id)) return res.status(403).json({ error: 'Accès refusé.' });
-    const abs = path.join(uploadDir, f.storage);
-    if (!abs.startsWith(path.resolve(uploadDir) + path.sep) || !fs.existsSync(abs)) return res.status(404).json({ error: 'Fichier introuvable.' });
+    const enc = await store.get(f.storage);
+    if (!enc) return res.status(404).json({ error: 'Fichier introuvable.' });
     const ext = (f.name.match(/\.([a-z0-9]{1,8})$/i)?.[1] || '').toLowerCase();
     const inline = !req.query.download && MIME[ext];
     res.set({ 'Content-Type': inline ? MIME[ext] : 'application/octet-stream', 'X-Content-Type-Options': 'nosniff',
       'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename="${f.name.replace(/[^\x20-\x7e]/g, '_').replace(/"/g, '')}"; filename*=UTF-8''${encodeURIComponent(f.name)}`,
       'Cache-Control': 'private, max-age=300', 'Content-Security-Policy': "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox" });
-    res.end(vault.open(fs.readFileSync(abs)));   // déchiffré à la volée (AES-256-GCM)
+    res.end(vault.open(enc));   // déchiffré à la volée (AES-256-GCM)
   });
 }
 
 // Effacement : messages, fichiers et conversations privées d'un utilisateur (droit à l'effacement).
-async function purgeUser(db, uploadDir, uid) {
+async function purgeUser(db, store, uid) {
   const files = await db.prepare("SELECT id,storage FROM files WHERE author_id=? AND kind='chat'").all(uid);
   const direct = (await db.prepare("SELECT id FROM chat_conversations WHERE kind='direct' AND (user_a=? OR user_b=?)").all(uid, uid)).map(r => r.id);
   for (const cid of direct) {
@@ -206,24 +206,25 @@ async function purgeUser(db, uploadDir, uid) {
   }
   await db.prepare('DELETE FROM chat_messages WHERE user_id=?').run(uid);
   await db.prepare('DELETE FROM chat_reads WHERE user_id=?').run(uid);
-  await rmFiles(db, uploadDir, files);
+  await rmFiles(db, store, files);
 }
-async function purgeClass(db, uploadDir, classId) {
+async function purgeClass(db, store, classId) {
   const c = await db.prepare("SELECT id FROM chat_conversations WHERE kind='class' AND class_id=?").get(classId); if (!c) return;
   const files = await db.prepare('SELECT f.id,f.storage FROM chat_messages m JOIN files f ON f.id=m.file_id WHERE m.conversation_id=?').all(c.id);
   await db.prepare('DELETE FROM chat_messages WHERE conversation_id=?').run(c.id);
   await db.prepare('DELETE FROM chat_reads WHERE conversation_id=?').run(c.id);
   await db.prepare('DELETE FROM chat_conversations WHERE id=?').run(c.id);
-  await rmFiles(db, uploadDir, files);
+  await rmFiles(db, store, files);
 }
 async function purgeSchool(db, schoolId) {
   await db.prepare('DELETE FROM chat_reads WHERE conversation_id IN (SELECT id FROM chat_conversations WHERE school_id=?)').run(schoolId);
   await db.prepare('DELETE FROM chat_messages WHERE conversation_id IN (SELECT id FROM chat_conversations WHERE school_id=?)').run(schoolId);
   await db.prepare('DELETE FROM chat_conversations WHERE school_id=?').run(schoolId);
 }
-async function rmFiles(db, uploadDir, files) {
+async function rmFiles(db, store, files) {
+  store = asStore(store);
   const seen = new Set();
-  for (const f of files) { if (seen.has(f.id)) continue; seen.add(f.id); try { if (uploadDir) fs.unlinkSync(path.join(uploadDir, f.storage)); } catch {} await db.prepare('DELETE FROM files WHERE id=?').run(f.id); }
+  for (const f of files) { if (seen.has(f.id)) continue; seen.add(f.id); if (store) await store.del(f.storage); await db.prepare('DELETE FROM files WHERE id=?').run(f.id); }
 }
 
 module.exports = { mount, SCHEMA, purgeUser, purgeClass, purgeSchool };

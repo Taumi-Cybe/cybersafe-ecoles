@@ -9,6 +9,7 @@ const nodeFs = require('fs');
 // Fiches de cours PDF (public/fiches/manifest.json : titre du cours → nom de fichier).
 const FICHES = (() => { try { return JSON.parse(nodeFs.readFileSync(path.join(__dirname, 'public', 'fiches', 'manifest.json'), 'utf8')); } catch { return {}; } })();
 const { open, syncContent, startBackups } = require('./db');
+const { createStorage } = require('./storage');
 const plans = require('./plans');
 const { createBilling } = require('./billing');
 const { hashPassword, verifyPassword, genPassword } = require('./auth');
@@ -43,6 +44,8 @@ function createApp(opts = {}) {
   const dbFile = env.DB_FILE || path.join(__dirname, 'data', 'data.db');
   // Fichiers déposés (PDF des cours) : sur le même disque persistant que la base, sauf réglage contraire.
   const uploadDir = env.UPLOAD_DIR || path.join(path.dirname(dbFile), 'uploads');
+  // Fichiers : dossier local, ou stockage objet S3 si S3_BUCKET est défini (obligatoire sur un disque éphémère, ex. Scalingo).
+  const store = opts.store || createStorage(env, uploadDir);
   const UPLOAD_MAX = Math.max(1, Number(env.UPLOAD_MAX_MB || 20)) * 1048576;
   // Espace de stockage d'un établissement : fixe si UPLOAD_QUOTA_MB est défini, sinon 1 Go + 100 Mo par étudiant
   // (cours en PDF, rendus de devoirs et comptes rendus de TP avec captures d'écran).
@@ -56,7 +59,7 @@ function createApp(opts = {}) {
   // (la référence est d'abord détachée : clés étrangères actives)
   const rmRenduFiles = async (sqlWhere, ...params) => {
     for (const f of await db.prepare(`SELECT f.id,f.storage FROM files f WHERE f.kind='submission' AND f.id IN (SELECT file_id FROM submissions WHERE file_id IS NOT NULL AND ${sqlWhere})`).all(...params)) {
-      try { require('fs').unlinkSync(require('path').join(uploadDir, f.storage)); } catch {}
+      await store.del(f.storage);
       await db.prepare('UPDATE submissions SET file_id=NULL WHERE file_id=?').run(f.id);
       await db.prepare('DELETE FROM files WHERE id=?').run(f.id);
     }
@@ -65,7 +68,7 @@ function createApp(opts = {}) {
   const rmLabReports = async (sqlWhere, ...params) => {
     const files = await db.prepare(`SELECT f.id,f.storage FROM files f WHERE f.kind='lab-report' AND f.id IN (SELECT file_id FROM lab_reports WHERE ${sqlWhere})`).all(...params);
     await db.prepare(`DELETE FROM lab_reports WHERE ${sqlWhere}`).run(...params);
-    for (const f of files) { try { require('fs').unlinkSync(require('path').join(uploadDir, f.storage)); } catch {} await db.prepare('DELETE FROM files WHERE id=?').run(f.id); }
+    for (const f of files) { await store.del(f.storage); await db.prepare('DELETE FROM files WHERE id=?').run(f.id); }
   };
   // Démarrage : base prête (schéma créé ou mis à jour) puis catalogue de cours synchronisé. Les requêtes attendent.
   const ready = (async () => { await db.ready; await syncContent(db); })();
@@ -91,7 +94,7 @@ function createApp(opts = {}) {
   const sweep = setInterval(() => { const now = Date.now(); for (const [k, b] of buckets) if (b.reset < now) buckets.delete(k); }, 600000); sweep.unref();
 
   const app = express();
-  app.locals.vault = vault; app.locals.db = db; app.locals.stripe = stripe; app.locals.billing = billing; app.locals.mailer = mailer; app.locals.dbFile = dbFile; app.locals.uploadDir = uploadDir; app.locals.sweep = sweep;
+  app.locals.vault = vault; app.locals.db = db; app.locals.stripe = stripe; app.locals.billing = billing; app.locals.mailer = mailer; app.locals.dbFile = dbFile; app.locals.uploadDir = uploadDir; app.locals.store = store; app.locals.sweep = sweep;
   app.disable('x-powered-by');
   app.locals.ready = ready;
   app.use((req, res, next) => { ready.then(() => next(), next); });   // aucune requête servie avant la fin du démarrage
@@ -524,7 +527,7 @@ function createApp(opts = {}) {
     if (s.stripe_subscription_id && (s.status === 'active' || s.status === 'past_due') && !s.cancel_at_period_end)
       return res.status(409).json({ error: 'Un abonnement par carte est en cours : résiliez-le d\'abord avec « Gérer l\'abonnement », puis revenez supprimer l\'établissement.' });
     const to = EMAIL.test(u.email) ? u.email : null;
-    await purge.deleteSchool(db, s.id, { uploadDir });
+    await purge.deleteSchool(db, s.id, { store });
     console.log(`Établissement n°${s.id} supprimé par sa direction.`);
     if (to) mailer.schoolDeleted(to, { name: u.name, school: s.name }).catch(() => {});
     res.clearCookie('token').json({ ok: true });
@@ -667,7 +670,7 @@ function createApp(opts = {}) {
       await db.prepare('DELETE FROM assignment_grades WHERE assignment_id IN (SELECT id FROM assignments WHERE class_id=?)').run(c.id);
       await db.prepare('DELETE FROM class_modules WHERE class_id=?').run(c.id);
       await db.prepare('DELETE FROM class_teachers WHERE class_id=?').run(c.id);
-      await require('./chat').purgeClass(db, uploadDir, c.id);
+      await require('./chat').purgeClass(db, store, c.id);
       await db.prepare('DELETE FROM project_runs WHERE class_id=?').run(c.id);
       await db.prepare('DELETE FROM assignments WHERE class_id=?').run(c.id);
       await db.prepare('UPDATE users SET class_id=NULL WHERE class_id=?').run(c.id); await db.prepare('DELETE FROM classes WHERE id=?').run(c.id);
@@ -798,7 +801,7 @@ function createApp(opts = {}) {
       for (const t of ['assignment_grades', 'report_comments', 'exercise_responses', 'grades_history']) await db.prepare(`DELETE FROM ${t} WHERE user_id=?`).run(u.id);
       await db.prepare('UPDATE classes SET teacher_id=NULL WHERE teacher_id=?').run(u.id);
       await db.prepare('DELETE FROM class_teachers WHERE user_id=?').run(u.id);
-      await require('./chat').purgeUser(db, uploadDir, u.id);
+      await require('./chat').purgeUser(db, store, u.id);
       await db.prepare('DELETE FROM users WHERE id=?').run(u.id);
     })();
     res.json({ ok: true });
@@ -1084,8 +1087,7 @@ function createApp(opts = {}) {
     const used = (await db.prepare('SELECT COALESCE(SUM(size),0) n FROM files WHERE school_id=?').get(req.user.school_id)).n;
     if (used + buf.length > (await quotaOf(req.user.school_id))) return res.status(413).json({ error: 'Espace de stockage de l\'établissement plein.' });
     const stored = 'rendus/' + crypto.randomBytes(16).toString('hex') + '.pdf';
-    fs.mkdirSync(path.join(uploadDir, String(req.user.school_id), 'rendus'), { recursive: true });
-    fs.writeFileSync(path.join(uploadDir, String(req.user.school_id), stored), vault.seal(buf), { mode: 0o600 });
+    await store.put(`${req.user.school_id}/${stored}`, vault.seal(buf));
     const now = new Date().toISOString();
     await db.transaction(async () => {
       const fid = Number((await db.prepare("INSERT INTO files (school_id,author_id,name,size,sha256,storage,kind,created_at) VALUES (?,?,?,?,?,?,'lab-report',?)")
@@ -1106,10 +1108,10 @@ function createApp(opts = {}) {
     }
     const row = await db.prepare('SELECT f.* FROM lab_reports r JOIN files f ON f.id=r.file_id WHERE r.user_id=? AND r.lab_id=?').get(sid, l.id);
     if (!row) return res.status(404).json({ error: 'Aucun compte rendu déposé.' });
-    const abs = path.resolve(uploadDir, row.storage);
-    if (!abs.startsWith(path.resolve(uploadDir) + path.sep) || !fs.existsSync(abs)) return res.status(404).json({ error: 'Fichier introuvable.' });
+    const enc = row && await store.get(row.storage);
+    if (!enc) return res.status(404).json({ error: 'Fichier introuvable.' });
     res.set({ 'Content-Disposition': `attachment; filename="${row.name.replace(/[^\x20-\x7e]/g, '_').replace(/"/g, '')}"; filename*=UTF-8''${encodeURIComponent(row.name)}`, 'Content-Type': 'application/pdf', 'Cache-Control': 'private, max-age=60' });
-    res.end(vault.open(fs.readFileSync(abs)));   // déchiffré à la volée (AES-256-GCM)
+    res.end(vault.open(enc));   // déchiffré à la volée (AES-256-GCM)
   });
   app.post('/api/labs/:id/submit', auth(['student']), gate, async (req, res) => {
     const l = await ownLab(req, res); if (!l) return;
@@ -1364,7 +1366,7 @@ function createApp(opts = {}) {
     if (!a.file_id) return;
     const f = await db.prepare('SELECT storage FROM files WHERE id=?').get(a.file_id);
     await db.prepare('UPDATE assignments SET file_id=NULL WHERE id=?').run(a.id);
-    if (f) { try { fs.unlinkSync(path.join(uploadDir, f.storage)); } catch {} await db.prepare('DELETE FROM files WHERE id=?').run(a.file_id); }
+    if (f) { await store.del(f.storage); await db.prepare('DELETE FROM files WHERE id=?').run(a.file_id); }
   };
   app.post('/api/assignments/:id/subject', auth(['admin', 'teacher']), gate, express.raw({ type: () => true, limit: UPLOAD_MAX }), async (req, res) => {
     const a = await staffAssignment(req, req.params.id); if (!a) return res.status(404).json({ error: 'Devoir introuvable.' });
@@ -1378,8 +1380,7 @@ function createApp(opts = {}) {
     const used = (await db.prepare('SELECT COALESCE(SUM(size),0) n FROM files WHERE school_id=?').get(req.user.school_id)).n;
     if (used + buf.length > (await quotaOf(req.user.school_id))) return res.status(413).json({ error: 'Espace de stockage de l\'établissement plein.' });
     const stored = `${req.user.school_id}/sujets/${crypto.randomBytes(16).toString('hex')}.pdf`;
-    fs.mkdirSync(path.join(uploadDir, String(req.user.school_id), 'sujets'), { recursive: true });
-    fs.writeFileSync(path.join(uploadDir, stored), vault.seal(buf), { mode: 0o600 });
+    await store.put(stored, vault.seal(buf));
     await db.transaction(async () => {
       await dropSubject(a);
       const fid = Number((await db.prepare("INSERT INTO files (school_id,author_id,name,size,sha256,storage,kind,created_at) VALUES (?,?,?,?,?,?,'subject',?)")
@@ -1397,13 +1398,13 @@ function createApp(opts = {}) {
     const a = req.user.role === 'student' ? await myAssignment(req, req.params.id) : await staffAssignment(req, req.params.id);
     if (!a || !a.file_id) return res.status(404).json({ error: 'Aucun sujet joint.' });
     const f = await db.prepare('SELECT * FROM files WHERE id=? AND school_id=?').get(a.file_id, req.user.school_id);
-    const abs = f && path.join(uploadDir, f.storage);
-    if (!f || !abs.startsWith(path.resolve(uploadDir) + path.sep) || !fs.existsSync(abs)) return res.status(404).json({ error: 'Fichier introuvable.' });
+    const enc = f && await store.get(f.storage);
+    if (!f || !enc) return res.status(404).json({ error: 'Fichier introuvable.' });
     const inline = req.query.inline === '1';
     res.set({ 'Content-Type': 'application/pdf', 'Cache-Control': 'private, max-age=60', 'X-Content-Type-Options': 'nosniff',
       'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename="${f.name.replace(/[^\x20-\x7e]/g, '_').replace(/"/g, '')}"; filename*=UTF-8''${encodeURIComponent(f.name)}`,
       ...(inline ? { 'X-Frame-Options': 'SAMEORIGIN', 'Content-Security-Policy': "frame-ancestors 'self'" } : {}) });
-    res.end(vault.open(fs.readFileSync(abs)));
+    res.end(vault.open(enc));
   });
   // Date limite dépassée : plus aucun rendu possible. Tentative unique : une fois rendu, c'est verrouillé.
   const pastDue = a => Date.parse(a.due_at) < Date.now();
@@ -1427,12 +1428,11 @@ function createApp(opts = {}) {
     if (used + buf.length > (await quotaOf(req.user.school_id))) return res.status(413).json({ error: `Espace de stockage de l'établissement plein.` });
     // Nettoie un éventuel fichier déposé mais non encore validé par cet étudiant pour ce devoir.
     for (const old of await db.prepare("SELECT id,storage FROM files WHERE author_id=? AND kind='submission' AND id NOT IN (SELECT file_id FROM submissions WHERE file_id IS NOT NULL)").all(req.user.id)) {
-      try { fs.unlinkSync(path.join(uploadDir, old.storage)); } catch {}
+      await store.del(old.storage);
       await db.prepare('DELETE FROM files WHERE id=?').run(old.id);
     }
-    const dir = path.join(uploadDir, String(req.user.school_id), 'rendus'), stored = 'rendus/' + crypto.randomBytes(16).toString('hex') + (ext ? '.' + ext : '');
-    fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(uploadDir, String(req.user.school_id), stored), vault.seal(buf), { mode: 0o600 });
+    const stored = 'rendus/' + crypto.randomBytes(16).toString('hex') + (ext ? '.' + ext : '');
+    await store.put(`${req.user.school_id}/${stored}`, vault.seal(buf));
     const id = Number((await db.prepare("INSERT INTO files (school_id,author_id,name,size,sha256,storage,kind,created_at) VALUES (?,?,?,?,?,?,'submission',?)")
       .run(req.user.school_id, req.user.id, name, buf.length, crypto.createHash('sha256').update(buf).digest('hex'), `${req.user.school_id}/${stored}`, new Date().toISOString())).lastInsertRowid);
     res.json({ file_id: id, name, size: buf.length });
@@ -1462,10 +1462,10 @@ function createApp(opts = {}) {
     const row = a.kind === 'lab' ? await db.prepare('SELECT f.* FROM lab_reports r JOIN files f ON f.id=r.file_id WHERE r.user_id=? AND r.lab_id=?').get(sid, a.ref)
       : await db.prepare('SELECT f.* FROM submissions s JOIN files f ON f.id=s.file_id WHERE s.assignment_id=? AND s.user_id=?').get(a.id, sid);
     if (!row) return res.status(404).json({ error: 'Aucun fichier rendu.' });
-    const abs = path.join(uploadDir, row.storage);
-    if (!abs.startsWith(path.resolve(uploadDir) + path.sep) || !fs.existsSync(abs)) return res.status(404).json({ error: 'Fichier introuvable.' });
+    const enc = row && await store.get(row.storage);
+    if (!enc) return res.status(404).json({ error: 'Fichier introuvable.' });
     res.set({ 'Content-Disposition': `attachment; filename="${row.name.replace(/[^\x20-\x7e]/g, '_').replace(/"/g, '')}"; filename*=UTF-8''${encodeURIComponent(row.name)}`, 'Content-Type': 'application/octet-stream', 'Cache-Control': 'private, max-age=60' });
-    res.end(vault.open(fs.readFileSync(abs)));   // déchiffré à la volée (AES-256-GCM)
+    res.end(vault.open(enc));   // déchiffré à la volée (AES-256-GCM)
   });
   // Notation par l'enseignant : note (sur le barème du devoir) et commentaire. Une fois noté, la réponse est verrouillée.
   app.post('/api/assignments/:id/grade', auth(['admin', 'teacher']), gate, async (req, res) => {
@@ -1558,7 +1558,7 @@ function createApp(opts = {}) {
     const f = await renduFileRow(r.k); if (!f) return res.status(404).json({ error: 'Fichier introuvable.' });
     let author = null, pages = null;
     try {
-      const buf = vault.open(fs.readFileSync(path.join(uploadDir, f.storage))), txt = buf.toString('latin1');
+      const buf = vault.open(await store.get(f.storage)), txt = buf.toString('latin1');
       author = pdfAuthor(txt);
       const p = txt.match(/\/Type\s*\/Page(?!s)/g); pages = p ? p.length : null;
     } catch {}
@@ -1579,12 +1579,12 @@ function createApp(opts = {}) {
   app.get('/api/rendus/file', auth(['admin', 'teacher']), gate, async (req, res) => {
     const r = await oneRendu(req, res); if (!r) return;
     const f = await renduFileRow(r.k); if (!f) return res.status(404).json({ error: 'Aucun fichier pour ce rendu.' });
-    const abs = path.resolve(uploadDir, f.storage);
-    if (!abs.startsWith(path.resolve(uploadDir) + path.sep) || !fs.existsSync(abs)) return res.status(404).json({ error: 'Fichier introuvable.' });
+    const enc = f && await store.get(f.storage);
+    if (!enc) return res.status(404).json({ error: 'Fichier introuvable.' });
     const isPdf = /\.pdf$/i.test(f.name);
     res.set({ 'Content-Disposition': `${isPdf && req.query.inline ? 'inline' : 'attachment'}; filename="${f.name.replace(/[^\x20-\x7e]/g, '_').replace(/"/g, '')}"; filename*=UTF-8''${encodeURIComponent(f.name)}`,
       'Content-Type': isPdf ? 'application/pdf' : 'application/octet-stream', 'Cache-Control': 'private, max-age=60', 'X-Content-Type-Options': 'nosniff' });
-    res.end(vault.open(fs.readFileSync(abs)));   // déchiffré à la volée (AES-256-GCM)
+    res.end(vault.open(enc));   // déchiffré à la volée (AES-256-GCM)
   });
   // Noter un rendu. TP donné en devoir ou devoir : la note va au devoir (et donc au bulletin) ; TP libre : note propre au compte rendu.
   app.post('/api/rendus/grade', auth(['admin', 'teacher']), gate, async (req, res) => {
@@ -1824,9 +1824,8 @@ function createApp(opts = {}) {
     let name = 'document.pdf'; try { name = decodeURIComponent(String(req.get('x-file-name') || name)); } catch {}
     name = name.replace(/[\u0000-\u001f\\/:*?"<>|]+/g, ' ').trim().slice(0, 150) || 'document.pdf';
     if (!/\.pdf$/i.test(name)) name += '.pdf';
-    const dir = path.join(uploadDir, String(req.user.school_id)), stored = crypto.randomBytes(16).toString('hex') + '.pdf';
-    fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, stored), vault.seal(buf), { mode: 0o600 });
+    const stored = crypto.randomBytes(16).toString('hex') + '.pdf';
+    await store.put(`${req.user.school_id}/${stored}`, vault.seal(buf));
     const id = Number((await db.prepare("INSERT INTO files (school_id,author_id,name,size,sha256,storage,kind,created_at) VALUES (?,?,?,?,?,?,'course',?)")
       .run(req.user.school_id, req.user.id, name, buf.length, crypto.createHash('sha256').update(buf).digest('hex'), `${req.user.school_id}/${stored}`, new Date().toISOString())).lastInsertRowid);
     res.json({ id, name, size: buf.length });
@@ -1839,19 +1838,19 @@ function createApp(opts = {}) {
       let visible = false; for (const r of mods) if (await studentModule(req, r.module_id)) { visible = true; break; }
       if (!visible) return res.status(403).json(NOT_AVAILABLE);
     }
-    const abs = path.join(uploadDir, f.storage);
-    if (!abs.startsWith(path.resolve(uploadDir) + path.sep) || !fs.existsSync(abs)) return res.status(404).json({ error: 'Fichier introuvable.' });
+    const enc = f && await store.get(f.storage);
+    if (!enc) return res.status(404).json({ error: 'Fichier introuvable.' });
     const disp = req.query.download ? 'attachment' : 'inline';
     res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `${disp}; filename="${f.name.replace(/[^\x20-\x7e]/g, '_').replace(/"/g, '')}"; filename*=UTF-8''${encodeURIComponent(f.name)}`,
       'Cache-Control': 'private, max-age=300', 'X-Frame-Options': 'SAMEORIGIN', 'Content-Security-Policy': "frame-ancestors 'self'" });
-    res.end(vault.open(fs.readFileSync(abs)));   // déchiffré à la volée (AES-256-GCM)
+    res.end(vault.open(enc));   // déchiffré à la volée (AES-256-GCM)
   });
   app.delete('/api/files/:id', auth(['admin', 'teacher']), gate, async (req, res) => {
     const f = await fileRow(req, req.params.id); if (!f) return res.status(404).json({ error: 'Fichier introuvable.' });
     if (req.user.role === 'teacher' && f.author_id !== req.user.id) return res.status(403).json({ error: 'Seul l\'auteur du fichier ou la direction peut le supprimer.' });
     if (await db.prepare('SELECT 1 FROM course_files WHERE file_id=?').get(f.id)) return res.status(409).json({ error: 'Ce fichier est utilisé dans un cours : retirez-le d\'abord du cours.' });
     await db.prepare('DELETE FROM files WHERE id=?').run(f.id);
-    fs.rmSync(path.join(uploadDir, f.storage), { force: true });
+    await store.del(f.storage);
     res.json({ ok: true });
   });
 
@@ -2062,7 +2061,7 @@ function createApp(opts = {}) {
   });
 
   /* ───── Messagerie ───── */
-  require('./chat').mount({ app, db, auth, gate, text, uploadDir, quotaOf, UPLOAD_MAX, express, rate, vault });
+  require('./chat').mount({ app, db, auth, gate, text, store, quotaOf, UPLOAD_MAX, express, rate, vault });
 
   /* ───── Site ───── */
   app.use('/api', (req, res) => res.status(404).json({ error: 'Introuvable.' }));
@@ -2093,7 +2092,7 @@ if (require.main === module) {
     for (const m of [...errors, ...warnings]) console.warn('Configuration : ' + m);
   }
   const stopBackups = startBackups(db, env.BACKUP_DIR || path.join(path.dirname(dbFile), 'backups'), require('./vault').createVault(env));
-  const stopMaintenance = purge.startMaintenance({ db, env, mailer: app.locals.mailer, stripe: app.locals.stripe, uploadDir: app.locals.uploadDir, appUrl: (env.APP_URL || '').replace(/\/$/, '') });
+  const stopMaintenance = purge.startMaintenance({ db, env, mailer: app.locals.mailer, stripe: app.locals.stripe, store: app.locals.store, appUrl: (env.APP_URL || '').replace(/\/$/, '') });
   const server = app.listen(Number(env.PORT) || 3000, () => console.log(`CyberSafe Écoles prête sur le port ${server.address().port}`));
   // Connexions persistantes : plus longues que celles du navigateur et du reverse proxy (Caddy, Nginx),
   // sinon le serveur coupe une connexion au moment où le client la réutilise (ECONNRESET sous forte charge).

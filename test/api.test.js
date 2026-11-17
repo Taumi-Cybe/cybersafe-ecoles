@@ -2,6 +2,7 @@
 // Tests de bout en bout de l'API (node --test). Aucune dépendance, aucune connexion à Stripe : le client Stripe est simulé,
 // mais les webhooks sont vraiment signés et vérifiés par la bibliothèque officielle.
 const testDb = require('./testdb');
+const { testS3 } = testDb;
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -24,7 +25,7 @@ function boot(extra = {}) {
     billingPortal: { sessions: { create: async p => { calls.portal.push(p); return { url: 'https://portal.stripe.test/p/1' }; } } },
     subscriptions: { retrieve: async id => { calls.retrieve.push(id); return subs[id]; } }
   };
-  const env = { JWT_SECRET: 'test-secret-test-secret', STRIPE_WEBHOOK_SECRET: WHSEC, REGISTER_LIMIT: '1000', CONTACT_EMAIL: 'contact@test.fr', UPLOAD_DIR: fs.mkdtempSync(path.join(os.tmpdir(), 'cs-up-')), ...extra };
+  const env = { JWT_SECRET: 'test-secret-test-secret', STRIPE_WEBHOOK_SECRET: WHSEC, REGISTER_LIMIT: '1000', CONTACT_EMAIL: 'contact@test.fr', UPLOAD_DIR: fs.mkdtempSync(path.join(os.tmpdir(), 'cs-up-')), ...testS3(), ...extra };
   const app = createApp({ env, db: testDb(), stripe });
   const server = app.listen(0);
   const base = `http://127.0.0.1:${server.address().port}`;
@@ -1136,7 +1137,7 @@ test('cours PDF : dépôt vérifié, page Document, accès élève selon le cour
     assert.equal(up.status, 200); const f = await up.json();
     assert.ok(!/[\/\\]/.test(f.name), 'nom de fichier nettoyé'); assert.equal(f.size, PDF.length);
     const stored = (await ctx.db.prepare('SELECT storage FROM files WHERE id=?').get(f.id)).storage;
-    assert.ok(fs.existsSync(path.join(ctx.app.locals.uploadDir, stored)));
+    assert.ok(await ctx.app.locals.store.get(stored), 'fichier stocké');
     // l'élève n'y a pas accès tant qu'aucun cours publié ne l'utilise
     assert.equal((await L.s.get('/api/files/' + f.id)).status, 403);
     assert.equal((await L.t.post('/api/courses', { title: 'Réseau', pages: [{ kind: 'pdf', title: 'Support', file_id: 99999 }] })).status, 400, 'fichier inconnu');
@@ -1164,9 +1165,9 @@ test('cours PDF : dépôt vérifié, page Document, accès élève selon le cour
     assert.equal((await L.t.del('/api/files/' + f.id)).status, 409);
     await L.t.del('/api/courses/' + c.id);
     const { runMaintenance } = require('../purge');
-    assert.equal((await runMaintenance({ db: ctx.db, env: {}, uploadDir: ctx.app.locals.uploadDir })).files, 0, 'moins de 24 h : conservé');
-    const r2 = await runMaintenance({ db: ctx.db, env: {}, uploadDir: ctx.app.locals.uploadDir, now: Date.now() + 2 * 864e5 });
-    assert.equal(r2.files, 1); assert.ok(!fs.existsSync(path.join(ctx.app.locals.uploadDir, stored)), 'fichier effacé du disque');
+    assert.equal((await runMaintenance({ db: ctx.db, env: {}, store: ctx.app.locals.store })).files, 0, 'moins de 24 h : conservé');
+    const r2 = await runMaintenance({ db: ctx.db, env: {}, store: ctx.app.locals.store, now: Date.now() + 2 * 864e5 });
+    assert.equal(r2.files, 1); assert.equal(await ctx.app.locals.store.get(stored), null, 'fichier effacé du stockage');
   } finally { ctx.close(); }
 });
 
@@ -1177,11 +1178,11 @@ test('cours PDF : quota de l\'établissement et effacement avec l\'établissemen
     const big = Buffer.concat([Buffer.from('%PDF-'), Buffer.alloc(5 * 1048576)]);
     assert.equal((await upload(ctx, L.t, big)).status, 200);
     assert.equal((await upload(ctx, L.t, big)).status, 413, 'quota de 10 Mo dépassé');
-    const dir = path.join(ctx.app.locals.uploadDir, String(L.schoolId));
-    assert.ok(fs.existsSync(dir));
+    const keys = (await ctx.db.prepare('SELECT storage FROM files WHERE school_id=?').all(L.schoolId)).map(r => r.storage);
+    assert.ok(keys.length); for (const k of keys) assert.ok(await ctx.app.locals.store.get(k));
     const del = await fetch(ctx.base + '/api/school', { method: 'DELETE', headers: { 'Content-Type': 'application/json', Cookie: L.admin.cookie() }, body: JSON.stringify({ password: 'Phrase-solide-42', confirm: 'Établissement quota' }) });
     assert.equal(del.status, 200);
-    assert.ok(!fs.existsSync(dir), 'PDF effacés avec l\'établissement');
+    for (const k of keys) assert.equal(await ctx.app.locals.store.get(k), null, 'PDF effacés avec l\'établissement');
     assert.equal((await ctx.db.prepare('SELECT COUNT(*) n FROM files WHERE school_id=?').get(L.schoolId)).n, 0);
   } finally { ctx.close(); }
 });
@@ -1336,7 +1337,7 @@ test('TP : compte rendu PDF déposé dans le TP, tentative unique, date limite, 
     assert.equal((await sc.postRaw(`/api/labs/${lab3}/report`, PDF, { 'Content-Type': 'application/pdf', 'x-file-name': 'ssh.pdf' })).status, 403);
     // la maintenance quotidienne ne supprime pas les rendus validés, même anciens
     await ctx.db.prepare("UPDATE files SET created_at='2020-01-01T00:00:00.000Z'").run();
-    await runMaintenance({ db: ctx.db, env: { AUTO_PURGE: 'off' }, uploadDir: ctx.app.locals.uploadDir });
+    await runMaintenance({ db: ctx.db, env: { AUTO_PURGE: 'off' }, store: ctx.app.locals.store });
     assert.equal((await tc.getRaw(`/api/labs/${lab}/report/${stu.id}`)).status, 200, 'compte rendu conservé');
     // suppression d'un élève qui a fait un TP et déposé un compte rendu
     await sc2.post(`/api/labs/${lab}/submit`, { answers: { 0: 4 } });
@@ -1886,13 +1887,13 @@ test('sécurité : confirmation d\'identité pour l\'export, fichiers chiffrés 
     const up = await sc.postRaw(`/api/assignments/${hw.id}/upload`, PDF, { 'Content-Type': 'application/pdf', 'x-file-name': 'rapport.pdf' });
     assert.equal(up.status, 200);
     const f = await ctx.db.prepare('SELECT storage FROM files WHERE id=?').get(up.data.file_id);
-    const onDisk = fs.readFileSync(path.join(ctx.app.locals.uploadDir, f.storage));
+    const onDisk = await ctx.app.locals.store.get(f.storage);
     assert.equal(onDisk.subarray(0, 4).toString(), 'CSE1'); assert.ok(!onDisk.includes(Buffer.from('Données personnelles')), 'contenu illisible sur le disque');
     await sc.post(`/api/assignments/${hw.id}/submit`, { file_id: up.data.file_id });
     const dl = await admin.getRaw(`/api/assignments/${hw.id}/file/${st.id}`);
     assert.equal(dl.status, 200); assert.ok(dl.body.equals(PDF), 'fichier restitué intact');
     // altération du fichier chiffré : détectée (pas de contenu falsifié servi)
-    onDisk[onDisk.length - 1] ^= 1; fs.writeFileSync(path.join(ctx.app.locals.uploadDir, f.storage), onDisk);
+    onDisk[onDisk.length - 1] ^= 1; await ctx.app.locals.store.put(f.storage, onDisk);
     assert.notEqual((await admin.getRaw(`/api/assignments/${hw.id}/file/${st.id}`)).status, 200);
 
     // Sauvegarde chiffrée, restaurable avec la clé (SQLite ; sous PostgreSQL, sauvegardes de l'hébergeur)
@@ -1938,11 +1939,11 @@ test('devoir avec sujet PDF de l\'enseignant : dépôt chiffré, lecture par la 
     assert.equal((await admin.getRaw(`/api/assignments/${hw.id}/subject`)).status, 200, 'la direction peut le consulter');
     // chiffré sur le disque
     const f = await ctx.db.prepare('SELECT f.storage FROM assignments a JOIN files f ON f.id=a.file_id WHERE a.id=?').get(hw.id);
-    assert.equal(fs.readFileSync(path.join(ctx.app.locals.uploadDir, f.storage)).subarray(0, 4).toString(), 'CSE1');
+    assert.equal((await ctx.app.locals.store.get(f.storage)).subarray(0, 4).toString(), 'CSE1');
     // remplacement : l'ancien fichier est effacé
     const V2 = Buffer.concat([Buffer.from('%PDF-1.7\nversion 2\n'), Buffer.alloc(100, 32)]);
     assert.equal((await up(tc, V2, 'sujet-v2.pdf')).status, 200);
-    assert.ok(!fs.existsSync(path.join(ctx.app.locals.uploadDir, f.storage)), 'ancien sujet supprimé');
+    assert.equal(await ctx.app.locals.store.get(f.storage), null, 'ancien sujet supprimé');
     assert.equal((await ctx.db.prepare("SELECT COUNT(*) n FROM files WHERE kind='subject'").get()).n, 1);
     assert.ok((await sc.getRaw(`/api/assignments/${hw.id}/subject`)).body.equals(V2));
     // suppression du devoir : le sujet disparaît avec lui
