@@ -31,7 +31,7 @@ CyberSafe Écoles traite des données personnelles d'étudiants et d'enseignants
 
 1. `JWT_SECRET` (64 caractères aléatoires) et **`FILES_KEY`** (`openssl rand -hex 32`). Conservez une copie de `FILES_KEY` **hors du serveur** (coffre de mots de passe de l'entreprise, accès restreint). Ces secrets vont uniquement dans le fichier `.env` du serveur ou dans les secrets de l'hébergeur, **jamais** dans le dépôt Git.
 2. HTTPS obligatoire (Caddy / hébergeur), `NODE_ENV=production`. Vérifier : `npm run check`.
-3. **Sauvegardes hors site** : les sauvegardes quotidiennes chiffrées (`data-AAAA-MM-JJ.db.enc`, 7 jours) sont sur le même disque ; copiez-les chaque jour vers un autre lieu (stockage objet en France/UE). Testez une restauration chaque trimestre : `node scripts/restore-backup.js <fichier.db.enc> <nouveau.db>`.
+3. **Sauvegardes hors site** : les sauvegardes quotidiennes chiffrées (`data-AAAA-MM-JJ.db.enc`, 7 jours) sont sur le même disque ; copiez-les chaque jour vers un autre lieu (stockage objet en France/UE). Testez une restauration chaque trimestre : `node scripts/exploitation/restore-backup.js <fichier.db.enc> <nouveau.db>`.
 4. Serveur : mises à jour de sécurité automatiques, pare-feu (ports 22, 80, 443 seulement), connexion SSH par clé uniquement, pas de compte `root` direct, 2FA sur le compte de l'hébergeur et sur GitHub.
 5. Dépendances : `npm audit --omit=dev` à chaque mise à jour (0 vulnérabilité connue à la date de ce document).
 6. Activer la double authentification sur le compte de direction, puis la rendre obligatoire pour le personnel.

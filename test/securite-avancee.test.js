@@ -137,8 +137,10 @@ test('alertes e-mail : nouvelle connexion du personnel, mot de passe ou double a
 
 test('interface : aucun texte saisi par un utilisateur réinjecté sans échappement depuis un attribut data-*', () => {
   const fs = require('fs'), path = require('path');
-  const dir = path.join(__dirname, '..', 'public'); const bad = [];
-  for (const f of fs.readdirSync(dir).filter(x => x.endsWith('.js'))) {
+  const dir = path.join(__dirname, '..', 'public', 'js'); const bad = [];
+  const list = fs.readdirSync(dir).filter(x => x.endsWith('.js'));
+  assert.ok(list.length >= 15, 'scripts du site introuvables : ' + dir);
+  for (const f of list) {
     fs.readFileSync(path.join(dir, f), 'utf8').split('\n').forEach((l, i) => {
       for (const m of l.matchAll(/\$\{([^}]*dataset\.(name|title|label|text|login|comment)[^}]*)\}/g)) if (!/^\s*esc\(/.test(m[1])) bad.push(`${f}:${i + 1} ${m[0]}`);
     });

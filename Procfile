@@ -1,1 +1,1 @@
-web: node --disable-warning=ExperimentalWarning server.js
+web: node --disable-warning=ExperimentalWarning server/index.js

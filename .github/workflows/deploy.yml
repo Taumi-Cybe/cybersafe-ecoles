@@ -1,6 +1,6 @@
 # Mise en ligne automatique : quand les tests sont verts sur main, le serveur se met à jour tout seul.
 # Inactif tant que les secrets DEPLOY_HOST, DEPLOY_USER et DEPLOY_SSH_KEY ne sont pas définis
-# (Settings → Secrets and variables → Actions). Mode d'emploi : DEPLOY.md, « Mise en ligne automatique ».
+# (Settings → Secrets and variables → Actions). Mode d'emploi : docs/DEPLOY.md, « Mise en ligne automatique ».
 name: Deploy
 on:
   workflow_run:
@@ -43,7 +43,7 @@ jobs:
           else echo "::warning::DEPLOY_KNOWN_HOSTS absent : empreinte du serveur acceptée sans vérification."; ssh-keyscan -p "$PORT_" "$HOST" > ~/.ssh/known_hosts 2>/dev/null; fi
       - name: Mise à jour du serveur
         if: steps.cfg.outputs.ok == 'true'
-        run: ssh -i ~/.ssh/id_deploy -p "$PORT_" -o BatchMode=yes "$USER_@$HOST" "cd '$DIR' && ./scripts/deploy.sh"
+        run: ssh -i ~/.ssh/id_deploy -p "$PORT_" -o BatchMode=yes "$USER_@$HOST" "cd '$DIR' && ./scripts/exploitation/deploy.sh"
       - name: Vérification publique
         if: steps.cfg.outputs.ok == 'true' && env.APP_URL != ''
         run: |

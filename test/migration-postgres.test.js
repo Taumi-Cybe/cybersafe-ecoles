@@ -8,8 +8,8 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { createApp } = require('../server');
-const { open } = require('../db');
-const { migrate } = require('../scripts/migrer-vers-postgres');
+const { open } = require('../server/core/db');
+const { migrate } = require('../scripts/exploitation/migrer-vers-postgres');
 const { testS3 } = require('./testdb');
 
 const PG = process.env.TEST_DATABASE_URL;

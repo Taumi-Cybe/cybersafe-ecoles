@@ -1,6 +1,6 @@
 'use strict';
 const test = require('node:test'), assert = require('node:assert');
-const { publicInfo, copyrightYears } = require('../company');
+const { publicInfo, copyrightYears } = require('../server/services/company');
 
 test('droits d\'auteur : titulaire et années', () => {
   assert.equal(copyrightYears(new Date('2026-10-22')), '2026');

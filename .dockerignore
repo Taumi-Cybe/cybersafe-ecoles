@@ -3,8 +3,11 @@ data
 .env
 .git
 test
+scripts/generation
+docs
 *.md
 *.log
+!public/labs/*.log
 Dockerfile
 docker-compose.yml
 .github
