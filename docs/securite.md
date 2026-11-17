@@ -21,7 +21,7 @@ CyberSafe Écoles traite des données personnelles d'étudiants et d'enseignants
 
 ### Données
 - **Cloisonnement** : chaque requête est filtrée par établissement ; un étudiant n'accède qu'aux cours de sa formation, un enseignant qu'aux classes dont il a la charge.
-- **Chiffrement au repos (AES-256-GCM)** des fichiers déposés (cours, devoirs, rendus, comptes rendus de TP, pièces jointes de la messagerie), des secrets 2FA et des sauvegardes. Un fichier modifié sur le disque est détecté et refusé.
+- **Chiffrement au repos (AES-256-GCM)** des fichiers déposés (cours, devoirs, rendus, comptes rendus de TP, pièces jointes de la messagerie), des secrets 2FA et des sauvegardes. Un fichier modifié sur le disque est détecté et refusé. Avec un stockage objet S3 (Scalingo), les fichiers y sont envoyés **déjà chiffrés** : le fournisseur ne détient jamais la clé (`FILES_KEY`), et une clé d'objet est validée (pas de « ../ ») avant tout accès. PostgreSQL : connexion chiffrée (TLS), requêtes paramétrées uniquement, délai maximal par requête (`PG_STATEMENT_TIMEOUT_MS`).
 - **Dépôts contrôlés** : taille limitée, type vérifié par la signature du fichier (pas seulement l'extension), noms de fichiers assainis, quotas par établissement.
 - **Journal de sécurité** (direction → Sécurité) : connexions et échecs, déconnexions, mots de passe, 2FA, comptes créés / supprimés, imports, exports, notes saisies, changements de politique, avec date, adresse IP et navigateur. Conservé 1 an puis effacé automatiquement.
 - **Minimisation et effacement** : suppression d'un compte = effacement de ses résultats, rendus, messages et fichiers ; suppression d'un établissement = effacement complet ; purge automatique après la fin d'abonnement (délai indiqué dans les CGV).

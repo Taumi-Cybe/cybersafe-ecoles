@@ -147,11 +147,208 @@ const MIGRATIONS = [
   ['assignments', 'file_id', 'INTEGER']
 ];
 
-function open(file) {
+// ───────────────────────────────────────────────────────────────────────────────────────────────────────────
+// Accès à la base : une interface ASYNCHRONE commune à deux moteurs.
+//  • SQLite (node:sqlite) : développement, tests, petite installation sur un serveur avec disque persistant ;
+//  • PostgreSQL (DATABASE_URL / SCALINGO_POSTGRESQL_URL) : hébergement en PaaS (Scalingo), dont le disque est effacé
+//    à chaque redémarrage.
+// Le code écrit `await db.prepare(sql).get(...)`, `.all(...)`, `.run(...)`, `await db.transaction(async () => …)()`,
+// avec du SQL au dialecte SQLite ; il est traduit automatiquement pour PostgreSQL (paramètres $n, INSERT OR IGNORE,
+// MAX à deux arguments, IS ?, CURRENT_TIMESTAMP, identifiant inséré…).
+// Les transactions sont sérialisées (comme BEGIN IMMEDIATE sous SQLite) : aucune requête d'un autre utilisateur ne
+// s'intercale au milieu d'une écriture groupée.
+// ───────────────────────────────────────────────────────────────────────────────────────────────────────────
+const { AsyncLocalStorage } = require('async_hooks');
+const txCtx = new AsyncLocalStorage();
+const initCtx = new AsyncLocalStorage();   // requêtes de l'initialisation elle-même : elles n'attendent pas la fin de l'initialisation
+const NOW_TXT = "to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS')";
+const isPg = target => /^postgres(ql)?:\/\//.test(String(target || ''));
+const norm = p => p.map(v => v === undefined ? null : v === true ? 1 : v === false ? 0 : v);
+
+// Schéma PostgreSQL déduit du schéma SQLite : types, clés auto-incrémentées, dates par défaut, ordre des tables
+// (une table référencée doit exister avant celle qui la référence).
+function pgSchema(sql) {
+  const stmts = sql.replace(/--[^\n]*/g, '').split(';').map(x => x.trim()).filter(Boolean);
+  const tables = [], others = [];
+  for (let st of stmts) {
+    st = st.replace(/\bid INTEGER PRIMARY KEY\b/g, 'id BIGSERIAL PRIMARY KEY')
+      .replace(/\bINTEGER\b/g, 'BIGINT').replace(/\bREAL\b/g, 'DOUBLE PRECISION').replace(/\bBLOB\b/g, 'BYTEA')
+      .replace(/DEFAULT CURRENT_TIMESTAMP/g, `DEFAULT (${NOW_TXT})`);
+    const m = /^CREATE TABLE IF NOT EXISTS (\w+)/i.exec(st);
+    if (m) tables.push({ name: m[1], st, refs: [...st.matchAll(/REFERENCES (\w+)/g)].map(r => r[1]).filter(r => r !== m[1]) });
+    else others.push(st);
+  }
+  const done = new Set(), out = [];
+  const visit = (t, seen = new Set()) => {
+    if (done.has(t.name) || seen.has(t.name)) return; seen.add(t.name);
+    for (const r of t.refs) { const d = tables.find(x => x.name === r); if (d) visit(d, seen); }
+    done.add(t.name); out.push(t.st);
+  };
+  tables.forEach(t => visit(t));
+  return [...out, ...others];
+}
+
+// Traduction d'une requête au dialecte SQLite vers PostgreSQL (mise en cache).
+const ID_TABLES = new Set();
+const pgCache = new Map();
+function toPg(sql) {
+  let hit = pgCache.get(sql); if (hit) return hit;
+  let q = sql, ignore = false;
+  if (/^\s*INSERT OR IGNORE INTO/i.test(q)) { q = q.replace(/INSERT OR IGNORE INTO/i, 'INSERT INTO'); ignore = true; }
+  q = q.replace(/\bCURRENT_TIMESTAMP\b/g, NOW_TXT)
+    .replace(/\bMAX\(\s*([^(),]+?)\s*,\s*([^(),]+?)\s*\)/gi, 'GREATEST($1, $2)')
+    .replace(/\bMIN\(\s*([^(),]+?)\s*,\s*([^(),]+?)\s*\)/gi, 'LEAST($1, $2)')
+    .replace(/\bIS\s+\?/g, 'IS NOT DISTINCT FROM ?')
+    .replace(/\bIFNULL\(/gi, 'COALESCE(');
+  // paramètres positionnels « ? » → $1, $2… (hors chaînes)
+  let n = 0, out = '', quote = null;
+  for (const c of q) { if (quote) { if (c === quote) quote = null; out += c; } else if (c === "'" || c === '"') { quote = c; out += c; } else if (c === '?') out += '$' + (++n); else out += c; }
+  q = out.trim().replace(/;$/, '');
+  const ins = /^INSERT\s+INTO\s+(\w+)/i.exec(q);
+  if (ignore) q += ' ON CONFLICT DO NOTHING';
+  if (ins && ID_TABLES.has(ins[1]) && !/\bRETURNING\b/i.test(q)) q += ' RETURNING id';
+  hit = { sql: q, insert: !!ins };
+  pgCache.set(sql, hit);
+  return hit;
+}
+
+// Erreurs PostgreSQL : messages compatibles avec ceux de SQLite (le code teste parfois « UNIQUE constraint »),
+// et données invalides (texte dans un champ numérique, nombre hors limites) signalées comme erreurs de saisie (400).
+function pgError(e) {
+  if (e.code === '23505') e.message = 'UNIQUE constraint failed: ' + (e.detail || e.message);
+  else if (e.code === '23503') e.message = 'FOREIGN KEY constraint failed: ' + (e.detail || e.message);
+  else if (/^22/.test(e.code || '')) { e.status = 400; e.expose = true; e.message = 'Donnée invalide.'; }
+  return e;
+}
+
+function openSqlite(file) {
   if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true });
   const raw = new DatabaseSync(file);
   raw.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA synchronous = NORMAL;');
-  raw.exec(SCHEMA + require('./chat').SCHEMA + `
+  // Une seule connexion : pendant une transaction, les requêtes des autres utilisateurs attendent sa fin.
+  let active = null, ready = null;
+  const wait = async () => {
+    if (ready && !initCtx.getStore()) await ready;
+    while (active && txCtx.getStore() !== active.store) await active.done;
+  };
+  const stmt = sql => {
+    let st; const get = () => (st ||= raw.prepare(sql));
+    return {
+      get: async (...p) => { await wait(); return get().get(...norm(p)); },
+      all: async (...p) => { await wait(); return get().all(...norm(p)); },
+      run: async (...p) => { await wait(); const r = get().run(...norm(p)); return { changes: Number(r.changes), lastInsertRowid: Number(r.lastInsertRowid) }; }
+    };
+  };
+  return {
+    kind: 'sqlite', raw, file,
+    prepare: stmt,
+    exec: async sql => { await wait(); raw.exec(sql); },
+    transaction: fn => async (...args) => {
+      if (txCtx.getStore()) return fn(...args);                      // transaction imbriquée : on continue dans la même
+      if (ready && !initCtx.getStore()) await ready;
+      while (active) await active.done;
+      let release; const store = {}; active = { store, done: new Promise(r => { release = r; }) };
+      try {
+        return await txCtx.run(store, async () => {
+          raw.exec('BEGIN IMMEDIATE');
+          try { const r = await fn(...args); raw.exec('COMMIT'); return r; } catch (e) { raw.exec('ROLLBACK'); throw e; }
+        });
+      } finally { active = null; release(); }
+    },
+    // Initialisation propre à SQLite (schéma, colonnes ajoutées)
+    initSchema: async (schema, migrations) => {
+      raw.exec(schema);
+      for (const [table, col, ddl] of migrations) if (!raw.prepare(`PRAGMA table_info(${table})`).all().some(c => c.name === col)) raw.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${ddl}`);
+    },
+    close: async () => { if (ready) await ready.catch(() => {}); raw.close(); },
+    _setReady: p => { ready = p; }
+  };
+}
+
+function openPg(url) {
+  const pg = require('pg');
+  pg.types.setTypeParser(20, v => v === null ? null : Number(v));      // BIGINT (COUNT, SUM, identifiants) → nombre
+  pg.types.setTypeParser(1700, v => v === null ? null : Number(v));    // NUMERIC (AVG, ROUND) → nombre
+  // ?schema=nom : schéma PostgreSQL dédié (tests isolés, plusieurs instances dans une même base)
+  const u = new URL(url), pgNs = u.searchParams.get('schema');
+  if (pgNs && !/^[a-z_][a-z0-9_]{0,62}$/.test(pgNs)) throw new Error('Nom de schéma PostgreSQL invalide');
+  // TLS : décidé ici (le paramètre sslmode de l'URL, ex. « prefer » chez Scalingo, n'est pas laissé au pilote).
+  // Chiffré par défaut hors machine locale ; PG_SSL_CA (certificat de l'autorité, en PEM) active la vérification complète.
+  const mode = u.searchParams.get('sslmode') || '', local = /^(localhost|127\.0\.0\.1|::1|\[::1\])$/.test(u.hostname);
+  for (const k of ['schema', 'sslmode', 'sslcert', 'sslkey', 'sslrootcert', 'ssl']) u.searchParams.delete(k);
+  const ssl = mode === 'disable' || (local && !/^(require|verify)/.test(mode)) ? false
+    : process.env.PG_SSL_CA ? { ca: process.env.PG_SSL_CA.replace(/\\n/g, '\n'), rejectUnauthorized: true } : { rejectUnauthorized: false };
+  const pool = new pg.Pool({ connectionString: u.toString(), max: Number(process.env.PG_POOL_MAX || 10), ssl,
+    statement_timeout: Number(process.env.PG_STATEMENT_TIMEOUT_MS || 15000), idleTimeoutMillis: Number(process.env.PG_IDLE_MS || 30000),
+    allowExitOnIdle: true, ...(pgNs ? { options: `-c search_path=${pgNs}` } : {}) });
+  // Verrous consultatifs propres au schéma (deux schémas de la même base ne se bloquent pas)
+  const lockKey = n => { let h = n; for (const ch of pgNs || '') h = (h * 31 + ch.charCodeAt(0)) | 0; return h; };
+  pool.on('error', e => console.error('PostgreSQL :', e.message));
+  let ready = null;                                                      // promesse d'initialisation (schéma)
+  const client = () => txCtx.getStore()?.client || pool;
+  const waitReady = async () => { if (ready && !initCtx.getStore()) await ready; };
+  const q = async (sql, p = []) => {
+    await waitReady();
+    const t = toPg(sql);
+    try { return { ...(await client().query(t.sql, norm(p))), insert: t.insert }; } catch (e) { throw pgError(e); }
+  };
+  const db = {
+    kind: 'postgres', pool, file: null,
+    prepare: sql => ({
+      get: async (...p) => (await q(sql, p)).rows[0],
+      all: async (...p) => (await q(sql, p)).rows,
+      run: async (...p) => { const r = await q(sql, p); return { changes: r.rowCount, lastInsertRowid: r.insert && r.rows[0] ? Number(r.rows[0].id) : undefined }; }
+    }),
+    exec: async sql => { await waitReady(); try { await client().query(toPg(sql).sql); } catch (e) { throw pgError(e); } },
+    transaction: fn => async (...args) => {
+      if (txCtx.getStore()) return fn(...args);
+      await waitReady();
+      const c = await pool.connect();
+      try {
+        await c.query('BEGIN');
+        await c.query('SELECT pg_advisory_xact_lock($1)', [lockKey(4242)]);             // une écriture groupée à la fois, même à plusieurs conteneurs
+        const r = await txCtx.run({ client: c }, () => fn(...args));
+        await c.query('COMMIT'); return r;
+      } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw pgError(e); }
+      finally { c.release(); }
+    },
+    initSchema: async (schema, migrations) => {
+      const c = await pool.connect();
+      try {
+        if (pgNs) await c.query(`CREATE SCHEMA IF NOT EXISTS ${pgNs}`);
+        await c.query('SELECT pg_advisory_lock($1)', [lockKey(4243)]);  // deux conteneurs qui démarrent ensemble : l'un attend l'autre
+        for (const st of pgSchema(schema)) await c.query(st);
+        for (const [table, col, ddl] of migrations) {
+          const d = ddl.replace(/\bINTEGER\b/g, 'BIGINT').replace(/\bREAL\b/g, 'DOUBLE PRECISION').replace(/DEFAULT CURRENT_TIMESTAMP/g, `DEFAULT (${NOW_TXT})`);
+          await c.query(`ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS ${col} ${d}`);
+        }
+        // ROUND(x, n) sur un nombre à virgule (accepté par SQLite) : surcharge équivalente
+        await c.query('CREATE OR REPLACE FUNCTION round(double precision, integer) RETURNS numeric AS $f$ SELECT round($1::numeric, $2) $f$ LANGUAGE sql IMMUTABLE');
+        const t = await c.query("SELECT table_name FROM information_schema.columns WHERE table_schema = current_schema() AND column_name = 'id'");
+        t.rows.forEach(r => ID_TABLES.add(r.table_name));
+      } finally { await c.query('SELECT pg_advisory_unlock($1)', [lockKey(4243)]).catch(() => {}); c.release(); }
+    },
+    close: async () => { await ready?.catch(() => {}); await pool.end(); },
+    _setReady: p => { ready = p; }
+  };
+  return db;
+}
+
+// Ouvre la base. `target` : chemin d'un fichier SQLite, ':memory:', ou URL postgres://…
+// L'objet est utilisable tout de suite : les requêtes attendent la fin de l'initialisation (db.ready).
+function open(target) {
+  const db = isPg(target) ? openPg(target) : openSqlite(target);
+  const init = initCtx.run(true, async () => {
+    await db.initSchema(SCHEMA + require('./chat').SCHEMA + EXTRA_SCHEMA, MIGRATIONS);
+    await dataFixes(db);
+  });
+  db._setReady(init);
+  db.ready = init;
+  init.catch(e => console.error('Initialisation de la base impossible :', e.message));
+  return db;
+}
+
+const EXTRA_SCHEMA = `
 CREATE TABLE IF NOT EXISTS project_runs (
   id INTEGER PRIMARY KEY, school_id INTEGER NOT NULL, class_id INTEGER NOT NULL, project_id TEXT NOT NULL,
   author_id INTEGER, start_at TEXT NOT NULL, assignment_ids TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE(class_id, project_id)
@@ -160,56 +357,41 @@ CREATE TABLE IF NOT EXISTS audit_log (
   id INTEGER PRIMARY KEY, school_id INTEGER, user_id INTEGER, actor TEXT, role TEXT, action TEXT NOT NULL,
   target TEXT, detail TEXT, ip TEXT, ua TEXT, ok INTEGER NOT NULL DEFAULT 1, at TEXT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_audit_school ON audit_log(school_id, at);`);
-  for (const [table, col, ddl] of MIGRATIONS) {
-    if (!raw.prepare(`PRAGMA table_info(${table})`).all().some(c => c.name === col)) raw.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${ddl}`);
-  }
+CREATE INDEX IF NOT EXISTS idx_audit_school ON audit_log(school_id, at);`;
+
+// Corrections de données à l'ouverture (une seule fois chacune, notées dans la table meta).
+async function dataFixes(db) {
   // Un établissement créé avant l'arrivée de l'abonnement reçoit un essai complet à partir d'aujourd'hui.
-  raw.prepare("UPDATE schools SET trial_ends_at=? WHERE status='trial' AND trial_ends_at IS NULL").run(new Date(Date.now() + require('./plans').TRIAL_DAYS * 864e5).toISOString());
+  await db.prepare("UPDATE schools SET trial_ends_at=? WHERE status='trial' AND trial_ends_at IS NULL").run(new Date(Date.now() + require('./plans').TRIAL_DAYS * 864e5).toISOString());
   // Seul le niveau « supérieur » existe : toute autre valeur héritée y est ramenée.
-  raw.prepare("UPDATE classes SET level='superieur' WHERE level<>'superieur'").run();
-  // Établissements créés avant le choix du type : on déduit le type de leurs classes (majoritairement supérieur → supérieur).
+  await db.prepare("UPDATE classes SET level='superieur' WHERE level<>'superieur'").run();
   // Enseignant référent historique (classes.teacher_id) → liste des enseignants de la classe.
-  raw.exec('INSERT OR IGNORE INTO class_teachers (class_id,user_id) SELECT id, teacher_id FROM classes WHERE teacher_id IS NOT NULL AND teacher_id IN (SELECT id FROM users)');
-  // Anciennes appréciations (une par élève) → appréciations par période, période « Année ».
-  if (!raw.prepare("SELECT 1 FROM meta WHERE key='report_comments_v1'").get()) {
-    raw.exec(`INSERT OR IGNORE INTO report_comments (user_id,period,text,author_id,updated_at) SELECT user_id,'Année',text,author_id,COALESCE(updated_at,CURRENT_TIMESTAMP) FROM appreciations`);
-    raw.exec("INSERT INTO meta (key,value) VALUES ('report_comments_v1','1')");
-  }
-  // Plateforme 100 % supérieur : les anciens lycées et leurs classes passent dans le supérieur (formation à choisir).
-  if (!raw.prepare("SELECT 1 FROM meta WHERE key='superieur_only_v1'").get()) {
-    raw.exec("UPDATE schools SET type='superieur' WHERE type<>'superieur'");
-    raw.exec("UPDATE classes SET level='superieur' WHERE level<>'superieur'");
-    raw.exec("INSERT INTO meta (key,value) VALUES ('superieur_only_v1','1')");
-  }
-  if (!raw.prepare("SELECT 1 FROM meta WHERE key='types_v1'").get()) {
-    raw.exec(`UPDATE schools SET type='superieur' WHERE id IN (SELECT school_id FROM classes GROUP BY school_id HAVING SUM(level='superieur') > SUM(level='lycee'))`);
-    raw.exec("INSERT INTO meta (key,value) VALUES ('types_v1','1')");
-  }
-  return {
-    raw, file,
-    exec: s => raw.exec(s),
-    prepare: s => raw.prepare(s),
-    // Transaction : tout est enregistré ou rien.
-    transaction: fn => (...args) => {
-      raw.exec('BEGIN IMMEDIATE');
-      try { const r = fn(...args); raw.exec('COMMIT'); return r; } catch (e) { raw.exec('ROLLBACK'); throw e; }
-    },
-    close: () => raw.close()
+  await db.exec('INSERT OR IGNORE INTO class_teachers (class_id,user_id) SELECT id, teacher_id FROM classes WHERE teacher_id IS NOT NULL AND teacher_id IN (SELECT id FROM users)');
+  const once = async (key, fn) => {
+    if (await db.prepare('SELECT 1 FROM meta WHERE key=?').get(key)) return;
+    await db.transaction(async () => { await fn(); await db.prepare('INSERT INTO meta (key,value) VALUES (?,?)').run(key, '1'); })();
   };
+  // Anciennes appréciations (une par élève) → appréciations par période, période « Année ».
+  await once('report_comments_v1', () => db.exec(`INSERT OR IGNORE INTO report_comments (user_id,period,text,author_id,updated_at) SELECT user_id,'Année',text,author_id,COALESCE(updated_at,CURRENT_TIMESTAMP) FROM appreciations`));
+  // Plateforme 100 % supérieur : les anciens lycées et leurs classes passent dans le supérieur (formation à choisir).
+  await once('superieur_only_v1', async () => {
+    await db.exec("UPDATE schools SET type='superieur' WHERE type<>'superieur'");
+    await db.exec("UPDATE classes SET level='superieur' WHERE level<>'superieur'");
+  });
+  await once('types_v1', () => db.exec(`UPDATE schools SET type='superieur' WHERE id IN (SELECT school_id FROM classes GROUP BY school_id HAVING SUM(CASE WHEN level='superieur' THEN 1 ELSE 0 END) > SUM(CASE WHEN level='lycee' THEN 1 ELSE 0 END))`));
 }
 
 // Synchronise les cours (content.js) avec la base SANS effacer les résultats des élèves :
 // un module est mis à jour en place (retrouvé par son titre). Ne fait rien si le contenu n'a pas changé.
-function syncContent(db, modules = require('./content')) {
+async function syncContent(db, modules = require('./content')) {
   const sig = crypto.createHash('sha1').update(JSON.stringify(modules) + '|' + JSON.stringify(require('./programmes').CATALOG)).digest('hex');
-  const cur = db.prepare("SELECT value FROM meta WHERE key='content_sig'").get();
+  const cur = await db.prepare("SELECT value FROM meta WHERE key='content_sig'").get();
   if (cur && cur.value === sig) return false;
-  db.transaction(() => {
+  await db.transaction(async () => {
     // Un cours de la plateforme est retrouvé par son titre (ou l'un de ses anciens titres s'il regroupe d'anciens cours),
     // à défaut par sa position s'il a seulement été renommé. Ajouter, retirer ou réordonner des cours ne mélange
     // donc jamais les résultats d'un cours avec ceux d'un autre.
-    const rows = db.prepare('SELECT id, level, title, position FROM modules WHERE school_id IS NULL').all();
+    const rows = await db.prepare('SELECT id, level, title, position FROM modules WHERE school_id IS NULL').all();
     const byTitle = new Map(rows.map(r => [r.level + '\u0000' + r.title, r]));
     const named = new Set(modules.flatMap(m => [m.title, ...(m.formerly || [])].map(t => m.level + '\u0000' + t)));
     const claimed = new Set(), keep = new Set(), pos = {};
@@ -225,54 +407,55 @@ function syncContent(db, modules = require('./content')) {
       let target = found[0];
       if (!target) target = rows.find(r => r.level === m.level && r.position === pos[m.level] && !claimed.has(r.id) && !named.has(r.level + '\u0000' + r.title));
       let id;
-      if (target) { id = target.id; claimed.add(id); upd.run(m.title, m.summary, m.icon, JSON.stringify(m.steps), m.category || 'Sensibilisation', m.duration || 15, pos[m.level], prog(m), id); delQ.run(id); }
-      else id = Number(ins.run(m.level, m.title, m.summary, m.icon, JSON.stringify(m.steps), pos[m.level], m.category || 'Sensibilisation', m.duration || 15, prog(m)).lastInsertRowid);
+      if (target) { id = target.id; claimed.add(id); await upd.run(m.title, m.summary, m.icon, JSON.stringify(m.steps), m.category || 'Sensibilisation', m.duration || 15, pos[m.level], prog(m), id); await delQ.run(id); }
+      else id = Number((await ins.run(m.level, m.title, m.summary, m.icon, JSON.stringify(m.steps), pos[m.level], m.category || 'Sensibilisation', m.duration || 15, prog(m))).lastInsertRowid);
       keep.add(id);
-      for (const old of found.slice(1)) { claimed.add(old.id); mergeModuleInto(db, old.id, id); }
-      m.questions.forEach(x => insQ.run(id, x[0], JSON.stringify(x[1]), x[2], x[3]));
+      for (const old of found.slice(1)) { claimed.add(old.id); await mergeModuleInto(db, old.id, id); }
+      for (const x of m.questions) await insQ.run(id, x[0], JSON.stringify(x[1]), x[2], x[3]);
     }
     for (const { id } of rows) {   // les cours des établissements ne sont jamais touchés
       if (keep.has(id)) continue;
-      db.prepare('DELETE FROM progress WHERE module_id=?').run(id);
-      db.prepare('DELETE FROM class_modules WHERE module_id=?').run(id);
-      db.prepare('DELETE FROM course_files WHERE module_id=?').run(id);
-      db.prepare('DELETE FROM exercise_responses WHERE module_id=?').run(id);
-      db.prepare('DELETE FROM questions WHERE module_id=?').run(id);
-      db.prepare('DELETE FROM modules WHERE id=?').run(id);
+      await db.prepare('DELETE FROM progress WHERE module_id=?').run(id);
+      await db.prepare('DELETE FROM class_modules WHERE module_id=?').run(id);
+      await db.prepare('DELETE FROM course_files WHERE module_id=?').run(id);
+      await db.prepare('DELETE FROM exercise_responses WHERE module_id=?').run(id);
+      await db.prepare('DELETE FROM questions WHERE module_id=?').run(id);
+      await db.prepare('DELETE FROM modules WHERE id=?').run(id);
     }
-    db.prepare("INSERT INTO meta (key,value) VALUES ('content_sig',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(sig);
+    await db.prepare("INSERT INTO meta (key,value) VALUES ('content_sig',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(sig);
   })();
   return true;
 }
 
 // Un ancien cours regroupé dans un autre : son meilleur résultat, les devoirs qui le visent et les PDF ajoutés
 // par les enseignants passent au cours regroupé ; un cours masqué pour une classe le reste.
-function mergeModuleInto(db, from, to) {
-  for (const p of db.prepare('SELECT * FROM progress WHERE module_id=?').all(from)) {
-    const t = db.prepare('SELECT * FROM progress WHERE user_id=? AND module_id=?').get(p.user_id, to);
-    if (!t) db.prepare('UPDATE progress SET module_id=? WHERE id=?').run(to, p.id);
+async function mergeModuleInto(db, from, to) {
+  for (const p of await db.prepare('SELECT * FROM progress WHERE module_id=?').all(from)) {
+    const t = await db.prepare('SELECT * FROM progress WHERE user_id=? AND module_id=?').get(p.user_id, to);
+    if (!t) await db.prepare('UPDATE progress SET module_id=? WHERE id=?').run(to, p.id);
     else {
-      if (p.score / (p.total || 1) > t.score / (t.total || 1)) db.prepare('UPDATE progress SET score=?, total=?, updated_at=? WHERE id=?').run(p.score, p.total, p.updated_at, t.id);
-      db.prepare('DELETE FROM progress WHERE id=?').run(p.id);
+      if (p.score / (p.total || 1) > t.score / (t.total || 1)) await db.prepare('UPDATE progress SET score=?, total=?, updated_at=? WHERE id=?').run(p.score, p.total, p.updated_at, t.id);
+      await db.prepare('DELETE FROM progress WHERE id=?').run(p.id);
     }
   }
-  db.prepare("UPDATE assignments SET ref=? WHERE kind='module' AND ref=?").run(String(to), String(from));
-  db.prepare('INSERT OR IGNORE INTO course_files (module_id, file_id) SELECT ?, file_id FROM course_files WHERE module_id=?').run(to, from);
-  db.prepare('INSERT OR IGNORE INTO class_modules (class_id, module_id, visible) SELECT class_id, ?, visible FROM class_modules WHERE module_id=? AND visible=0').run(to, from);
-  for (const t of ['course_files', 'class_modules', 'exercise_responses', 'questions']) db.prepare(`DELETE FROM ${t} WHERE module_id=?`).run(from);
-  db.prepare('DELETE FROM modules WHERE id=?').run(from);
+  await db.prepare("UPDATE assignments SET ref=? WHERE kind='module' AND ref=?").run(String(to), String(from));
+  await db.prepare('INSERT OR IGNORE INTO course_files (module_id, file_id) SELECT ?, file_id FROM course_files WHERE module_id=?').run(to, from);
+  await db.prepare('INSERT OR IGNORE INTO class_modules (class_id, module_id, visible) SELECT class_id, ?, visible FROM class_modules WHERE module_id=? AND visible=0').run(to, from);
+  for (const t of ['course_files', 'class_modules', 'exercise_responses', 'questions']) await db.prepare(`DELETE FROM ${t} WHERE module_id=?`).run(from);
+  await db.prepare('DELETE FROM modules WHERE id=?').run(from);
 }
 
 // Sauvegardes : une copie par jour, les 7 dernières sont conservées.
 // Sauvegarde quotidienne de la base. Avec un coffre (vault.js), la copie est chiffrée (AES-256-GCM, « .db.enc ») :
 // une sauvegarde volée est illisible sans FILES_KEY. Restauration : node scripts/restore-backup.js <fichier.db.enc> <cible.db>
-function backupNow(db, dir, keepDays = 7, vault = null) {
+async function backupNow(db, dir, keepDays = 7, vault = null) {
+  if (db.kind !== 'sqlite') return { target: null, created: false };   // PostgreSQL : sauvegardes assurées par l'hébergeur (Scalingo)
   fs.mkdirSync(dir, { recursive: true });
   const day = new Date().toISOString().slice(0, 10), plain = path.join(dir, `data-${day}.db`), target = vault ? plain + '.enc' : plain;
   let created = false;
   if (!fs.existsSync(target)) {
     const tmp = vault ? path.join(dir, `.tmp-${process.pid}-${Date.now()}.db`) : plain;
-    db.exec(`VACUUM INTO '${tmp.replace(/'/g, "''")}'`);
+    await db.exec(`VACUUM INTO '${tmp.replace(/'/g, "''")}'`);
     if (vault) { fs.writeFileSync(target, vault.seal(fs.readFileSync(tmp)), { mode: 0o600 }); fs.unlinkSync(tmp); }
     created = true;
   }
@@ -281,10 +464,16 @@ function backupNow(db, dir, keepDays = 7, vault = null) {
   return { target, created };
 }
 function startBackups(db, dir, vault = null) {
-  const run = () => { try { backupNow(db, dir, 7, vault); } catch (e) { console.error('Sauvegarde impossible :', e.message); } };
+  if (db.kind !== 'sqlite') return () => {};
+  const run = () => backupNow(db, dir, 7, vault).catch(e => console.error('Sauvegarde impossible :', e.message));
   run();
   const t = setInterval(run, 6 * 3600 * 1000); t.unref();
   return () => clearInterval(t);
 }
 
 module.exports = { open, syncContent, backupNow, startBackups };
+
+// Équivalent asynchrone de Array.map / forEach, élément après élément (ordre et transactions préservés).
+async function seq(list, fn) { const out = []; let i = 0; for (const x of list) out.push(await fn(x, i++)); return out; }
+module.exports.seq = seq;
+module.exports._pgSchema = pgSchema; module.exports._fullSchema = () => SCHEMA + require('./chat').SCHEMA + EXTRA_SCHEMA;

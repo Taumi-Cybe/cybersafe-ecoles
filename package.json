@@ -11,18 +11,21 @@
     "test": "node --test --test-concurrency=1 \"test/*.test.js\"",
     "pentest": "node test/pentest/access-matrix.js && node test/pentest/fuzz.js && node test/pentest/attack-suite.js && node test/pentest/race-spray.js && node test/pentest/xss-browser.js",
     "test:watch": "node --test --watch --test-concurrency=1 \"test/*.test.js\"",
-    "check": "node scripts/check-config.js"
+    "check": "node scripts/check-config.js",
+    "migrer:postgres": "node --disable-warning=ExperimentalWarning scripts/migrer-vers-postgres.js"
   },
   "keywords": [],
   "author": "",
   "license": "UNLICENSED",
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1170.0",
     "compression": "^1.8.2",
     "cookie-parser": "^1.4.7",
     "express": "^5.3.0",
     "jsonwebtoken": "^9.0.3",
     "nodemailer": "^10.2.0",
     "pdfkit": "^0.17.2",
+    "pg": "^8.23.1",
     "qrcode": "^1.5.4",
     "stripe": "^23.0.0",
     "svg-to-pdfkit": "^0.1.8"
@@ -34,6 +37,6 @@
   },
   "private": true,
   "engines": {
-    "node": ">=22.13"
+    "node": "22.x"
   }
 }

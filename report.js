@@ -1,4 +1,5 @@
 'use strict';
+const { seq } = require('./db');
 // Notes, devoirs et relevé de notes en PDF (signé par la direction).
 const path = require('path');
 const PDFDocument = require('pdfkit');
@@ -16,25 +17,25 @@ const SCHEMES = { trimestres: ['Trimestre 1', 'Trimestre 2', 'Trimestre 3'], sem
 const periodsFor = school => [...(SCHEMES[school?.period_scheme] || (school?.type === 'superieur' ? SCHEMES.semestres : SCHEMES.trimestres)), 'Année'];
 
 // Modules masqués pour une classe (visibilité réglée par l'enseignant ou la direction).
-const hiddenFor = (db, classId) => new Set(classId ? db.prepare('SELECT module_id FROM class_modules WHERE class_id=? AND visible=0').all(classId).map(r => r.module_id) : []);
+const hiddenFor = async (db, classId) => new Set(classId ? (await db.prepare('SELECT module_id FROM class_modules WHERE class_id=? AND visible=0').all(classId)).map(r => r.module_id) : []);
 
 // Note d'un devoir, ramenée sur 20 pour les moyennes.
-function assignmentGrade(db, a, uid) {
-  const g = db.prepare('SELECT score,feedback,graded_at FROM assignment_grades WHERE assignment_id=? AND user_id=?').get(a.id, uid);
+async function assignmentGrade(db, a, uid) {
+  const g = await db.prepare('SELECT score,feedback,graded_at FROM assignment_grades WHERE assignment_id=? AND user_id=?').get(a.id, uid);
   if (!g) return null;
   const max = a.max_score || 20;
   return { score: g.score, max_score: max, on20: Math.round(200 * g.score / max) / 10, feedback: g.feedback || '', graded_at: g.graded_at };
 }
 
 // Statut d'un devoir pour un étudiant : fait (et quand), à faire, en retard.
-function assignmentStatus(db, a, uid) {
+async function assignmentStatus(db, a, uid) {
   let doneAt = null;
-  if (a.kind === 'module') doneAt = db.prepare('SELECT updated_at d FROM progress WHERE user_id=? AND module_id=?').get(uid, Number(a.ref))?.d;
-  else if (a.kind === 'exam') doneAt = db.prepare('SELECT updated_at d FROM exams WHERE user_id=?').get(uid)?.d;
-  else if (a.kind === 'ctf') doneAt = db.prepare('SELECT solved_at d FROM ctf_state WHERE user_id=? AND challenge_id=? AND solved_at IS NOT NULL').get(uid, a.ref)?.d;
-  else if (a.kind === 'lab') doneAt = db.prepare('SELECT submitted_at d FROM lab_state WHERE user_id=? AND lab_id=?').get(uid, a.ref)?.d;
-  else if (a.kind === 'text') doneAt = db.prepare('SELECT submitted_at d FROM submissions WHERE assignment_id=? AND user_id=?').get(a.id, uid)?.d;
-  else if (a.kind === 'file') doneAt = db.prepare('SELECT submitted_at d FROM submissions WHERE assignment_id=? AND user_id=? AND file_id IS NOT NULL').get(a.id, uid)?.d;
+  if (a.kind === 'module') doneAt = (await db.prepare('SELECT updated_at d FROM progress WHERE user_id=? AND module_id=?').get(uid, Number(a.ref)))?.d;
+  else if (a.kind === 'exam') doneAt = (await db.prepare('SELECT updated_at d FROM exams WHERE user_id=?').get(uid))?.d;
+  else if (a.kind === 'ctf') doneAt = (await db.prepare('SELECT solved_at d FROM ctf_state WHERE user_id=? AND challenge_id=? AND solved_at IS NOT NULL').get(uid, a.ref))?.d;
+  else if (a.kind === 'lab') doneAt = (await db.prepare('SELECT submitted_at d FROM lab_state WHERE user_id=? AND lab_id=?').get(uid, a.ref))?.d;
+  else if (a.kind === 'text') doneAt = (await db.prepare('SELECT submitted_at d FROM submissions WHERE assignment_id=? AND user_id=?').get(a.id, uid))?.d;
+  else if (a.kind === 'file') doneAt = (await db.prepare('SELECT submitted_at d FROM submissions WHERE assignment_id=? AND user_id=? AND file_id IS NOT NULL').get(a.id, uid))?.d;
   // SQLite écrit « AAAA-MM-JJ HH:MM:SS » en UTC : on normalise en ISO.
   if (doneAt && !doneAt.includes('T')) doneAt = doneAt.replace(' ', 'T') + 'Z';
   const due = Date.parse(a.due_at), now = Date.now();
@@ -43,29 +44,29 @@ function assignmentStatus(db, a, uid) {
 }
 
 // Toutes les données du relevé d'un étudiant.
-function grades(db, uid) {
-  const u = db.prepare(`SELECT u.id,u.name,u.email,u.school_id,u.class_id,c.name class_name,c.level,c.programme,c.specialite FROM users u LEFT JOIN classes c ON c.id=u.class_id WHERE u.id=? AND u.role='student'`).get(uid);
+async function grades(db, uid) {
+  const u = await db.prepare(`SELECT u.id,u.name,u.email,u.school_id,u.class_id,c.name class_name,c.level,c.programme,c.specialite FROM users u LEFT JOIN classes c ON c.id=u.class_id WHERE u.id=? AND u.role='student'`).get(uid);
   if (!u) return null;
-  const school = db.prepare('SELECT name,city,director_name,director_title,signature,school_year FROM schools WHERE id=?').get(u.school_id);
-  const hidden = hiddenFor(db, u.class_id);
+  const school = await db.prepare('SELECT name,city,director_name,director_title,signature,school_year FROM schools WHERE id=?').get(u.school_id);
+  const hidden = await hiddenFor(db, u.class_id);
   // Filière (BTS, Licence…) ET spécialité (domaine : Cybersécurité, IA & Data, Développement) : l'étudiant ne voit que les cours correspondants.
   const DOMAINS = { cyber: 'Cybersécurité', iadata: 'IA & Data', dev: 'Développement' };
   const inProg = p => !u.programme || !p || p.split(',').includes(u.programme);
   // Supérieur : uniquement la formation (spécialité) de la classe ; sans spécialité, aucun cours attendu.
   const inDomain = cat => u.level === 'superieur' ? !!DOMAINS[u.specialite] && modmap.groupOf(u.level, cat) === DOMAINS[u.specialite]
     : (!u.specialite || !DOMAINS[u.specialite] || modmap.groupOf(u.level, cat) === DOMAINS[u.specialite]);
-  const mods = u.level ? db.prepare(`SELECT m.id,m.title,m.category,m.programmes,m.school_id,p.score,p.total,p.updated_at FROM modules m LEFT JOIN progress p ON p.module_id=m.id AND p.user_id=?
-    WHERE m.level=? AND (m.school_id IS NULL OR (m.school_id=? AND m.published=1)) ORDER BY m.position`).all(uid, u.level, u.school_id)
+  const mods = u.level ? (await db.prepare(`SELECT m.id,m.title,m.category,m.programmes,m.school_id,p.score,p.total,p.updated_at FROM modules m LEFT JOIN progress p ON p.module_id=m.id AND p.user_id=?
+    WHERE m.level=? AND (m.school_id IS NULL OR (m.school_id=? AND m.published=1)) ORDER BY m.position`).all(uid, u.level, u.school_id))
     .filter(m => (m.school_id ? !!DOMAINS[u.specialite] : inProg(m.programmes) && inDomain(m.category)) || m.total != null)
     .filter(m => !hidden.has(m.id) || m.total != null) : [];   // un cours masqué (ou hors filière/domaine) n'apparaît que s'il a déjà été fait
-  const exr = new Map(db.prepare('SELECT module_id, COUNT(*) n, SUM(correct=1) ok FROM exercise_responses WHERE user_id=? GROUP BY module_id').all(uid).map(r => [r.module_id, r]));
+  const exr = new Map((await db.prepare('SELECT module_id, COUNT(*) n, SUM(CASE WHEN correct=1 THEN 1 ELSE 0 END) ok FROM exercise_responses WHERE user_id=? GROUP BY module_id').all(uid)).map(r => [r.module_id, r]));
   const courses = mods.map(m => ({ id: m.id, title: m.title, category: m.category, score: m.score ?? null, total: m.total ?? null, note: m.total ? on20(m.score, m.total) : null,
     exercises: exr.get(m.id)?.n || 0 }));
-  const ex = db.prepare('SELECT best,total,attempts FROM exams WHERE user_id=?').get(uid);
+  const ex = await db.prepare('SELECT best,total,attempts FROM exams WHERE user_id=?').get(uid);
   // CTF : défis de la formation ; note sur 20 rapportée à l'objectif (1 200 pts), plafonnée à 20.
   const list = u.level ? ctf.forTrack(u.level, u.specialite) : [], max = ctf.goal(list);
-  const st = db.prepare('SELECT COUNT(*) n, COALESCE(SUM(points),0) p FROM ctf_state WHERE user_id=? AND solved_at IS NOT NULL').get(uid);
-  const tried = db.prepare('SELECT COUNT(*) n FROM ctf_state WHERE user_id=?').get(uid).n;
+  const st = await db.prepare('SELECT COUNT(*) n, COALESCE(SUM(points),0) p FROM ctf_state WHERE user_id=? AND solved_at IS NOT NULL').get(uid);
+  const tried = (await db.prepare('SELECT COUNT(*) n FROM ctf_state WHERE user_id=?').get(uid)).n;
   // Bulletin par module : les cours sont regroupés dans leurs grands modules ; la note d'un module est la moyenne
   // des cours faits, et la moyenne « Cours » est la moyenne des modules (chaque module pèse autant).
   const meta = modmap.MODULES[u.level] || [], order = meta.map(x => x[0]), byMod = new Map();
@@ -78,24 +79,27 @@ function grades(db, uid) {
   const ctfRes = { points: st.p, max, solved: st.n, count: list.length, note: (st.n || tried) && max ? Math.min(20, on20(st.p, max)) : null };
   // Travaux pratiques : la note saisie par l'enseignant (TP donné en devoir ou compte rendu noté) prime sur le score automatique des questions.
   const labList = labs.LABS.filter(l => l.level === u.level);
-  const auto = new Map(db.prepare('SELECT lab_id,score,total FROM lab_state WHERE user_id=?').all(uid).map(r => [r.lab_id, r]));
-  const freeG = new Map(db.prepare('SELECT lab_id,score,max_score,feedback FROM lab_report_grades WHERE user_id=?').all(uid).map(r => [r.lab_id, r]));
-  const labAssigned = new Map(u.class_id ? db.prepare("SELECT ref, id, max_score FROM assignments WHERE class_id=? AND kind='lab' ORDER BY due_at").all(u.class_id).map(a => [a.ref, a]) : []);
-  const labItems = labList.map(l => {
-    const a = labAssigned.get(l.id), ag = a ? assignmentGrade(db, a, uid) : null, fg = freeG.get(l.id), at = auto.get(l.id);
+  const auto = new Map((await db.prepare('SELECT lab_id,score,total FROM lab_state WHERE user_id=?').all(uid)).map(r => [r.lab_id, r]));
+  const freeG = new Map((await db.prepare('SELECT lab_id,score,max_score,feedback FROM lab_report_grades WHERE user_id=?').all(uid)).map(r => [r.lab_id, r]));
+  const labAssigned = new Map(u.class_id ? (await db.prepare("SELECT ref, id, max_score FROM assignments WHERE class_id=? AND kind='lab' ORDER BY due_at").all(u.class_id)).map(a => [a.ref, a]) : []);
+  const labItems = (await seq(labList, async l => {
+    const a = labAssigned.get(l.id), ag = a ? await assignmentGrade(db, a, uid) : null, fg = freeG.get(l.id), at = auto.get(l.id);
     const teacher = ag ? { score: ag.score, max: ag.max_score, feedback: ag.feedback } : fg ? { score: fg.score, max: fg.max_score, feedback: fg.feedback || '' } : null;
     const note = teacher ? on20(teacher.score, teacher.max) : at ? on20(at.score, at.total) : null;
     return note == null ? null : { id: l.id, title: l.title, note, by: teacher ? 'enseignant' : 'auto', score: teacher ? teacher.score : at.score, max: teacher ? teacher.max : at.total, feedback: teacher ? teacher.feedback : '' };
-  }).filter(Boolean);
+  })).filter(Boolean);
   const labsRes = { done: labItems.length, count: labList.length, note: mean(labItems.map(x => x.note)), list: labItems };
-  const assigns = u.class_id ? db.prepare('SELECT * FROM assignments WHERE class_id=? ORDER BY due_at').all(u.class_id) : [];
-  const stats = assigns.map(a => assignmentStatus(db, a, uid));
-  const graded = assigns.filter(a => a.kind !== 'lab').map(a => ({ a, g: assignmentGrade(db, a, uid) })).filter(x => x.g);   // TP en devoir : comptés avec les TP
+  const assigns = u.class_id ? await db.prepare('SELECT * FROM assignments WHERE class_id=? ORDER BY due_at').all(u.class_id) : [];
+  const stats = await seq(assigns, async a => await assignmentStatus(db, a, uid));
+  const graded = (await seq(assigns.filter(a => a.kind !== 'lab'), async a => ({
+    a,
+    g: await assignmentGrade(db, a, uid)
+  }))).filter(x => x.g);   // TP en devoir : comptés avec les TP
   const homeworkAvg = mean(graded.map(x => x.g.on20));
-  const comments = db.prepare('SELECT period, text, updated_at FROM report_comments WHERE user_id=?').all(uid);
-  const periods = periodsFor(db.prepare('SELECT type, period_scheme FROM schools WHERE id=?').get(u.school_id));
+  const comments = await db.prepare('SELECT period, text, updated_at FROM report_comments WHERE user_id=?').all(uid);
+  const periods = periodsFor(await db.prepare('SELECT type, period_scheme FROM schools WHERE id=?').get(u.school_id));
   comments.sort((x, y) => periods.indexOf(x.period) - periods.indexOf(y.period));
-  const history = db.prepare('SELECT day, general, courses, homework FROM grades_history WHERE user_id=? ORDER BY day DESC LIMIT 90').all(uid).reverse();
+  const history = (await db.prepare('SELECT day, general, courses, homework FROM grades_history WHERE user_id=? ORDER BY day DESC LIMIT 90').all(uid)).reverse();
   return {
     student: { id: u.id, name: u.name, login: u.email, class_name: u.class_name, level: u.level, level_name: LEVEL_NAME[u.level] || '' },
     school: { name: school.name, city: school.city || '', director_name: school.director_name || '', director_title: school.director_title || 'Le chef d\'établissement',
@@ -112,10 +116,10 @@ function grades(db, uid) {
 }
 
 // Enregistre le point du jour dans l'évolution des moyennes (appelé après chaque nouvelle note).
-function recordHistory(db, uid) {
-  const g = grades(db, uid); if (!g) return;
+async function recordHistory(db, uid) {
+  const g = await grades(db, uid); if (!g) return;
   const day = new Date().toISOString().slice(0, 10);
-  db.prepare(`INSERT INTO grades_history (user_id,day,general,courses,homework) VALUES (?,?,?,?,?)
+  await db.prepare(`INSERT INTO grades_history (user_id,day,general,courses,homework) VALUES (?,?,?,?,?)
     ON CONFLICT(user_id,day) DO UPDATE SET general=excluded.general, courses=excluded.courses, homework=excluded.homework`)
     .run(uid, day, g.averages.general, g.averages.courses, g.averages.homework);
 }

@@ -25,14 +25,14 @@ function access(school, now = Date.now()) {
 const STRIPE_STATUS = { active: 'active', trialing: 'active', past_due: 'past_due', unpaid: 'canceled', canceled: 'canceled', incomplete_expired: 'canceled', paused: 'canceled' };
 
 function createBilling({ db, stripe, appUrl }) {
-  const getSchool = id => db.prepare('SELECT * FROM schools WHERE id=?').get(id);
-  const studentCount = id => db.prepare("SELECT COUNT(*) n FROM users WHERE school_id=? AND role='student'").get(id).n;
+  const getSchool = async id => await db.prepare('SELECT * FROM schools WHERE id=?').get(id);
+  const studentCount = async id => (await db.prepare("SELECT COUNT(*) n FROM users WHERE school_id=? AND role='student'").get(id)).n;
 
-  function summary(s) {
-    const a = access(s), plan = planById(s.plan);
+  async function summary(s) {
+    const a = await access(s), plan = planById(s.plan);
     return {
       state: a.state, allowed: a.allowed, ends_at: a.ends_at, plan: plan ? plan.id : null, plan_name: plan ? plan.name : null,
-      students: studentCount(s.id), limit: a.limit, cancel_at_period_end: !!s.cancel_at_period_end,
+      students: await studentCount(s.id), limit: a.limit, cancel_at_period_end: !!s.cancel_at_period_end,
       can_pay: !!stripe, can_manage: !!(stripe && s.stripe_customer_id),
       auto_renew: !!(s.stripe_subscription_id && (s.status === 'active' || s.status === 'past_due') && !s.cancel_at_period_end)
     };
@@ -42,10 +42,10 @@ function createBilling({ db, stripe, appUrl }) {
     if (!stripe) throw httpError(503, 'Le paiement en ligne n\'est pas encore activé sur cette plateforme.');
     const plan = planById(planId);
     if (!plan || !plan.price_cents) throw httpError(400, 'Formule inconnue.');
-    const a = access(s);
+    const a = await access(s);
     if ((a.state === 'active' || a.state === 'past_due') && !s.cancel_at_period_end)
       throw httpError(409, 'Un abonnement est déjà actif. Utilisez « Gérer l\'abonnement ».');
-    const n = studentCount(s.id);
+    const n = await studentCount(s.id);
     if (plan.students != null && n > plan.students)
       throw httpError(409, `Votre établissement compte ${n} étudiants : la formule ${plan.name} en autorise ${plan.students}.`);
     const meta = { school_id: String(s.id), plan: plan.id };
@@ -70,19 +70,19 @@ function createBilling({ db, stripe, appUrl }) {
   }
 
   // Applique l'état d'un abonnement Stripe à l'établissement, sauf si l'événement est plus ancien que le dernier appliqué.
-  function apply(schoolId, sub, at, extra = {}) {
-    const s = getSchool(schoolId); if (!s) return;
+  async function apply(schoolId, sub, at, extra = {}) {
+    const s = await getSchool(schoolId); if (!s) return;
     if (s.billing_event_at && at < s.billing_event_at) return;
     const status = STRIPE_STATUS[sub.status]; if (!status) return;
     const end = sub.items?.data?.[0]?.current_period_end ?? sub.current_period_end;
     const customer = extra.customer || (typeof sub.customer === 'string' ? sub.customer : sub.customer?.id) || null;
-    db.prepare(`UPDATE schools SET status=?, plan=COALESCE(?,plan), period_end=COALESCE(?,period_end), cancel_at_period_end=?,
+    await db.prepare(`UPDATE schools SET status=?, plan=COALESCE(?,plan), period_end=COALESCE(?,period_end), cancel_at_period_end=?,
       stripe_customer_id=COALESCE(?,stripe_customer_id), stripe_subscription_id=?, billing_event_at=? WHERE id=?`)
       .run(status, extra.plan || sub.metadata?.plan || null, end ? new Date(end * 1000).toISOString() : null,
         sub.cancel_at_period_end ? 1 : 0, customer, sub.id, at, schoolId);
   }
-  const schoolOf = sub => Number(sub.metadata?.school_id)
-    || db.prepare('SELECT id FROM schools WHERE stripe_customer_id=?').get(typeof sub.customer === 'string' ? sub.customer : sub.customer?.id || '')?.id;
+  const schoolOf = async sub => Number(sub.metadata?.school_id)
+    || (await db.prepare('SELECT id FROM schools WHERE stripe_customer_id=?').get(typeof sub.customer === 'string' ? sub.customer : sub.customer?.id || ''))?.id;
 
   async function handleEvent(event) {
     const o = event.data.object;
@@ -90,14 +90,14 @@ function createBilling({ db, stripe, appUrl }) {
       if (o.mode !== 'subscription' || !o.subscription) return;
       const id = Number(o.client_reference_id || o.metadata?.school_id); if (!id) return;
       const sub = await stripe.subscriptions.retrieve(typeof o.subscription === 'string' ? o.subscription : o.subscription.id);
-      apply(id, sub, event.created, { customer: typeof o.customer === 'string' ? o.customer : o.customer?.id, plan: o.metadata?.plan });
+      await apply(id, sub, event.created, { customer: typeof o.customer === 'string' ? o.customer : o.customer?.id, plan: o.metadata?.plan });
     } else if (event.type === 'customer.subscription.created' || event.type === 'customer.subscription.updated') {
-      const id = schoolOf(o); if (id) apply(id, o, event.created);
+      const id = await schoolOf(o); if (id) await apply(id, o, event.created);
     } else if (event.type === 'customer.subscription.deleted') {
-      const id = schoolOf(o); const s = id && getSchool(id); if (!s) return;
+      const id = await schoolOf(o); const s = id && (await getSchool(id)); if (!s) return;
       if (s.stripe_subscription_id && s.stripe_subscription_id !== o.id) return;   // un ancien abonnement qui se termine
       if (s.billing_event_at && event.created < s.billing_event_at) return;
-      db.prepare("UPDATE schools SET status='canceled', cancel_at_period_end=0, billing_event_at=? WHERE id=?").run(event.created, id);
+      await db.prepare("UPDATE schools SET status='canceled', cancel_at_period_end=0, billing_event_at=? WHERE id=?").run(event.created, id);
     }
   }
 

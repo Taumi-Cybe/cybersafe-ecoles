@@ -1,4 +1,5 @@
 'use strict';
+const { seq } = require('../db');
 // Test de charge réaliste : N élèves connectés en même temps (par défaut 1000), avec des temps de lecture.
 // Usage : npm run charge            (ou : node scripts/test-charge.js 1000 60 120 → élèves, arrivée en s, durée en s)
 // Crée une base temporaire, démarre le serveur dans un processus séparé, simule les élèves, affiche les temps de réponse.
@@ -9,13 +10,16 @@ const wait = ms => new Promise(r => setTimeout(r, ms)), rnd = (a, b) => a + Math
 
 async function seed() {
   const { open, syncContent } = require('../db'), { hashPassword } = require('../auth');
-  const db = open(DBF); syncContent(db); const h = await hashPassword('motdepasse1');
-  const sid = Number(db.prepare("INSERT INTO schools (name,type,status,plan,period_end) VALUES ('Test de charge','superieur','active','etablissement',?)").run(new Date(Date.now() + 3e10).toISOString()).lastInsertRowid);
-  const tid = Number(db.prepare("INSERT INTO users (school_id,role,name,email,password_hash,must_change_password) VALUES (?,'teacher','Prof','prof-charge',?,0)").run(sid, h).lastInsertRowid);
-  const cids = [...Array(Math.max(1, Math.ceil(N / 50)))].map((_, c) => { const id = Number(db.prepare("INSERT INTO classes (school_id,name,level) VALUES (?,?,'superieur')").run(sid, 'Groupe ' + c).lastInsertRowid); db.prepare('INSERT INTO class_teachers (class_id,user_id) VALUES (?,?)').run(id, tid); return id; });
+  const db = open(DBF); await syncContent(db); const h = await hashPassword('motdepasse1');
+  const sid = Number((await db.prepare("INSERT INTO schools (name,type,status,plan,period_end) VALUES ('Test de charge','superieur','active','etablissement',?)").run(new Date(Date.now() + 3e10).toISOString())).lastInsertRowid);
+  const tid = Number((await db.prepare("INSERT INTO users (school_id,role,name,email,password_hash,must_change_password) VALUES (?,'teacher','Prof','prof-charge',?,0)").run(sid, h)).lastInsertRowid);
+  const cids = await seq(
+    [...Array(Math.max(1, Math.ceil(N / 50)))],
+    async (_, c) => { const id = Number((await db.prepare("INSERT INTO classes (school_id,name,level,programme,specialite) VALUES (?,?,'superieur','bts','cyber')").run(sid, 'Groupe ' + c)).lastInsertRowid); await db.prepare('INSERT INTO class_teachers (class_id,user_id) VALUES (?,?)').run(id, tid); return id; }
+  );
   const ins = db.prepare("INSERT INTO users (school_id,role,name,email,password_hash,class_id,must_change_password) VALUES (?,'student',?,?,?,?,0)");
-  db.transaction(() => { for (let i = 0; i < N; i++) ins.run(sid, 'Élève ' + i, 'charge' + i, h, cids[i % cids.length]); })();
-  db.close?.();
+  await db.transaction(async () => { for (let i = 0; i < N; i++) await ins.run(sid, 'Élève ' + i, 'charge' + i, h, cids[i % cids.length]); })();
+  await db.close?.();
 }
 (async () => {
   console.log(`Préparation : ${N} élèves…`); await seed();
