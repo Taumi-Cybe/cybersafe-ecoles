@@ -27,7 +27,10 @@ Modèle complet et commenté : `.env.example`.
 | `SECURITY_EMAIL` | non | adresse publiée dans `/.well-known/security.txt` pour signaler une faille (à défaut : `CONTACT_EMAIL`) |
 | `SESSION_IDLE_STAFF_MIN` / `SESSION_IDLE_STUDENT_MIN` | non | fermeture des sessions inactives (30 et 60 minutes par défaut) |
 | `APP_URL` | oui | adresse publique, ex. `https://ecoles.mon-domaine.fr` (sans `/` final) |
-| `DB_FILE` | oui | chemin du fichier SQLite sur le disque persistant (Docker : `/data/data.db`) |
+| `DB_FILE` | sans PostgreSQL | chemin du fichier SQLite sur le disque persistant (Docker : `/data/data.db`) |
+| `DATABASE_URL` | sur Scalingo | base PostgreSQL `postgres://…` (Scalingo la fournit avec l'addon, ainsi que `SCALINGO_POSTGRESQL_URL`). Si elle est définie, SQLite n'est pas utilisé. Voir §3 bis |
+| `S3_BUCKET`, `S3_ENDPOINT`, `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | sur Scalingo | stockage objet des fichiers déposés (Scaleway, OVH, Outscale…). Si `S3_BUCKET` est défini, plus rien n'est écrit sur le disque. `S3_PREFIX` (facultatif) range les fichiers dans un sous-dossier ; `S3_FORCE_PATH_STYLE=1` pour certains fournisseurs |
+| `PG_POOL_MAX`, `PG_STATEMENT_TIMEOUT_MS`, `PG_SSL_CA` | non | connexions PostgreSQL simultanées (10), durée maximale d'une requête (15 000 ms), certificat de l'autorité (PEM) pour vérifier le serveur |
 | `PORT` | non | 3000 par défaut (la plupart des hébergeurs le fournissent) |
 | `TRUST_PROXY` | non | 1 derrière un hébergeur ou Caddy/Nginx (défaut en production) |
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | pour la carte | voir §5 |
@@ -116,6 +119,37 @@ Les fichiers de configuration sont prêts ; dans tous les cas : **1 instance**, 
 
 Ajoutez ensuite votre domaine dans l'interface de la plateforme (HTTPS fourni) et mettez `APP_URL` à jour.
 
+## 3 bis. Option D : Scalingo (hébergeur français, disque éphémère)
+
+Sur Scalingo, **le disque des conteneurs est effacé à chaque redéploiement ou redémarrage**. Une base SQLite ou des fichiers enregistrés sur place y seraient perdus. L'application utilise donc :
+
+- **PostgreSQL** (addon Scalingo) pour les données ;
+- un **stockage objet compatible S3** pour les fichiers déposés (cours PDF, sujets, rendus, comptes rendus de TP, pièces jointes). Les fichiers sont **chiffrés par l'application avant l'envoi** (AES-256-GCM, `FILES_KEY`) : le fournisseur de stockage ne peut pas les lire.
+
+Le serveur refuse de considérer la configuration comme prête (`npm run check`) s'il détecte Scalingo sans PostgreSQL ou sans S3.
+
+**Étapes**
+
+1. **Stockage S3** (exemple Scaleway, données à Paris) : console Scaleway → *Object Storage* → créer un compartiment privé (ex. `cybersafe-fichiers`, région `fr-par`), puis *IAM* → une application avec une clé API limitée à *ObjectStorage* de ce projet. Notez la clé d'accès et la clé secrète. OVHcloud (`https://s3.gra.io.cloud.ovh.net`, région `gra`) et Outscale (`https://oos.eu-west-2.outscale.com`, région `eu-west-2`) fonctionnent de la même façon.
+2. **Application** : `scalingo create cybersafe-ecoles --region osc-fr1` (ou depuis le tableau de bord), puis ajoutez l'addon PostgreSQL : `scalingo --app cybersafe-ecoles addons-add postgresql postgresql-starter-512`. Les variables `SCALINGO_POSTGRESQL_URL` et `DATABASE_URL` sont créées automatiquement.
+3. **Variables** (tableau de bord → *Environment*, ou `scalingo env-set`), **sans jamais les écrire dans le dépôt** :
+   `NODE_ENV=production`, `TRUST_PROXY=1`, `JWT_SECRET` (`openssl rand -hex 32`), `FILES_KEY` (`openssl rand -hex 32`, **copie hors de Scalingo**), `APP_URL=https://….osc-fr1.scalingo.io`, `S3_BUCKET`, `S3_ENDPOINT=https://s3.fr-par.scw.cloud`, `S3_REGION=fr-par`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, puis Stripe, SMTP, `OWNER_TOKEN`, `COMPANY_*` comme au §1.
+4. **Déploiement** : `git push scalingo main` (ou liaison GitHub dans le tableau de bord). `Procfile` et `scalingo.json` sont fournis ; Node 22 est choisi via `package.json`. Au premier démarrage, les tables sont créées automatiquement (verrou PostgreSQL : deux conteneurs qui démarrent ensemble ne se gênent pas).
+5. **Vérification** : `scalingo --app cybersafe-ecoles logs` doit afficher `Base : PostgreSQL ; fichiers : stockage S3 (…)`, sans « Stockage S3 inaccessible ». Puis déposez un PDF de test, redémarrez l'application (`scalingo restart`) et vérifiez qu'il est toujours là.
+
+**Un seul conteneur web** (taille M) : les compteurs anti-force brute et de limitation sont en mémoire, propres à chaque conteneur. Avec plusieurs conteneurs, un attaquant disposerait de plusieurs fois plus d'essais. Pour la charge visée (quelques centaines d'utilisateurs simultanés), un conteneur M suffit ; augmentez sa taille plutôt que leur nombre.
+
+**Sauvegardes** : PostgreSQL est sauvegardé par Scalingo (sauvegardes quotidiennes, restauration à un instant donné selon l'offre). Activez le **versionnage** du compartiment S3 (ou une réplication vers une autre région) pour protéger les fichiers contre une suppression accidentelle. Conservez `FILES_KEY` hors de Scalingo : sans elle, les fichiers sont illisibles.
+
+**Migrer une installation existante** (SQLite + dossier `uploads`) : application arrêtée, depuis une machine qui voit l'ancien disque et peut joindre la base (`scalingo --app … db-tunnel SCALINGO_POSTGRESQL_URL` ouvre un tunnel local) :
+
+```
+DB_FILE=./data/data.db UPLOAD_DIR=./data/uploads DATABASE_URL=postgres://…@127.0.0.1:10000/… \
+S3_BUCKET=… S3_ENDPOINT=… S3_REGION=… S3_ACCESS_KEY_ID=… S3_SECRET_ACCESS_KEY=… npm run migrer:postgres
+```
+
+Les identifiants, mots de passe, factures et le journal de sécurité chaîné sont conservés à l'identique ; le script compare le nombre de lignes de chaque table et refuse d'écraser une base qui contient déjà des établissements (option `--ecraser`). Gardez la même `FILES_KEY`.
+
 ## 4. Option C : VPS sans Docker (PM2)
 
 ```bash
@@ -187,6 +221,8 @@ Les PDF déposés par les enseignants sont stockés dans `UPLOAD_DIR` (par défa
 Si vous placez un autre reverse proxy que Caddy devant l'application, autorisez des requêtes d'au moins 25 Mo (Nginx : `client_max_body_size 25m;`).
 
 ## 11. Sauvegardes
+
+Avec PostgreSQL et S3 (Scalingo) : voir §3 bis, les sauvegardes sont celles de l'hébergeur et du stockage objet. Ce qui suit concerne SQLite.
 
 Les PDF des cours (`/data/uploads`) ne sont pas dans la base : copiez **tout le dossier `/data`** hors du serveur (snapshot du volume), pas seulement les sauvegardes de la base. L'application copie la base une fois par jour dans `backups/` (à côté de `DB_FILE`, donc `/data/backups`) et garde les 7 dernières. Ce dossier est sur le **même disque** : copiez-le régulièrement ailleurs (snapshot automatique du volume chez l'hébergeur, ou `scp` vers une autre machine).
 

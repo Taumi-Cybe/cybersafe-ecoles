@@ -18,10 +18,28 @@ function checkConfig(env = process.env) {
   else if (!/^https:\/\/[^/]+/.test(env.APP_URL)) errors.push('APP_URL doit commencer par https:// en production.');
   else if (/\/$/.test(env.APP_URL)) warnings.push('APP_URL : retirez le « / » final.');
   else ok.push('Adresse publique ' + env.APP_URL);
+  // Base de données et fichiers. Un hébergeur au disque éphémère (Scalingo, Heroku…) efface tout fichier local
+  // à chaque redéploiement : il faut alors PostgreSQL ET un stockage objet S3.
+  const pgUrl = env.DATABASE_URL || env.SCALINGO_POSTGRESQL_URL || '';
+  const ephemeral = /^(1|oui|true)$/i.test(String(env.EPHEMERAL_DISK || '')) || has('SCALINGO_POSTGRESQL_URL') || (has('CONTAINER') && has('APP') && has('REGION_NAME'));
+  if (has('S3_BUCKET')) {
+    const miss = ['S3_ACCESS_KEY_ID', 'S3_SECRET_ACCESS_KEY'].filter(k => !has(k));
+    if (miss.length) errors.push('Stockage S3 : ' + miss.join(' et ') + ' manquant(s).');
+    else if (!has('S3_ENDPOINT')) warnings.push('S3_ENDPOINT vide : AWS sera utilisé. Pour Scaleway, OVH ou Outscale, indiquez l\'adresse du fournisseur (ex. https://s3.fr-par.scw.cloud).');
+    else ok.push('Fichiers déposés dans le stockage S3 « ' + env.S3_BUCKET + ' » (chiffrés avant envoi)');
+  } else if (ephemeral) errors.push('Disque éphémère : définissez S3_BUCKET, S3_ENDPOINT, S3_REGION, S3_ACCESS_KEY_ID et S3_SECRET_ACCESS_KEY, sinon les fichiers déposés seront perdus au prochain redéploiement.');
+  if (pgUrl) {
+    if (!/^postgres(ql)?:\/\//.test(pgUrl)) errors.push('DATABASE_URL doit commencer par postgres:// ou postgresql://.');
+    else ok.push('Base PostgreSQL');
+    return finish();
+  }
+  if (ephemeral) { errors.push('Disque éphémère : ajoutez une base PostgreSQL (addon Scalingo PostgreSQL : SCALINGO_POSTGRESQL_URL est alors fournie). Une base SQLite y serait perdue.'); return finish(); }
   const dbFile = env.DB_FILE || path.join(__dirname, '..', 'data', 'data.db');
   if (!env.DB_FILE) warnings.push('DB_FILE non défini : la base sera dans ./data. Sur un hébergeur, pointez vers un disque persistant (ex. /data/data.db).');
   try { fs.mkdirSync(path.dirname(dbFile), { recursive: true }); fs.accessSync(path.dirname(dbFile), fs.constants.W_OK); ok.push('Dossier de la base accessible en écriture (' + path.dirname(dbFile) + ')'); }
   catch { errors.push(`Le dossier de la base (${path.dirname(dbFile)}) n'est pas accessible en écriture.`); }
+  return finish();
+  function finish() {
   // Paiement par carte
   if (has('STRIPE_SECRET_KEY') !== has('STRIPE_WEBHOOK_SECRET')) errors.push('Stripe : STRIPE_SECRET_KEY et STRIPE_WEBHOOK_SECRET vont ensemble (sinon les paiements ne débloquent pas l\'accès).');
   else if (!has('STRIPE_SECRET_KEY')) warnings.push('Paiement par carte désactivé (STRIPE_SECRET_KEY vide) : seuls le virement et le devis sont proposés.');
@@ -49,6 +67,7 @@ function checkConfig(env = process.env) {
   else ok.push('Coordonnées bancaires pour les virements');
   if (env.NODE_ENV !== 'production') warnings.push('NODE_ENV n\'est pas « production ».');
   return { errors, warnings, ok };
+  }
 }
 
 if (require.main === module) {

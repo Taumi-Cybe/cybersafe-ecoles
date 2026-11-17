@@ -269,12 +269,16 @@ function openPg(url) {
   const pg = require('pg');
   pg.types.setTypeParser(20, v => v === null ? null : Number(v));      // BIGINT (COUNT, SUM, identifiants) → nombre
   pg.types.setTypeParser(1700, v => v === null ? null : Number(v));    // NUMERIC (AVG, ROUND) → nombre
-  const local = /@(localhost|127\.0\.0\.1)[:/]/.test(url) || /sslmode=disable/.test(url);
   // ?schema=nom : schéma PostgreSQL dédié (tests isolés, plusieurs instances dans une même base)
   const u = new URL(url), pgNs = u.searchParams.get('schema');
   if (pgNs && !/^[a-z_][a-z0-9_]{0,62}$/.test(pgNs)) throw new Error('Nom de schéma PostgreSQL invalide');
-  u.searchParams.delete('schema');
-  const pool = new pg.Pool({ connectionString: u.toString(), max: Number(process.env.PG_POOL_MAX || 10), ssl: local ? false : { rejectUnauthorized: false },
+  // TLS : décidé ici (le paramètre sslmode de l'URL, ex. « prefer » chez Scalingo, n'est pas laissé au pilote).
+  // Chiffré par défaut hors machine locale ; PG_SSL_CA (certificat de l'autorité, en PEM) active la vérification complète.
+  const mode = u.searchParams.get('sslmode') || '', local = /^(localhost|127\.0\.0\.1|::1|\[::1\])$/.test(u.hostname);
+  for (const k of ['schema', 'sslmode', 'sslcert', 'sslkey', 'sslrootcert', 'ssl']) u.searchParams.delete(k);
+  const ssl = mode === 'disable' || (local && !/^(require|verify)/.test(mode)) ? false
+    : process.env.PG_SSL_CA ? { ca: process.env.PG_SSL_CA.replace(/\\n/g, '\n'), rejectUnauthorized: true } : { rejectUnauthorized: false };
+  const pool = new pg.Pool({ connectionString: u.toString(), max: Number(process.env.PG_POOL_MAX || 10), ssl,
     statement_timeout: Number(process.env.PG_STATEMENT_TIMEOUT_MS || 15000), idleTimeoutMillis: Number(process.env.PG_IDLE_MS || 30000),
     allowExitOnIdle: true, ...(pgNs ? { options: `-c search_path=${pgNs}` } : {}) });
   // Verrous consultatifs propres au schéma (deux schémas de la même base ne se bloquent pas)

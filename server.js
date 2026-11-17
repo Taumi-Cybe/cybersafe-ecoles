@@ -51,7 +51,8 @@ function createApp(opts = {}) {
   // (cours en PDF, rendus de devoirs et comptes rendus de TP avec captures d'écran).
   const quotaOf = async schoolId => env.UPLOAD_QUOTA_MB ? Math.max(10, Number(env.UPLOAD_QUOTA_MB)) * 1048576
     : (1024 + 100 * (await db.prepare("SELECT COUNT(*) n FROM users WHERE school_id=? AND role='student'").get(schoolId)).n) * 1048576;
-  const db = opts.db || open(dbFile);
+  // Base : PostgreSQL si DATABASE_URL (ou SCALINGO_POSTGRESQL_URL, fournie par l'addon Scalingo) est définie, sinon SQLite.
+  const db = opts.db || open(env.DATABASE_URL || env.SCALINGO_POSTGRESQL_URL || dbFile);
   // Chiffrement au repos des fichiers déposés et des secrets (voir vault.js).
   const vault = createVault(env);
   if (prod && !vault.dedicatedKey) console.warn('ATTENTION : FILES_KEY non définie ; la clé de chiffrement des fichiers est dérivée de JWT_SECRET. Voir DEPLOY.md.');
@@ -2091,6 +2092,8 @@ if (require.main === module) {
     const { errors, warnings } = require('./scripts/check-config').checkConfig(env);
     for (const m of [...errors, ...warnings]) console.warn('Configuration : ' + m);
   }
+  console.log(`Base : ${db.kind === 'postgres' ? 'PostgreSQL' : 'SQLite (' + dbFile + ')'} ; fichiers : ${app.locals.store.kind === 's3' ? 'stockage S3 (' + app.locals.store.bucket + ')' : 'disque local (' + app.locals.uploadDir + ')'}`);
+  if (app.locals.store.check) app.locals.store.check().catch(e => console.error('Stockage S3 inaccessible (compartiment, identifiants ou S3_ENDPOINT ?) :', e.name || '', e.message));
   const stopBackups = startBackups(db, env.BACKUP_DIR || path.join(path.dirname(dbFile), 'backups'), require('./vault').createVault(env));
   const stopMaintenance = purge.startMaintenance({ db, env, mailer: app.locals.mailer, stripe: app.locals.stripe, store: app.locals.store, appUrl: (env.APP_URL || '').replace(/\/$/, '') });
   const server = app.listen(Number(env.PORT) || 3000, () => console.log(`CyberSafe Écoles prête sur le port ${server.address().port}`));

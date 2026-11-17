@@ -22,7 +22,7 @@ Plateforme de formation à la cybersécurité, à l'IA & Data et au développeme
 - **Espace établissement** : suivi, classes, comptes (import CSV), devoirs, bulletins, facturation. **Espace enseignant** : suivi, devoirs, bulletins.
 - Tout est auto-hébergé : aucune police, image ou script externe.
 
-Stack : Node 22 (SQLite intégré `node:sqlite`), Express 5, PDFKit (relevés), Nodemailer (e-mails), front HTML/CSS/JS sans framework (globe 3D Globe.gl et défilement Lenis embarqués localement). Aucune compilation.
+Stack : Node 22, base SQLite intégrée (`node:sqlite`) ou PostgreSQL (`DATABASE_URL`), fichiers sur disque ou stockage S3 (`S3_BUCKET`), Express 5, PDFKit (relevés), Nodemailer (e-mails), front HTML/CSS/JS sans framework (globe 3D Globe.gl et défilement Lenis embarqués localement). Aucune compilation.
 
 ## Nouveautés (version « comme Moodle »)
 
@@ -69,6 +69,13 @@ En développement (rechargement automatique) : `npm run dev`. La configuration s
 ```bash
 npm test           # lance toute la suite (≈ 10 s)
 npm run test:watch # relance à chaque modification
+```
+
+Rejouer toute la suite (et `npm run pentest`) sur PostgreSQL et un stockage S3 : chaque instance de test reçoit son propre schéma et son propre préfixe.
+
+```bash
+TEST_DATABASE_URL=postgres://utilisateur:motdepasse@127.0.0.1:5432/cybersafe \
+TEST_S3_ENDPOINT=http://127.0.0.1:4569 npm test   # serveur S3 local (ex. s3rver, MinIO)
 ```
 
 Les tests utilisent le lanceur intégré à Node (`node:test`) et de vrais appels HTTP : aucune dépendance de test à installer, aucun accès réseau. Ils couvrent : inscription et compte admin, création de classes (niveaux lycée et supérieur uniquement, refus du reste), parcours étudiant et accès aux modules selon le niveau, quiz et progression, tableaux de bord enseignant et admin, authentification (cookies JWT, rôles, limitation des tentatives), isolation entre établissements, import CSV, abonnement (essai, Stripe avec webhooks signés, période de grâce), virement (devis, encaissement, numérotation des factures), pages légales, vérification de la configuration, sécurité et sauvegardes.

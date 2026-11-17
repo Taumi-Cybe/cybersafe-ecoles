@@ -15,7 +15,7 @@ async function seed() {
   const tid = Number((await db.prepare("INSERT INTO users (school_id,role,name,email,password_hash,must_change_password) VALUES (?,'teacher','Prof','prof-charge',?,0)").run(sid, h)).lastInsertRowid);
   const cids = await seq(
     [...Array(Math.max(1, Math.ceil(N / 50)))],
-    async (_, c) => { const id = Number((await db.prepare("INSERT INTO classes (school_id,name,level) VALUES (?,?,'superieur')").run(sid, 'Groupe ' + c)).lastInsertRowid); await db.prepare('INSERT INTO class_teachers (class_id,user_id) VALUES (?,?)').run(id, tid); return id; }
+    async (_, c) => { const id = Number((await db.prepare("INSERT INTO classes (school_id,name,level,programme,specialite) VALUES (?,?,'superieur','bts','cyber')").run(sid, 'Groupe ' + c)).lastInsertRowid); await db.prepare('INSERT INTO class_teachers (class_id,user_id) VALUES (?,?)').run(id, tid); return id; }
   );
   const ins = db.prepare("INSERT INTO users (school_id,role,name,email,password_hash,class_id,must_change_password) VALUES (?,'student',?,?,?,?,0)");
   await db.transaction(async () => { for (let i = 0; i < N; i++) await ins.run(sid, 'Élève ' + i, 'charge' + i, h, cids[i % cids.length]); })();
@@ -31,7 +31,7 @@ async function seed() {
   const req = async (kind, method, url, cookie, body) => { const t = performance.now();
     try { const r = await fetch(B + url, { method, headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(cookie ? { Cookie: cookie } : {}) }, body: body ? JSON.stringify(body) : undefined });
       const txt = await r.text(); rows.push({ kind, ms: performance.now() - t, ok: r.ok }); return { r, txt }; } catch { rows.push({ kind, ms: performance.now() - t, ok: false }); return {}; } };
-  await Promise.all(await seq([...Array(N)], async (_, i) => {
+  await Promise.all([...Array(N)].map(async (_, i) => {
     await wait(rnd(0, ARRIVEE));
     const { r } = await req('connexion', 'POST', '/api/login', null, { email: 'charge' + i, password: 'motdepasse1' }); if (!r || !r.ok) return;
     const ck = r.headers.get('set-cookie').split(';')[0]; actifs++; maxActifs = Math.max(maxActifs, actifs);
