@@ -27,31 +27,31 @@ function purgeAt(s, env, now = Date.now()) {
 
 // Supprime toutes les données d'un établissement. L'établissement reste comme trace minimale (nom, statut « deleted »)
 // pour que ses factures restent consultables.
-function deleteSchool(db, schoolId, { uploadDir } = {}) {
+async function deleteSchool(db, schoolId, { uploadDir } = {}) {
   const sid = Number(schoolId);
   const users = 'SELECT id FROM users WHERE school_id=?', mods = 'SELECT id FROM modules WHERE school_id=?';
-  db.transaction(() => {
-    db.prepare(`DELETE FROM course_files WHERE module_id IN (${mods})`).run(sid);
-    db.prepare(`DELETE FROM class_teachers WHERE class_id IN (SELECT id FROM classes WHERE school_id=?) OR user_id IN (${users})`).run(sid, sid);
-    db.prepare(`DELETE FROM assignment_grades WHERE assignment_id IN (SELECT id FROM assignments WHERE school_id=?) OR user_id IN (${users})`).run(sid, sid);
-    db.prepare(`DELETE FROM class_modules WHERE class_id IN (SELECT id FROM classes WHERE school_id=?) OR module_id IN (${mods})`).run(sid, sid);
-    db.prepare(`DELETE FROM exercise_responses WHERE user_id IN (${users}) OR module_id IN (${mods})`).run(sid, sid);
-    db.prepare(`DELETE FROM submissions WHERE assignment_id IN (SELECT id FROM assignments WHERE school_id=?) OR user_id IN (${users})`).run(sid, sid);
-    db.prepare('DELETE FROM project_runs WHERE school_id=?').run(sid);
-    db.prepare('DELETE FROM assignments WHERE school_id=?').run(sid);
-    db.prepare(`DELETE FROM progress WHERE user_id IN (${users}) OR module_id IN (${mods})`).run(sid, sid);
-    db.prepare(`DELETE FROM questions WHERE module_id IN (${mods})`).run(sid);
-    db.prepare('DELETE FROM modules WHERE school_id=?').run(sid);
-    for (const t of ['ctf_state', 'exams', 'appreciations', 'password_resets', 'report_comments', 'grades_history', 'lab_state', 'lab_reports', 'lab_report_grades']) db.prepare(`DELETE FROM ${t} WHERE user_id IN (${users})`).run(sid);
-    require('./chat').purgeSchool(db, sid);
+  await db.transaction(async () => {
+    await db.prepare(`DELETE FROM course_files WHERE module_id IN (${mods})`).run(sid);
+    await db.prepare(`DELETE FROM class_teachers WHERE class_id IN (SELECT id FROM classes WHERE school_id=?) OR user_id IN (${users})`).run(sid, sid);
+    await db.prepare(`DELETE FROM assignment_grades WHERE assignment_id IN (SELECT id FROM assignments WHERE school_id=?) OR user_id IN (${users})`).run(sid, sid);
+    await db.prepare(`DELETE FROM class_modules WHERE class_id IN (SELECT id FROM classes WHERE school_id=?) OR module_id IN (${mods})`).run(sid, sid);
+    await db.prepare(`DELETE FROM exercise_responses WHERE user_id IN (${users}) OR module_id IN (${mods})`).run(sid, sid);
+    await db.prepare(`DELETE FROM submissions WHERE assignment_id IN (SELECT id FROM assignments WHERE school_id=?) OR user_id IN (${users})`).run(sid, sid);
+    await db.prepare('DELETE FROM project_runs WHERE school_id=?').run(sid);
+    await db.prepare('DELETE FROM assignments WHERE school_id=?').run(sid);
+    await db.prepare(`DELETE FROM progress WHERE user_id IN (${users}) OR module_id IN (${mods})`).run(sid, sid);
+    await db.prepare(`DELETE FROM questions WHERE module_id IN (${mods})`).run(sid);
+    await db.prepare('DELETE FROM modules WHERE school_id=?').run(sid);
+    for (const t of ['ctf_state', 'exams', 'appreciations', 'password_resets', 'report_comments', 'grades_history', 'lab_state', 'lab_reports', 'lab_report_grades']) await db.prepare(`DELETE FROM ${t} WHERE user_id IN (${users})`).run(sid);
+    await require('./chat').purgeSchool(db, sid);
     // Les fichiers en dernier : rendus de devoirs et comptes rendus de TP y font référence (clés étrangères).
-    db.prepare('DELETE FROM files WHERE school_id=?').run(sid);
-    db.prepare('DELETE FROM users WHERE school_id=?').run(sid);
-    db.prepare('DELETE FROM audit_log WHERE school_id=?').run(sid);
-    db.prepare('DELETE FROM classes WHERE school_id=?').run(sid);
-    db.prepare('UPDATE orders SET contact_email=NULL WHERE school_id=?').run(sid);
-    db.prepare(`UPDATE orders SET status='canceled' WHERE school_id=? AND status='pending'`).run(sid);
-    db.prepare(`UPDATE schools SET status='deleted', deleted_at=?, director_name=NULL, director_title=NULL, signature=NULL, city=NULL,
+    await db.prepare('DELETE FROM files WHERE school_id=?').run(sid);
+    await db.prepare('DELETE FROM users WHERE school_id=?').run(sid);
+    await db.prepare('DELETE FROM audit_log WHERE school_id=?').run(sid);
+    await db.prepare('DELETE FROM classes WHERE school_id=?').run(sid);
+    await db.prepare('UPDATE orders SET contact_email=NULL WHERE school_id=?').run(sid);
+    await db.prepare(`UPDATE orders SET status='canceled' WHERE school_id=? AND status='pending'`).run(sid);
+    await db.prepare(`UPDATE schools SET status='deleted', deleted_at=?, director_name=NULL, director_title=NULL, signature=NULL, city=NULL,
       owner_note=NULL, purge_warned_for=NULL WHERE id=?`).run(new Date().toISOString(), sid);
   })();
   // Les PDF déposés par l'établissement sont effacés du disque.
@@ -74,41 +74,41 @@ async function runMaintenance({ db, env = process.env, mailer, stripe, appUrl = 
   const out = { warned: [], deleted: [], skipped: [], quotes: 0, resets: 0, files: 0 };
     // Seuls les fichiers réellement orphelins : PDF de cours rattachés à aucun cours, dépôts de devoir jamais validés,
   // comptes rendus de TP sans étudiant. Les rendus validés des étudiants ne sont JAMAIS effacés ici.
-  const orphans = db.prepare(`SELECT id, storage FROM files WHERE created_at < ? AND (
+  const orphans = await db.prepare(`SELECT id, storage FROM files WHERE created_at < ? AND (
       (kind='course' AND id NOT IN (SELECT file_id FROM course_files))
       OR (kind='submission' AND id NOT IN (SELECT file_id FROM submissions WHERE file_id IS NOT NULL))
       OR (kind='lab-report' AND id NOT IN (SELECT file_id FROM lab_reports))
       OR (kind='subject' AND id NOT IN (SELECT file_id FROM assignments WHERE file_id IS NOT NULL)))`).all(new Date(now - DAY).toISOString());
   for (const f of orphans) {
-    db.prepare('DELETE FROM files WHERE id=?').run(f.id);
+    await db.prepare('DELETE FROM files WHERE id=?').run(f.id);
     if (uploadDir) require('fs').rmSync(require('path').join(uploadDir, f.storage), { force: true });
     out.files++;
   }
   if (/^(0|off|false|non)$/i.test(String(env.AUTO_PURGE ?? ''))) return out;
   const keep = retentionDays(env) * DAY;
-  const schools = db.prepare("SELECT * FROM schools WHERE status <> 'deleted'").all();
+  const schools = await db.prepare("SELECT * FROM schools WHERE status <> 'deleted'").all();
   for (const s of schools) {
     const end = accessEnd(s);
     if (!end || end > now) continue;
     const when = end + keep;
     if (now >= when) {
       if (await stillPaying(s, stripe)) { out.skipped.push(s.id); console.warn(`Suppression reportée : l'établissement n°${s.id} a encore un abonnement Stripe actif.`); continue; }
-      deleteSchool(db, s.id, { uploadDir }); out.deleted.push(s.id);
+      await deleteSchool(db, s.id, { uploadDir }); out.deleted.push(s.id);
       console.log(`Données supprimées (fin d'accès + ${retentionDays(env)} j) : établissement n°${s.id}`);
     } else if (when - now <= WARN_DAYS * DAY) {
       const date = new Date(when).toISOString();
       if (s.purge_warned_for === date) continue;
-      const admin = db.prepare("SELECT name, email FROM users WHERE school_id=? AND role='admin' ORDER BY id LIMIT 1").get(s.id);
+      const admin = await db.prepare("SELECT name, email FROM users WHERE school_id=? AND role='admin' ORDER BY id LIMIT 1").get(s.id);
       if (admin && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(admin.email) && mailer) {
         await mailer.purgeWarning(admin.email, { name: admin.name, school: s.name, date: new Date(when).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' }), url: appUrl + '/' }).catch(() => {});
       }
-      db.prepare('UPDATE schools SET purge_warned_for=? WHERE id=?').run(date, s.id);
+      await db.prepare('UPDATE schools SET purge_warned_for=? WHERE id=?').run(date, s.id);
       out.warned.push(s.id);
     }
   }
   const limit = new Date(now - 3 * 365 * DAY).toISOString().replace('T', ' ').slice(0, 19);
-  out.quotes = Number(db.prepare("DELETE FROM quotes WHERE created_at < ? AND status <> 'gagné'").run(limit).changes);
-  out.resets = Number(db.prepare('DELETE FROM password_resets WHERE expires_at < ?').run(new Date(now).toISOString()).changes);
+  out.quotes = Number((await db.prepare("DELETE FROM quotes WHERE created_at < ? AND status <> 'gagné'").run(limit)).changes);
+  out.resets = Number((await db.prepare('DELETE FROM password_resets WHERE expires_at < ?').run(new Date(now).toISOString())).changes);
   return out;
 }
 

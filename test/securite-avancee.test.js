@@ -24,7 +24,7 @@ const silent = async fn => { const l = console.log, w = console.warn; console.lo
 test('fichiers piégés : PDF avec JavaScript, action de lancement ou fichier joint, archives avec exécutables ou macros', async () => {
   const ctx = boot();
   try {
-    const S = await silent(() => scenario(ctx));
+    const S = await silent(async () => await scenario(ctx));
     const pdfJs = Buffer.from('%PDF-1.4\n1 0 obj <</Type/Catalog/OpenAction <</S/JavaScript/JS(app.alert(1))>>>> endobj\n');
     const pdfObf = Buffer.from('%PDF-1.4\n1 0 obj <</S/Java#53cript>> endobj\n');
     const pdfZ = Buffer.concat([Buffer.from('%PDF-1.5\n1 0 obj<</Filter/FlateDecode>>stream\n'), zlib.deflateSync(Buffer.from('<</S/Launch/F(cmd.exe)>>')), Buffer.from('\nendstream endobj\n')]);
@@ -50,8 +50,8 @@ test('fichiers piégés : PDF avec JavaScript, action de lancement ou fichier jo
 test('session : fermeture après inactivité (30 min personnel, 60 min étudiant), 8 h au total, actualisations automatiques non comptées', async () => {
   const ctx = boot();
   try {
-    const S = await silent(() => scenario(ctx));
-    const u = ctx.db.prepare("SELECT * FROM users WHERE email='prof-a1'").get(), st = ctx.db.prepare("SELECT * FROM users WHERE email='etu-a1'").get();
+    const S = await silent(async () => await scenario(ctx));
+    const u = await ctx.db.prepare("SELECT * FROM users WHERE email='prof-a1'").get(), st = await ctx.db.prepare("SELECT * FROM users WHERE email='etu-a1'").get();
     const tok = (x, claims) => jwt.sign({ id: x.id, role: x.role, school_id: x.school_id, name: x.name, sv: x.session_version, at: Date.now(), st: Date.now() - 3600e3, act: Date.now(), ...claims }, ctx.env.JWT_SECRET, { expiresIn: '8h' });
     const call = async (t, url = '/api/me', h = {}) => { const r = await fetch(ctx.base + url, { headers: { Cookie: 'token=' + t, ...h } }); return { status: r.status, body: await r.json().catch(() => ({})), cookie: r.headers.get('set-cookie') }; };
     const idleStaff = await call(tok(u, { act: Date.now() - 31 * 60e3 }));
@@ -71,19 +71,19 @@ test('session : fermeture après inactivité (30 min personnel, 60 min étudiant
 test('connexion : un tiers ne peut plus bloquer un compte à distance ; saturation du hachage contenue', async () => {
   const ctx = boot({ TRUST_PROXY: '1', LOGIN_MAX_INFLIGHT: '4' });
   try {
-    await silent(() => scenario(ctx));
+    await silent(async () => await scenario(ctx));
     const from = ip => ({ 'X-Forwarded-For': ip });
     const att = ctx.client();
     for (let i = 0; i < 10; i++) await att.post('/api/login', { email: 'prof-a1', password: 'faux' + i }, from('198.51.100.9'));
     assert.equal((await att.post('/api/login', { email: 'prof-a1', password: 'faux' }, from('198.51.100.9'))).status, 429, 'l\'attaquant est bloqué');
-    const pw = ctx.db.prepare("SELECT 1 FROM users WHERE email='prof-a1'").get() && 'x';
+    const pw = (await ctx.db.prepare("SELECT 1 FROM users WHERE email='prof-a1'").get()) && 'x';
     // l'enseignant, depuis son adresse, n'est pas bloqué (le mot de passe est faux ici : 401 et non 429)
     assert.equal((await ctx.client().post('/api/login', { email: 'prof-a1', password: 'encore-faux' + pw }, from('192.0.2.50'))).status, 401);
     // attaque distribuée : 50 échecs au total bloquent le compte
     for (let i = 0; i < 45; i++) await ctx.client().post('/api/login', { email: 'prof-a1', password: 'd' + i }, from('203.0.113.' + (i + 1)));
     assert.equal((await ctx.client().post('/api/login', { email: 'prof-a1', password: 'x' }, from('192.0.2.77'))).status, 429, 'attaque distribuée : compte bloqué');
     // déluge de connexions simultanées : au-delà de 4 vérifications en cours, réponse 503 immédiate
-    const rs = await Promise.all(Array.from({ length: 40 }, (_, i) => ctx.client().post('/api/login', { email: 'inconnu' + i, password: 'x' }, from('10.0.' + i + '.1'))));
+    const rs = await Promise.all(Array.from({ length: 40 }, async (_, i) => await ctx.client().post('/api/login', { email: 'inconnu' + i, password: 'x' }, from('10.0.' + i + '.1'))));
     assert.ok(rs.some(r => r.status === 503), 'certaines requêtes refusées (503)'); assert.ok(rs.every(r => [401, 503].includes(r.status)));
     assert.equal((await ctx.client().get('/api/health')).status, 200);
   } finally { ctx.close(); }
@@ -92,19 +92,19 @@ test('connexion : un tiers ne peut plus bloquer un compte à distance ; saturati
 test('journal de sécurité inviolable : toute modification directe en base est détectée', async () => {
   const ctx = boot();
   try {
-    const S = await silent(() => scenario(ctx));
+    const S = await silent(async () => await scenario(ctx));
     let v = (await S.A.admin.get('/api/audit/verify')).data;
     assert.equal(v.ok, true); assert.ok(v.entries >= 5);
-    const row = ctx.db.prepare('SELECT id FROM audit_log WHERE school_id=? ORDER BY id LIMIT 1 OFFSET 2').get(S.A.sid);
-    ctx.db.prepare("UPDATE audit_log SET actor='Quelqu''un d''autre' WHERE id=?").run(row.id);
+    const row = await ctx.db.prepare('SELECT id FROM audit_log WHERE school_id=? ORDER BY id LIMIT 1 OFFSET 2').get(S.A.sid);
+    await ctx.db.prepare("UPDATE audit_log SET actor='Quelqu''un d''autre' WHERE id=?").run(row.id);
     v = (await S.A.admin.get('/api/audit/verify')).data;
     assert.equal(v.ok, false); assert.equal(v.first_broken.id, row.id, 'ligne modifiée repérée');
     // suppression d'une ligne au milieu
     const ctx2 = boot();
     try {
-      const S2 = await silent(() => scenario(ctx2));
-      const mid = ctx2.db.prepare('SELECT id FROM audit_log WHERE school_id=? ORDER BY id LIMIT 1 OFFSET 3').get(S2.A.sid);
-      ctx2.db.prepare('DELETE FROM audit_log WHERE id=?').run(mid.id);
+      const S2 = await silent(async () => await scenario(ctx2));
+      const mid = await ctx2.db.prepare('SELECT id FROM audit_log WHERE school_id=? ORDER BY id LIMIT 1 OFFSET 3').get(S2.A.sid);
+      await ctx2.db.prepare('DELETE FROM audit_log WHERE id=?').run(mid.id);
       assert.equal((await S2.A.admin.get('/api/audit/verify')).data.ok, false, 'ligne supprimée repérée');
       assert.equal((await S2.A.admin.get('/api/security')).data.journal.ok, false, 'alerte affichée à la direction');
       assert.equal((await S2.t1.c.get('/api/audit/verify')).status, 403);

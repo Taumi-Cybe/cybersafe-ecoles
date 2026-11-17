@@ -1,5 +1,6 @@
 'use strict';
 // Contrôles du contenu pédagogique : séparation des niveaux, 15 pages minimum au supérieur, exercices et schémas bien formés.
+const testDb = require('./testdb');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const content = require('../content');
@@ -32,37 +33,37 @@ test('la page d\'accueil affiche la liste de cours à jour (node scripts/gen-sam
   assert.deepEqual(Object.keys(window.SAMPLE), ['superieur']);
 });
 
-test('regroupement de cours : progrès, devoirs, PDF et visibilité passent au cours regroupé', () => {
+test('regroupement de cours : progrès, devoirs, PDF et visibilité passent au cours regroupé', async () => {
   const { open, syncContent } = require('../db');
-  const db = open(':memory:');
+  const db = testDb();
   const mod = (title, extra = {}) => ({ level: 'superieur', title, summary: '', icon: '', category: 'Réseaux', duration: 15, steps: [], questions: [['q', ['a', 'b'], 0, '']], ...extra });
   // Ancien catalogue : trois cours séparés + un autre ; nouveau catalogue : les trois sont regroupés en un seul.
-  syncContent(db, [mod('Partie C'), mod('Partie B'), mod('Partie A'), mod('Autre')]);
-  const id = t => db.prepare('SELECT id FROM modules WHERE title=?').get(t)?.id;
-  const [a, b, c] = ['Partie A', 'Partie B', 'Partie C'].map(id), other = id('Autre');
-  db.exec(`INSERT INTO schools (id,name) VALUES (1,'U'); INSERT INTO classes (id,school_id,name,level) VALUES (1,1,'L1','superieur');
+  await syncContent(db, [mod('Partie C'), mod('Partie B'), mod('Partie A'), mod('Autre')]);
+  const id = async t => (await db.prepare('SELECT id FROM modules WHERE title=?').get(t))?.id;
+  const [a, b, c] = await Promise.all(['Partie A', 'Partie B', 'Partie C'].map(id)), other = await id('Autre');
+  await db.exec(`INSERT INTO schools (id,name) VALUES (1,'U'); INSERT INTO classes (id,school_id,name,level) VALUES (1,1,'L1','superieur');
     INSERT INTO users (id,school_id,role,name,email,password_hash,class_id) VALUES (1,1,'student','E','e',' ',1),(2,1,'student','F','f',' ',1);
     INSERT INTO files (id,school_id,name,size,sha256,storage,created_at) VALUES (1,1,'cours.pdf',1,'x','1/x.pdf','2026-01-01')`);
   const ins = db.prepare('INSERT INTO progress (user_id,module_id,score,total) VALUES (?,?,?,?)');
-  ins.run(1, a, 2, 6); ins.run(1, b, 6, 6); ins.run(2, c, 3, 6); ins.run(1, other, 5, 6);
-  db.prepare("INSERT INTO assignments (school_id,class_id,title,kind,ref,due_at) VALUES (1,1,'Devoir','module',?,'2026-12-01')").run(String(c));
-  db.prepare('INSERT INTO class_modules (class_id,module_id,visible) VALUES (1,?,0)').run(b);
-  db.prepare('INSERT INTO course_files (module_id,file_id) VALUES (?,1)').run(c);
+  await ins.run(1, a, 2, 6); await ins.run(1, b, 6, 6); await ins.run(2, c, 3, 6); await ins.run(1, other, 5, 6);
+  await db.prepare("INSERT INTO assignments (school_id,class_id,title,kind,ref,due_at) VALUES (1,1,'Devoir','module',?,'2026-12-01')").run(String(c));
+  await db.prepare('INSERT INTO class_modules (class_id,module_id,visible) VALUES (1,?,0)').run(b);
+  await db.prepare('INSERT INTO course_files (module_id,file_id) VALUES (?,1)').run(c);
   const merged = mod('Cours regroupé', { formerly: ['Partie A', 'Partie B', 'Partie C'], questions: [['q1', ['a', 'b'], 0, ''], ['q2', ['a', 'b'], 1, '']] });
   const next = [merged, mod('Autre')];
-  syncContent(db, next);
-  assert.deepEqual(db.prepare('SELECT title FROM modules ORDER BY position').all().map(r => r.title), ['Cours regroupé', 'Autre']);
-  const m = id('Cours regroupé');
+  await syncContent(db, next);
+  assert.deepEqual((await db.prepare('SELECT title FROM modules ORDER BY position').all()).map(r => r.title), ['Cours regroupé', 'Autre']);
+  const m = await id('Cours regroupé');
   assert.equal(m, a, 'le cours regroupé garde l\'identifiant de sa première partie');
-  for (const t of merged.formerly) assert.equal(id(t), undefined);
-  const p = db.prepare('SELECT user_id, score, total FROM progress WHERE module_id=? ORDER BY user_id').all(m).map(r => ({ ...r }));
+  for (const t of merged.formerly) assert.equal(await id(t), undefined);
+  const p = (await db.prepare('SELECT user_id, score, total FROM progress WHERE module_id=? ORDER BY user_id').all(m)).map(r => ({ ...r }));
   assert.deepEqual(p, [{ user_id: 1, score: 6, total: 6 }, { user_id: 2, score: 3, total: 6 }], 'meilleur résultat conservé');
-  assert.equal(db.prepare('SELECT score FROM progress WHERE user_id=1 AND module_id=?').get(other).score, 5, 'les autres cours gardent leurs résultats');
-  assert.equal(db.prepare('SELECT ref FROM assignments').get().ref, String(m));
-  assert.equal(db.prepare('SELECT visible FROM class_modules WHERE module_id=?').get(m).visible, 0);
-  assert.equal(db.prepare('SELECT COUNT(*) n FROM course_files WHERE module_id=?').get(m).n, 1);
-  assert.equal(db.prepare('SELECT COUNT(*) n FROM questions WHERE module_id=?').get(m).n, 2);
-  assert.equal(syncContent(db, next), false, 'rien à refaire au démarrage suivant');
+  assert.equal((await db.prepare('SELECT score FROM progress WHERE user_id=1 AND module_id=?').get(other)).score, 5, 'les autres cours gardent leurs résultats');
+  assert.equal((await db.prepare('SELECT ref FROM assignments').get()).ref, String(m));
+  assert.equal((await db.prepare('SELECT visible FROM class_modules WHERE module_id=?').get(m)).visible, 0);
+  assert.equal((await db.prepare('SELECT COUNT(*) n FROM course_files WHERE module_id=?').get(m)).n, 1);
+  assert.equal((await db.prepare('SELECT COUNT(*) n FROM questions WHERE module_id=?').get(m)).n, 2);
+  assert.equal(await syncContent(db, next), false, 'rien à refaire au démarrage suivant');
 });
 
 
