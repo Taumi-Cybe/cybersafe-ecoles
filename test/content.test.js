@@ -189,3 +189,17 @@ test('fiches PDF : au moins 10 pages, aucune fiche orpheline', () => {
     assert.ok(pages >= 10, `${title} : ${pages} pages`);
   }
 });
+
+test('formation devinée du nom de classe (import de listes)', () => {
+  const { guessProgramme, guessSpecialite } = require('../content/programmes');
+  const cas = [
+    ['Master 1 Cybersécurité', 'master', 'cyber'], ['Licence 3 Cybersecurite', 'licence', 'cyber'], ['BTS SIO SISR 1', 'bts', 'cyber'],
+    ['BUT Réseaux et Télécoms 2', 'but', 'cyber'], ['Bachelor Sécurité informatique 3', 'bachelor', 'cyber'],
+    ['Master 2 IA & Data', 'master', 'iadata'], ['Licence 3 Data', 'licence', 'iadata'],
+    ['BTS SIO SLAM 2', 'bts', 'dev'], ['Bachelor Développement Web 1', 'bachelor', 'dev']
+  ];
+  for (const [nom, prog, spe] of cas) {
+    assert.equal(guessProgramme(nom), prog, nom);
+    assert.equal(guessSpecialite(nom), spe, nom);
+  }
+});

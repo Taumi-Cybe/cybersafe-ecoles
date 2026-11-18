@@ -257,7 +257,7 @@ function guessProgramme(name) {
 // Devine la spécialité d'après le nom d'une classe (« BTS SIO SISR » → cyber, « Licence IA » → iadata…).
 function guessSpecialite(name) {
   const p = String(name || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
-  if (/\b(cyber|securite|secu|sisr|reseaux?|r ?& ?t|rt|infra|ssi)\b/.test(p)) return 'cyber';
+  if (/\b(cyber\w*|securite|secu|sisr|reseaux?|r ?& ?t|rt|infra|ssi)\b/.test(p)) return 'cyber';
   if (/\b(ia|data|donnees|sd|stid|big ?data|intelligence)\b/.test(p)) return 'iadata';
   if (/\b(dev|developpement|slam|web|logiciel|mobile|fullstack)\b/.test(p)) return 'dev';
   return null;
